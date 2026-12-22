@@ -68,7 +68,10 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun accountProfile(profileId: String): AccountProfileEntity? = null
 
-        override suspend fun updateLastSeenSeq(memberId: String, seq: Long) = Unit
+        override suspend fun updateLastSeenSeq(
+            memberId: String,
+            seq: Long,
+        ) = Unit
 
         override suspend fun upsertMemberSession(session: MemberSessionEntity) {
             sessions += session
@@ -85,8 +88,10 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun messages(roomId: String): List<RoomMessageEntity> = emptyList()
 
-        override suspend fun messagesAfter(roomId: String, afterSeq: Long): List<RoomMessageEntity> =
-            emptyList()
+        override suspend fun messagesAfter(
+            roomId: String,
+            afterSeq: Long,
+        ): List<RoomMessageEntity> = emptyList()
 
         override suspend fun upsertTask(task: TaskEntity) = Unit
 
@@ -95,8 +100,7 @@ class RuntimeRoomAgentGatewayTest {
             runs += run
         }
 
-        override suspend fun unfinishedRuns(): List<RunEntity> =
-            runs.filter { it.state in setOf("sending", "running") }
+        override suspend fun unfinishedRuns(): List<RunEntity> = runs.filter { it.state in setOf("sending", "running") }
 
         override suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) {
             approvals += record
@@ -124,7 +128,10 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun listSessions(directory: String?): List<OpenCodeSession> = emptyList()
 
-        override suspend fun createSession(title: String?, directory: String?): OpenCodeSession {
+        override suspend fun createSession(
+            title: String?,
+            directory: String?,
+        ): OpenCodeSession {
             createdSessions++
             return OpenCodeSession(id = "session-$createdSessions", directory = directory)
         }
@@ -135,7 +142,10 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun listAgents() = emptyList<com.yugahashimoto.andcode.core.api.OpenCodeAgent>()
 
-        override suspend fun sendMessage(sessionId: String, request: PromptRequest) {
+        override suspend fun sendMessage(
+            sessionId: String,
+            request: PromptRequest,
+        ) {
             sentPrompts += request
             messages += message("user-${sentPrompts.size}", sessionId, "user", request.text)
             onSend?.invoke(this, sessionId)
@@ -161,7 +171,11 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun listWorkspaces(): List<WorkspaceRef> = emptyList()
 
-        fun reply(sessionId: String, id: String, text: String) {
+        fun reply(
+            sessionId: String,
+            id: String,
+            text: String,
+        ) {
             messages += message(id, sessionId, "assistant", text, completed = 2L)
         }
 
@@ -232,153 +246,159 @@ class RuntimeRoomAgentGatewayTest {
         )
 
     @Test
-    fun `reply is extracted against the baseline and the session is reused`() = runTest {
-        val target = FakeTarget()
-        target.onSend = { sessionId ->
-            reply(sessionId, "a-${sentPrompts.size}", "done ${sentPrompts.size} [FINAL]")
-            eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+    fun `reply is extracted against the baseline and the session is reused`() =
+        runTest {
+            val target = FakeTarget()
+            target.onSend = { sessionId ->
+                reply(sessionId, "a-${sentPrompts.size}", "done ${sentPrompts.size} [FINAL]")
+                eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+            }
+            val dao = FakeDao()
+            val gateway = gateway(target, dao)
+
+            val first = gateway.runTurn(request())
+            val second = gateway.runTurn(request())
+
+            assertEquals(RoomTurnResult.Reply("done 1 [FINAL]"), first)
+            assertEquals(RoomTurnResult.Reply("done 2 [FINAL]"), second)
+            assertEquals(1, target.createdSessions)
+            assertEquals("opencode", target.sentPrompts.first().providerId)
+            assertEquals("free-model", target.sentPrompts.first().modelId)
+            assertTrue(dao.runs.all { it.state == RuntimeRoomAgentGateway.RUN_COMPLETED })
         }
-        val dao = FakeDao()
-        val gateway = gateway(target, dao)
-
-        val first = gateway.runTurn(request())
-        val second = gateway.runTurn(request())
-
-        assertEquals(RoomTurnResult.Reply("done 1 [FINAL]"), first)
-        assertEquals(RoomTurnResult.Reply("done 2 [FINAL]"), second)
-        assertEquals(1, target.createdSessions)
-        assertEquals("opencode", target.sentPrompts.first().providerId)
-        assertEquals("free-model", target.sentPrompts.first().modelId)
-        assertTrue(dao.runs.all { it.state == RuntimeRoomAgentGateway.RUN_COMPLETED })
-    }
 
     @Test
-    fun `permission waits for the user card and approves once only`() = runTest {
-        val target = FakeTarget()
-        target.onSend = { sessionId ->
-            eventFlow.emit(
-                OpenCodeEvent.PermissionAsked(
-                    PermissionRequest(
-                        id = "perm-1",
-                        sessionId = sessionId,
-                        permission = "edit",
-                        patterns = listOf("/workspace/sod-rooms/test/file.txt"),
+    fun `permission waits for the user card and approves once only`() =
+        runTest {
+            val target = FakeTarget()
+            target.onSend = { sessionId ->
+                eventFlow.emit(
+                    OpenCodeEvent.PermissionAsked(
+                        PermissionRequest(
+                            id = "perm-1",
+                            sessionId = sessionId,
+                            permission = "edit",
+                            patterns = listOf("/workspace/sod-rooms/test/file.txt"),
+                        ),
                     ),
-                ),
-            )
-        }
-        val dao = FakeDao()
-        val broker = RoomApprovalBroker()
-        val gateway = gateway(target, dao, broker)
-
-        val turn = async { gateway.runTurn(request()) }
-        val pending = withTimeout(5_000) { broker.pending.first { it.isNotEmpty() } }.first()
-        assertEquals("منفذ", pending.memberSlug)
-        broker.decide(pending.id, RoomApprovalDecision.ApproveOnce)
-        // The member finishes after the approval lands.
-        target.reply("session-1", "a-1", "file written [FINAL]")
-        target.eventFlow.emit(OpenCodeEvent.SessionIdle("session-1"))
-
-        assertEquals(RoomTurnResult.Reply("file written [FINAL]"), withTimeout(5_000) { turn.await() })
-        assertEquals(listOf("perm-1" to PermissionResponse.ONCE), target.permissionResponses)
-        assertEquals(
-            listOf(RuntimeRoomAgentGateway.DECISION_APPROVED_ONCE),
-            dao.approvals.map { it.decision },
-        )
-    }
-
-    @Test
-    fun `read-only turn rejects every permission and uses the plan agent`() = runTest {
-        val target = FakeTarget()
-        target.onSend = { sessionId ->
-            eventFlow.emit(
-                OpenCodeEvent.PermissionAsked(
-                    PermissionRequest(id = "perm-1", sessionId = sessionId, permission = "bash"),
-                ),
-            )
-            reply(sessionId, "a-1", "opinion only")
-            eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
-        }
-        val dao = FakeDao()
-        val result = gateway(target, dao).runTurn(request(readOnly = true))
-
-        assertEquals(RoomTurnResult.Reply("opinion only"), result)
-        assertEquals("plan", target.sentPrompts.first().agent)
-        // Give the launched permission handler a chance to land.
-        withTimeout(5_000) {
-            while (target.permissionResponses.isEmpty()) {
-                kotlinx.coroutines.delay(10)
+                )
             }
+            val dao = FakeDao()
+            val broker = RoomApprovalBroker()
+            val gateway = gateway(target, dao, broker)
+
+            val turn = async { gateway.runTurn(request()) }
+            val pending = withTimeout(5_000) { broker.pending.first { it.isNotEmpty() } }.first()
+            assertEquals("منفذ", pending.memberSlug)
+            broker.decide(pending.id, RoomApprovalDecision.ApproveOnce)
+            // The member finishes after the approval lands.
+            target.reply("session-1", "a-1", "file written [FINAL]")
+            target.eventFlow.emit(OpenCodeEvent.SessionIdle("session-1"))
+
+            assertEquals(RoomTurnResult.Reply("file written [FINAL]"), withTimeout(5_000) { turn.await() })
+            assertEquals(listOf("perm-1" to PermissionResponse.ONCE), target.permissionResponses)
+            assertEquals(
+                listOf(RuntimeRoomAgentGateway.DECISION_APPROVED_ONCE),
+                dao.approvals.map { it.decision },
+            )
         }
-        assertEquals(listOf("perm-1" to PermissionResponse.REJECT), target.permissionResponses)
-        assertEquals(
-            listOf(RuntimeRoomAgentGateway.DECISION_REJECTED_READ_ONLY),
-            dao.approvals.map { it.decision },
-        )
-    }
 
     @Test
-    fun `remote target is never substituted for the local account`() = runTest {
-        val remote =
-            FakeTarget(agent = null, type = RuntimeType.REMOTE, kind = BackendKind.REMOTE)
-        val result = gateway(remote).runTurn(request())
-        assertTrue(result is RoomTurnResult.Failure)
-        assertTrue((result as RoomTurnResult.Failure).message.contains("remote", ignoreCase = true))
-        assertTrue(remote.sentPrompts.isEmpty())
-    }
-
-    @Test
-    fun `non-opencode member is refused honestly in 5b`() = runTest {
-        val target = FakeTarget()
-        val result =
-            gateway(target).runTurn(
-                RoomTurnRequest(
-                    member = member(toolId = "codex"),
-                    contextPacket = "task",
-                    kind = HandoffKind.ASK,
-                    readOnly = false,
-                ),
-            )
-        assertTrue(result is RoomTurnResult.Failure)
-        assertTrue(target.sentPrompts.isEmpty())
-    }
-
-    @Test
-    fun `approval timeout rejects instead of approving by silence`() = runTest {
-        val target = FakeTarget()
-        target.onSend = { sessionId ->
-            eventFlow.emit(
-                OpenCodeEvent.PermissionAsked(
-                    PermissionRequest(id = "perm-1", sessionId = sessionId, permission = "bash"),
-                ),
-            )
-            reply(sessionId, "a-1", "could not run it [FINAL]")
-            eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
-        }
-        val dao = FakeDao()
-        val registry = RuntimeRegistry(store = FakeStore(), localTarget = target)
-        val gateway =
-            RuntimeRoomAgentGateway(
-                registry = registry,
-                repository = RoomRepository(dao),
-                roomId = "room-1",
-                workspacePath = "/workspace/sod-rooms/test",
-                approvals = RoomApprovalBroker(),
-                ensureLocalRuntime = { null },
-                approvalTimeoutMillis = 50,
-                pollIntervalMillis = 10,
-            )
-        val result = gateway.runTurn(request())
-        assertEquals(RoomTurnResult.Reply("could not run it [FINAL]"), result)
-        withTimeout(5_000) {
-            while (target.permissionResponses.isEmpty()) {
-                kotlinx.coroutines.delay(10)
+    fun `read-only turn rejects every permission and uses the plan agent`() =
+        runTest {
+            val target = FakeTarget()
+            target.onSend = { sessionId ->
+                eventFlow.emit(
+                    OpenCodeEvent.PermissionAsked(
+                        PermissionRequest(id = "perm-1", sessionId = sessionId, permission = "bash"),
+                    ),
+                )
+                reply(sessionId, "a-1", "opinion only")
+                eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
             }
+            val dao = FakeDao()
+            val result = gateway(target, dao).runTurn(request(readOnly = true))
+
+            assertEquals(RoomTurnResult.Reply("opinion only"), result)
+            assertEquals("plan", target.sentPrompts.first().agent)
+            // Give the launched permission handler a chance to land.
+            withTimeout(5_000) {
+                while (target.permissionResponses.isEmpty()) {
+                    kotlinx.coroutines.delay(10)
+                }
+            }
+            assertEquals(listOf("perm-1" to PermissionResponse.REJECT), target.permissionResponses)
+            assertEquals(
+                listOf(RuntimeRoomAgentGateway.DECISION_REJECTED_READ_ONLY),
+                dao.approvals.map { it.decision },
+            )
         }
-        assertEquals(listOf("perm-1" to PermissionResponse.REJECT), target.permissionResponses)
-        assertEquals(
-            listOf(RuntimeRoomAgentGateway.DECISION_TIMEOUT_REJECTED),
-            dao.approvals.map { it.decision },
-        )
-    }
+
+    @Test
+    fun `remote target is never substituted for the local account`() =
+        runTest {
+            val remote =
+                FakeTarget(agent = null, type = RuntimeType.REMOTE, kind = BackendKind.REMOTE)
+            val result = gateway(remote).runTurn(request())
+            assertTrue(result is RoomTurnResult.Failure)
+            assertTrue((result as RoomTurnResult.Failure).message.contains("remote", ignoreCase = true))
+            assertTrue(remote.sentPrompts.isEmpty())
+        }
+
+    @Test
+    fun `non-opencode member is refused honestly in 5b`() =
+        runTest {
+            val target = FakeTarget()
+            val result =
+                gateway(target).runTurn(
+                    RoomTurnRequest(
+                        member = member(toolId = "codex"),
+                        contextPacket = "task",
+                        kind = HandoffKind.ASK,
+                        readOnly = false,
+                    ),
+                )
+            assertTrue(result is RoomTurnResult.Failure)
+            assertTrue(target.sentPrompts.isEmpty())
+        }
+
+    @Test
+    fun `approval timeout rejects instead of approving by silence`() =
+        runTest {
+            val target = FakeTarget()
+            target.onSend = { sessionId ->
+                eventFlow.emit(
+                    OpenCodeEvent.PermissionAsked(
+                        PermissionRequest(id = "perm-1", sessionId = sessionId, permission = "bash"),
+                    ),
+                )
+                reply(sessionId, "a-1", "could not run it [FINAL]")
+                eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+            }
+            val dao = FakeDao()
+            val registry = RuntimeRegistry(store = FakeStore(), localTarget = target)
+            val gateway =
+                RuntimeRoomAgentGateway(
+                    registry = registry,
+                    repository = RoomRepository(dao),
+                    roomId = "room-1",
+                    workspacePath = "/workspace/sod-rooms/test",
+                    approvals = RoomApprovalBroker(),
+                    ensureLocalRuntime = { null },
+                    approvalTimeoutMillis = 50,
+                    pollIntervalMillis = 10,
+                )
+            val result = gateway.runTurn(request())
+            assertEquals(RoomTurnResult.Reply("could not run it [FINAL]"), result)
+            withTimeout(5_000) {
+                while (target.permissionResponses.isEmpty()) {
+                    kotlinx.coroutines.delay(10)
+                }
+            }
+            assertEquals(listOf("perm-1" to PermissionResponse.REJECT), target.permissionResponses)
+            assertEquals(
+                listOf(RuntimeRoomAgentGateway.DECISION_TIMEOUT_REJECTED),
+                dao.approvals.map { it.decision },
+            )
+        }
 }

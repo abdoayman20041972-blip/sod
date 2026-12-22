@@ -49,8 +49,10 @@ class RoomRepository(
         return message
     }
 
-    suspend fun messagesAfter(roomId: String, afterSeq: Long): List<RoomMessageEntity> =
-        dao.messagesAfter(roomId, afterSeq)
+    suspend fun messagesAfter(
+        roomId: String,
+        afterSeq: Long,
+    ): List<RoomMessageEntity> = dao.messagesAfter(roomId, afterSeq)
 
     suspend fun unfinishedRuns(): List<RunEntity> = dao.unfinishedRuns()
 
@@ -62,8 +64,7 @@ class RoomRepository(
 
     suspend fun messages(roomId: String): List<RoomMessageEntity> = dao.messages(roomId)
 
-    suspend fun accountProfile(profileId: String): AccountProfileEntity? =
-        dao.accountProfile(profileId)
+    suspend fun accountProfile(profileId: String): AccountProfileEntity? = dao.accountProfile(profileId)
 
     /**
      * Stores a message with the seq the engine allocated, so the persisted transcript and the
@@ -92,17 +93,16 @@ class RoomRepository(
         )
     }
 
-    suspend fun updateLastSeenSeq(memberId: String, seq: Long) =
-        dao.updateLastSeenSeq(memberId, seq)
+    suspend fun updateLastSeenSeq(
+        memberId: String,
+        seq: Long,
+    ) = dao.updateLastSeenSeq(memberId, seq)
 
-    suspend fun latestMemberSession(memberId: String): MemberSessionEntity? =
-        dao.latestMemberSession(memberId)
+    suspend fun latestMemberSession(memberId: String): MemberSessionEntity? = dao.latestMemberSession(memberId)
 
-    suspend fun upsertMemberSession(session: MemberSessionEntity) =
-        dao.upsertMemberSession(session)
+    suspend fun upsertMemberSession(session: MemberSessionEntity) = dao.upsertMemberSession(session)
 
     suspend fun upsertRun(run: RunEntity) = dao.upsertRun(run)
 
-    suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) =
-        dao.upsertApprovalRecord(record)
+    suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) = dao.upsertApprovalRecord(record)
 }

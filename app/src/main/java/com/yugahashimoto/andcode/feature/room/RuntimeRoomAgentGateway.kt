@@ -208,10 +208,15 @@ class RuntimeRoomAgentGateway(
     ): RoomTurnResult =
         coroutineScope {
             val state = TurnState()
+            // Approval handlers launch in this turn scope, never the watcher's:
+            // cancelling the watcher below must not kill a handler still waiting
+            // out its approval timeout, or the ask is dropped with no rejection
+            // and no audit record.
+            val turnScope = this
             // Subscribe before sending: a fast runtime can emit idle during sendMessage.
             val watcher: Job =
                 async(start = CoroutineStart.UNDISPATCHED) {
-                    watchEvents(target, member, sessionId, request.readOnly, state, this)
+                    watchEvents(target, member, sessionId, request.readOnly, state, turnScope)
                 }
             val exitWatcher: Job? =
                 target.processExits?.let { exits ->

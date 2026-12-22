@@ -45,20 +45,21 @@ class StartupCommandsRunnerTest {
         return StartupCommandsRunner(
             runtimeDirectory = runtimeDir,
             workspaceDirectory = workspaceDir,
-            trustStore = object : com.yugahashimoto.andcode.feature.actions.ProjectActionTrustStore {
-                override fun trustedHash(projectPath: String): String? =
-                    if (trustStore.trustedHash(projectPath) == TRUSTED_SENTINEL) {
-                        val file = File(workspaceDir, ".and-code/startup-commands.json")
-                        if (file.isFile) ProjectActionTrust.hash(file.readBytes()) else null
-                    } else {
-                        trustStore.trustedHash(projectPath)
-                    }
+            trustStore =
+                object : com.yugahashimoto.andcode.feature.actions.ProjectActionTrustStore {
+                    override fun trustedHash(projectPath: String): String? =
+                        if (trustStore.trustedHash(projectPath) == TRUSTED_SENTINEL) {
+                            val file = File(workspaceDir, ".and-code/startup-commands.json")
+                            if (file.isFile) ProjectActionTrust.hash(file.readBytes()) else null
+                        } else {
+                            trustStore.trustedHash(projectPath)
+                        }
 
-                override fun trust(
-                    projectPath: String,
-                    hash: String,
-                ) = trustStore.trust(projectPath, hash)
-            },
+                    override fun trust(
+                        projectPath: String,
+                        hash: String,
+                    ) = trustStore.trust(projectPath, hash)
+                },
             onApprovalNeeded = { commands, hash -> approvalRequests += commands to hash },
             processStarter = { command, environment, logFile ->
                 val launch = RecordedLaunch(command, environment, logFile)
@@ -324,9 +325,10 @@ class StartupCommandsRunnerTest {
     fun `changed config asks again`() {
         val runner = setUpRunner(trustConfig = false)
         writeConfig("{\"commands\":[{\"command\":\"echo one\"}]}")
-        val approvedHash = ProjectActionTrust.hash(
-            File(workspaceDirectory, ".and-code/startup-commands.json").readBytes(),
-        )
+        val approvedHash =
+            ProjectActionTrust.hash(
+                File(workspaceDirectory, ".and-code/startup-commands.json").readBytes(),
+            )
         trustStore.trust(StartupCommandsRunner.TRUST_KEY, approvedHash)
         writeConfig("{\"commands\":[{\"command\":\"echo two\"}]}")
 

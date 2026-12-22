@@ -39,8 +39,7 @@ class RoomViewModel(
 
     fun messages(roomId: String): Flow<List<RoomMessageEntity>> = repository.observeMessages(roomId)
 
-    suspend fun accountProfile(profileId: String): AccountProfileEntity? =
-        repository.accountProfile(profileId)
+    suspend fun accountProfile(profileId: String): AccountProfileEntity? = repository.accountProfile(profileId)
 
     fun loadCatalog() {
         if (mutableCatalog.value is CatalogState.Loading) return
