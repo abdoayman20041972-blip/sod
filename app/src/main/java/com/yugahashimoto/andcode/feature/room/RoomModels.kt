@@ -1,6 +1,6 @@
 package com.yugahashimoto.andcode.feature.room
 
-/**
+/*
  * Phase 5a room domain model: pure types, no Android, no runtime, no secrets.
  *
  * Design invariants (owner-approved plan, corrected 2026-12-22):

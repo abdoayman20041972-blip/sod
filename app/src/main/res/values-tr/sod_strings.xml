@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Strings added by the Sōd fork. Kept in their own file so the upstream i18n check
+         (which requires every locale to carry every key in strings.xml) is not broken before
+         the fork's localization phase; locales without a translation fall back to English. -->
+    <string name="android_control_not_in_this_build">Screen control and notification access are not included in this build. They are only available in the Sōd Full build; wireless ADB below still works here.</string>
+    <string name="github_intro_scoped">Connect GitHub for repository, Git, and pull request operations.</string>
+    <string name="github_scope_notice">Sōd requests read:user, read:org, repo, and workflow, so agents can also push changes to GitHub Actions workflow files. It does not request gist or notifications. The token remains available to agents for repository work; disconnect here and revoke the app in GitHub settings if you no longer want that access.</string>
+    <string name="sod_dangerous_action_warning">Dangerous action: this always needs your explicit approval and is never auto-approved or remembered.</string>
+    <string name="sod_startup_approval_title">Approve workspace startup commands?</string>
+    <string name="sod_startup_approval_body">This workspace defines commands to run automatically at runtime start. They did not run. Review every command, then approve to trust this exact file; they run on the next start, without the GitHub token.</string>
+    <string name="sod_startup_approve">Trust and run next start</string>
+    <string name="sod_room_title">Group room</string>
+    <string name="sod_room_member_role">Role (you assign it)</string>
+    <string name="sod_room_account_source">What this account provides</string>
+    <string name="sod_room_stopped">Room stopped. Completed turns are kept in the transcript.</string>
+    <string name="sod_room_needs_approval">A member needs your approval. Member messages can never grant it.</string>
+    <string name="sod_room_nav">Rooms</string>
+    <string name="sod_room_list_empty">No rooms yet. Create one with a single OpenCode member on your connected account.</string>
+    <string name="sod_room_create">New room</string>
+    <string name="sod_room_title_hint">Room title</string>
+    <string name="sod_room_member_name">Member name</string>
+    <string name="sod_room_member_slug">Mention name (@name, no spaces)</string>
+    <string name="sod_room_member_slug_invalid">Use letters, digits, - or _ only, and not \"all\".</string>
+    <string name="sod_room_role_hint">Role you assign, e.g. implementer</string>
+    <string name="sod_room_provider">Provider (connected account)</string>
+    <string name="sod_room_model">Model</string>
+    <string name="sod_room_model_default">Account default model</string>
+    <string name="sod_room_catalog_loading">Loading connected providers…</string>
+    <string name="sod_room_catalog_failed">Could not load connected providers. You can still create the room and use the account default model.</string>
+    <string name="sod_room_account_source_default">Connected OpenCode account; quota not reported by the tool</string>
+    <string name="sod_room_create_action">Create</string>
+    <string name="sod_room_cancel">Cancel</string>
+    <string name="sod_room_input_hint">Message… use @name to ask, delegate @name to hand off</string>
+    <string name="sod_room_send">Send</string>
+    <string name="sod_room_stop">Stop</string>
+    <string name="sod_room_running">Member is working…</string>
+    <string name="sod_room_author_you">You</string>
+    <string name="sod_room_author_system">System</string>
+    <string name="sod_room_approval_title">Approval needed from @%1$s</string>
+    <string name="sod_room_question_title">Question from @%1$s</string>
+    <string name="sod_room_approve_once">Approve once</string>
+    <string name="sod_room_reject">Reject</string>
+    <string name="sod_room_approval_note">Once only, never remembered. No reply within 5 minutes means reject.</string>
+    <string name="sod_room_risk_dangerous">Dangerous action</string>
+    <string name="sod_room_risk_sensitive">Sensitive (credentials or security settings)</string>
+    <string name="sod_room_risk_device">Device control</string>
+    <string name="sod_room_risk_network">Network access</string>
+    <string name="sod_room_risk_shell">Shell command</string>
+    <string name="sod_room_notification_channel">Group room runs</string>
+    <string name="sod_room_notification_running">A room member is working…</string>
+    <string name="sod_room_workspace">Workspace: %1$s</string>
+    <string name="sod_room_member_line">@%1$s · %2$s</string>
+</resources>

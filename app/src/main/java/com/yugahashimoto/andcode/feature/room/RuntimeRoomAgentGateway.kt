@@ -234,6 +234,22 @@ class RuntimeRoomAgentGateway(
                 repository.upsertRun(run.copy(state = RUN_RUNNING))
                 awaitReply(target, member, sessionId, baselineIds, state)
             } finally {
+                // Drain before cancelling the watcher: the reply can settle by
+                // transcript polling while a PermissionAsked event is still queued
+                // in the stream, and cancelling here would drop that ask entirely
+                // (no rejection, no audit record). Events are handled in order, so
+                // seeing idle proves every earlier ask was launched as a handler;
+                // a handler appearing proves the same for its own ask. Bounded by
+                // the same grace, and skipped on cancellation.
+                if (isActive && !state.idleSeen) {
+                    withTimeoutOrNull(HANDLER_GRACE_MS) {
+                        while (!state.idleSeen &&
+                            synchronized(state.handlerJobs) { state.handlerJobs.isEmpty() }
+                        ) {
+                            delay(EVENT_DRAIN_POLL_MS)
+                        }
+                    }
+                }
                 watcher.cancel()
                 exitWatcher?.cancel()
                 // Approval handlers are children of this scope: give quick ones (a
@@ -667,5 +683,6 @@ class RuntimeRoomAgentGateway(
         private const val READ_ONLY_AGENT = "plan"
         private const val DEFAULT_POLL_INTERVAL_MS = 2_000L
         private const val HANDLER_GRACE_MS = 2_000L
+        private const val EVENT_DRAIN_POLL_MS = 25L
     }
 }
