@@ -1,4 +1,52 @@
-# AndCode
+# Sōd
+
+> **Sōd** (from the ancient Hebrew *sod*, סוד — "council of counsel" and "secret") is an experimental fork of [AndCode](https://github.com/yuga-hashimoto/and-code) by yuga-hashimoto, used under its MIT license (see [LICENSE](LICENSE); original copyright and attribution are retained).
+>
+> The goal of this fork is a **group room** where multiple AI coding agents — signed in with their normal subscription accounts, not API keys — deliberate together on Android and hand tasks to each other by @-mention, on top of AndCode's on-device Linux runtime. Security hardening from the fork plan (optional device-services flavor, GitHub token scoping, stricter approvals, secret redaction between agents, scoped storage, per-agent HOME isolation) is being implemented branch by branch.
+>
+> **Status: experimental.** This fork is under active development and is not affiliated with AndCode or its author. The upstream README follows below for reference; download links and badges there refer to the original project, not to Sōd releases.
+
+## Sōd build flavors: `standard` (default) and `full`
+
+Sōd ships two distribution flavors of its own, on top of the upstream `github`/`fdroid`/`play` flavors (which are kept unchanged for their original purposes):
+
+| | `standard` (default) | `full` (opt-in) |
+|---|---|---|
+| Accessibility service | **Not declared** | Declared, as upstream |
+| Notification Listener service | **Not declared** | Declared, as upstream |
+| All-files access (`MANAGE_EXTERNAL_STORAGE`) | **Not declared**; app-scoped/SAF storage only | Declared, as upstream |
+| Agent device control (screen/notifications) | Unavailable; the app and its tools say so instead of failing | Available after the user grants it in Android Settings |
+| Firebase Analytics/Crashlytics | Not included | Not included |
+| applicationId | `io.github.abdoayman20041972blip.sod` | `io.github.abdoayman20041972blip.sod.full` (installs beside `standard`, labelled "Sōd Full") |
+
+Play Protect blocks sideloaded apps that merely *declare* an Accessibility or Notification Listener service, which is why the default build strips both declarations from its manifest rather than shipping them disabled. **The `full` build may be blocked by Play Protect for the same reason** — install it only if you actually need agent device control, and do not disable Play Protect to force it in.
+
+Build either flavor from source (the `andcode.noFirebase` property skips the Firebase Gradle plugins, since neither flavor contains Firebase code):
+
+```bash
+./gradlew -Pandcode.noFirebase=true :app:assembleStandardRelease
+./gradlew -Pandcode.noFirebase=true :app:assembleFullRelease
+```
+
+## Sōd GitHub token scopes
+
+When you connect GitHub, Sōd requests only these OAuth scopes:
+
+| Scope | Why it is kept |
+|---|---|
+| `read:user` | Identify the connected account. |
+| `read:org` | Organization membership visibility for organization repositories. |
+| `repo` | Clone, push, pull-request, and issue access for public and private repositories. |
+| `workflow` | Create or modify GitHub Actions workflow files under `.github/workflows/`. |
+
+Sōd no longer requests `gist` or `notifications`, because no app feature calls those APIs; creating/managing gists and reading or marking notifications through the token are unavailable. The `workflow` scope is kept by the project owner's decision so agents can create or modify GitHub Actions workflow files from inside the app. That scope is powerful and its risk is explicit: workflow files define code GitHub executes on its own runners, potentially with repository secrets, so anyone holding this token — including an agent following malicious instructions it read — can make GitHub run code. It is retained for agent automation work, not because it is harmless.
+
+By the project owner's decision, the connected token **remains available to agents** for repository work (`GH_TOKEN` / `OPENCODE_GITHUB_TOKEN` and the Git credential helper inside the Linux runtime); there is no per-session approval gate. Reducing the scopes limits the damage if the token is exposed, but it does not remove it: `repo` is still broad write access to the account's public and private repositories, and an agent — or malicious instructions an agent reads — can read the token from its environment. Sōd scrubs common credential shapes from tool cards, Git clone output, GitHub sign-in errors, selected OAuth logs, and crash reports, but that is defense in depth at display/log boundaries, not isolation.
+
+To review or remove access: disconnect GitHub in Sōd Settings to delete the stored token from the app, and revoke the OAuth app's authorization in your GitHub account settings (Settings → Applications → Authorized OAuth Apps) so the issued token itself stops working. Reconnecting after this change requests the reduced scope set above; a token issued earlier keeps its old scopes until it is revoked and replaced.
+
+---
+
 
 <p align="center">
   <a href="https://github.com/yuga-hashimoto/and-code/actions/workflows/android.yml"><img src="https://github.com/yuga-hashimoto/and-code/actions/workflows/android.yml/badge.svg" alt="CI" /></a>

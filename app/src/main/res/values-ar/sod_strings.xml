@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="android_control_not_in_this_build">التحكم في الشاشة والوصول إلى الإشعارات غير متاحين في هذه النسخة؛ يتوافران فقط في نسخة Sōd الكاملة. أما ADB اللاسلكي بالأسفل فيعمل هنا كالمعتاد.</string>
+    <string name="github_intro_scoped">اربط GitHub لعمليات المستودعات وGit وطلبات السحب.</string>
+    <string name="github_scope_notice">يطلب Sōd نطاقات read:user وread:org وrepo وworkflow، فيستطيع الوكلاء أيضاً دفع تغييرات على ملفات سير عمل GitHub Actions. ولا يطلب gist أو notifications. يظل التوكن متاحاً للوكلاء لعمل المستودعات؛ افصل الاتصال هنا وألغِ صلاحية التطبيق من إعدادات GitHub إذا لم تعد تريد هذا الوصول.</string>
+</resources>

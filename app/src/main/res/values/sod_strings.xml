@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Strings added by the Sōd fork. Kept in their own file so the upstream i18n check
+         (which requires every locale to carry every key in strings.xml) is not broken before
+         the fork's localization phase; locales without a translation fall back to English. -->
+    <string name="android_control_not_in_this_build">Screen control and notification access are not included in this build. They are only available in the Sōd Full build; wireless ADB below still works here.</string>
+    <string name="github_intro_scoped">Connect GitHub for repository, Git, and pull request operations.</string>
+    <string name="github_scope_notice">Sōd requests read:user, read:org, repo, and workflow, so agents can also push changes to GitHub Actions workflow files. It does not request gist or notifications. The token remains available to agents for repository work; disconnect here and revoke the app in GitHub settings if you no longer want that access.</string>
+</resources>

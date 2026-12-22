@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AndCode</string>
+    <string name="app_name">Sōd</string>
     <string name="unofficial_client">অফিশিয়াল নয় এমন ওপেন-সোর্স ক্লায়েন্ট</string>
     <string name="nav_home">হোম</string>
     <string name="nav_chat">চ্যাট</string>

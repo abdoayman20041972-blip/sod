@@ -27,6 +27,9 @@ object SecretRedaction {
             // [A-Za-z0-9] would otherwise leave almost entirely unredacted.
             Regex("sk-[A-Za-z0-9_-]{10,}") to "sk-<redacted>",
             Regex("gh[pousr]_[A-Za-z0-9]{20,}") to "gh_<redacted>",
+            // Fine-grained GitHub personal access tokens use a different prefix and may contain
+            // underscores in the body, so the classic gh[pousr]_ pattern above cannot catch them.
+            Regex("github_pat_[A-Za-z0-9_]{20,}") to "github_pat_<redacted>",
             // Any `key=value` / `"key": "value"` shape whose key names a credential. The key prefix
             // allows `_`/`-` so env-style names (`ANTHROPIC_API_KEY`, `refresh_token`) match despite
             // the `\b` boundary an underscore would otherwise break, and the optional quotes cover

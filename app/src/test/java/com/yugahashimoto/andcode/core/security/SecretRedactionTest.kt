@@ -31,6 +31,16 @@ class SecretRedactionTest {
     }
 
     @Test
+    fun `redacts a fine-grained github token and github token assignments`() {
+        val fineGrained = SecretRedaction.redact("token github_pat_11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ leaked")
+        assertFalse(fineGrained.contains("11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ"))
+
+        val assigned = SecretRedaction.redact("GH_TOKEN=plain-looking-value OPENCODE_GITHUB_TOKEN=another-value")
+        assertFalse(assigned.contains("plain-looking-value"))
+        assertFalse(assigned.contains("another-value"))
+    }
+
+    @Test
     fun `redacts a bearer authorization header`() {
         val redacted = SecretRedaction.redact("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig")
         assertFalse(redacted.contains("eyJhbGciOiJIUzI1NiJ9"))
