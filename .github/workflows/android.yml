@@ -120,6 +120,14 @@ jobs:
           GITHUB_CLIENT_ID: ${{ vars.AND_CODE_GITHUB_CLIENT_ID }}
         run: ./gradlew :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest :agentdisplay:testDebugUnitTest :app:assembleGithubDebug :app:assemblePlayDebug :app:assembleGithubDebugAndroidTest
 
+      - name: Test and build Sōd standard/full debug APKs
+        # Sōd's own flavors contain no Firebase code, so they build with the Firebase Gradle
+        # plugins skipped; standard is the default distributed build, full is compile-checked
+        # here and only distributed deliberately.
+        env:
+          GITHUB_CLIENT_ID: ${{ vars.AND_CODE_GITHUB_CLIENT_ID }}
+        run: ./gradlew -Pandcode.noFirebase=true :app:testStandardDebugUnitTest :app:assembleStandardDebug :app:assembleFullDebug
+
       # assembleRelease runs R8 with minification and resource shrinking, which is the single
       # most expensive task in this workflow. The published artifact is built by release.yml,
       # so pull requests only need it to prove the release build still compiles — which main
