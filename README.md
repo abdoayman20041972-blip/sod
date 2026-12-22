@@ -6,6 +6,28 @@
 >
 > **Status: experimental.** This fork is under active development and is not affiliated with AndCode or its author. The upstream README follows below for reference; download links and badges there refer to the original project, not to Sōd releases.
 
+## Sōd build flavors: `standard` (default) and `full`
+
+Sōd ships two distribution flavors of its own, on top of the upstream `github`/`fdroid`/`play` flavors (which are kept unchanged for their original purposes):
+
+| | `standard` (default) | `full` (opt-in) |
+|---|---|---|
+| Accessibility service | **Not declared** | Declared, as upstream |
+| Notification Listener service | **Not declared** | Declared, as upstream |
+| All-files access (`MANAGE_EXTERNAL_STORAGE`) | **Not declared**; app-scoped/SAF storage only | Declared, as upstream |
+| Agent device control (screen/notifications) | Unavailable; the app and its tools say so instead of failing | Available after the user grants it in Android Settings |
+| Firebase Analytics/Crashlytics | Not included | Not included |
+| applicationId | `io.github.abdoayman20041972blip.sod` | `io.github.abdoayman20041972blip.sod.full` (installs beside `standard`, labelled "Sōd Full") |
+
+Play Protect blocks sideloaded apps that merely *declare* an Accessibility or Notification Listener service, which is why the default build strips both declarations from its manifest rather than shipping them disabled. **The `full` build may be blocked by Play Protect for the same reason** — install it only if you actually need agent device control, and do not disable Play Protect to force it in.
+
+Build either flavor from source (the `andcode.noFirebase` property skips the Firebase Gradle plugins, since neither flavor contains Firebase code):
+
+```bash
+./gradlew -Pandcode.noFirebase=true :app:assembleStandardRelease
+./gradlew -Pandcode.noFirebase=true :app:assembleFullRelease
+```
+
 ---
 
 
