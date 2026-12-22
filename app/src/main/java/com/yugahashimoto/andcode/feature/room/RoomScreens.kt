@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -70,32 +71,31 @@ import java.util.Locale
 
 private val OFFICIAL_TOOLS = listOf("opencode", "codex", "antigravity", "claude-code")
 
-@Composable
-private fun toolLabel(toolId: String): String =
-    stringResource(
-        when (toolId) {
-            "opencode" -> R.string.sod_room_tool_opencode
-            "codex" -> R.string.sod_room_tool_codex
-            "antigravity" -> R.string.sod_room_tool_antigravity
-            "claude-code" -> R.string.sod_room_tool_claude_code
-            "manual:muse" -> R.string.sod_room_manual_muse
-            "manual:instinct" -> R.string.sod_room_manual_instinct
-            "manual:claude" -> R.string.sod_room_manual_claude
-            "manual:chatgpt" -> R.string.sod_room_manual_chatgpt
-            "manual:glm" -> R.string.sod_room_manual_glm
-            "manual:qwen" -> R.string.sod_room_manual_qwen
-            "manual:deepseek" -> R.string.sod_room_manual_deepseek
-            "manual:kimi" -> R.string.sod_room_manual_kimi
-            "manual:minimax" -> R.string.sod_room_manual_minimax
-            "manual:doubao" -> R.string.sod_room_manual_doubao
-            "manual:trae" -> R.string.sod_room_manual_trae
-            "manual:manus" -> R.string.sod_room_manual_manus
-            "manual:genspark" -> R.string.sod_room_manual_genspark
-            "manual:perplexity" -> R.string.sod_room_manual_perplexity
-            "manual:v0" -> R.string.sod_room_manual_v0
-            else -> R.string.sod_room_manual_service
-        },
+private val TOOL_LABELS =
+    mapOf(
+        "opencode" to R.string.sod_room_tool_opencode,
+        "codex" to R.string.sod_room_tool_codex,
+        "antigravity" to R.string.sod_room_tool_antigravity,
+        "claude-code" to R.string.sod_room_tool_claude_code,
+        "manual:muse" to R.string.sod_room_manual_muse,
+        "manual:instinct" to R.string.sod_room_manual_instinct,
+        "manual:claude" to R.string.sod_room_manual_claude,
+        "manual:chatgpt" to R.string.sod_room_manual_chatgpt,
+        "manual:glm" to R.string.sod_room_manual_glm,
+        "manual:qwen" to R.string.sod_room_manual_qwen,
+        "manual:deepseek" to R.string.sod_room_manual_deepseek,
+        "manual:kimi" to R.string.sod_room_manual_kimi,
+        "manual:minimax" to R.string.sod_room_manual_minimax,
+        "manual:doubao" to R.string.sod_room_manual_doubao,
+        "manual:trae" to R.string.sod_room_manual_trae,
+        "manual:manus" to R.string.sod_room_manual_manus,
+        "manual:genspark" to R.string.sod_room_manual_genspark,
+        "manual:perplexity" to R.string.sod_room_manual_perplexity,
+        "manual:v0" to R.string.sod_room_manual_v0,
     )
+
+@Composable
+private fun toolLabel(toolId: String): String = stringResource(TOOL_LABELS[toolId] ?: R.string.sod_room_manual_service)
 
 @Composable
 private fun sourceLabelFor(toolId: String): String =
@@ -150,25 +150,11 @@ fun RoomListScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(rooms, key = { it.id }) { room ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenRoom(room.id) },
-                    ) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(room.title, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = stringResource(R.string.sod_room_workspace, room.workspacePath),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (room.id in runningRooms) {
-                                Text(
-                                    text = stringResource(R.string.sod_room_running),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
+                    RoomCard(
+                        room = room,
+                        running = room.id in runningRooms,
+                        onOpenRoom = onOpenRoom,
+                    )
                 }
             }
         }
@@ -201,6 +187,33 @@ fun RoomListScreen(
     }
 }
 
+@Composable
+private fun RoomCard(
+    room: RoomEntity,
+    running: Boolean,
+    onOpenRoom: (String) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable { onOpenRoom(room.id) },
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(room.title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = stringResource(R.string.sod_room_workspace, room.workspacePath),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (running) {
+                Text(
+                    text = stringResource(R.string.sod_room_running),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
 private data class MemberForm(
     val roomTitle: String,
     val memberName: String,
@@ -212,6 +225,7 @@ private data class MemberForm(
     val sourceLabel: String,
 )
 
+@Suppress("LongMethod") // One dialog holding the whole member form state.
 @Composable
 private fun MemberDialog(
     viewModel: RoomViewModel,
@@ -532,21 +546,10 @@ fun RoomScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(room.title) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showAddMember = true }) {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = stringResource(R.string.sod_room_add_member),
-                        )
-                    }
-                },
+            RoomTopBar(
+                title = room.title,
+                onBack = onBack,
+                onAddMember = { showAddMember = true },
             )
         },
     ) { padding ->
@@ -557,16 +560,12 @@ fun RoomScreen(
             MembersCard(members = members, viewModel = viewModel)
             TaskCard(live = taskCards[room.id], last = tasks.firstOrNull())
             UsageCard(members = members, usage = usage)
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(messages, key = { it.id }) { message ->
-                    RoomMessageRow(message = message, members = members)
-                }
-            }
+            RoomTranscript(
+                messages = messages,
+                members = members,
+                listState = listState,
+                modifier = Modifier.weight(1f),
+            )
             roomManual.forEach { task ->
                 ManualTaskCard(
                     task = task,
@@ -592,27 +591,84 @@ fun RoomScreen(
     }
 
     if (showAddMember) {
-        MemberDialog(
+        AddMemberDialog(
             viewModel = viewModel,
-            title = stringResource(R.string.sod_room_add_member),
-            showRoomTitle = false,
+            roomId = room.id,
             onDismiss = { showAddMember = false },
-            onConfirm = { form, onError ->
-                viewModel.addMember(
-                    roomId = room.id,
-                    memberName = form.memberName,
-                    mentionSlug = form.slug,
-                    role = form.role,
-                    toolId = form.toolId,
-                    providerId = form.providerId,
-                    modelId = form.modelId,
-                    sourceLabel = form.sourceLabel,
-                    onResult = { added ->
-                        if (added) showAddMember = false else onError(true)
-                    },
-                )
-            },
         )
+    }
+}
+
+@Composable
+private fun AddMemberDialog(
+    viewModel: RoomViewModel,
+    roomId: String,
+    onDismiss: () -> Unit,
+) {
+    MemberDialog(
+        viewModel = viewModel,
+        title = stringResource(R.string.sod_room_add_member),
+        showRoomTitle = false,
+        onDismiss = onDismiss,
+        onConfirm = { form, onError ->
+            viewModel.addMember(
+                roomId = roomId,
+                memberName = form.memberName,
+                mentionSlug = form.slug,
+                role = form.role,
+                toolId = form.toolId,
+                providerId = form.providerId,
+                modelId = form.modelId,
+                sourceLabel = form.sourceLabel,
+                onResult = { added ->
+                    if (added) onDismiss() else onError(true)
+                },
+            )
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RoomTopBar(
+    title: String,
+    onBack: () -> Unit,
+    onAddMember: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(title) },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+            }
+        },
+        actions = {
+            IconButton(onClick = onAddMember) {
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = stringResource(R.string.sod_room_add_member),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun RoomTranscript(
+    messages: List<RoomMessageEntity>,
+    members: List<MemberEntity>,
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(messages, key = { it.id }) { message ->
+            RoomMessageRow(message = message, members = members)
+        }
     }
 }
 

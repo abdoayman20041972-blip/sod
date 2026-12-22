@@ -13,6 +13,7 @@ import com.yugahashimoto.andcode.data.room.TaskEntity
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
+import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,7 @@ import java.util.UUID
  * account/model when a quota runs out: the owner picks the member's account and model,
  * and a failure is reported in the room for the owner to act on.
  */
+@Suppress("LongParameterList") // App-scoped coordinator: each parameter is one injected collaborator.
 class RoomCoordinator(
     private val context: Context,
     private val repository: RoomRepository,
@@ -200,6 +202,16 @@ class RoomCoordinator(
      * never treats an API key as the foundation.
      */
     suspend fun loadProviderCatalog(toolId: String = LocalAgent.OPEN_CODE.id): Result<ProviderCatalog> {
+        val target = localCatalogTarget(toolId).getOrElse { return Result.failure(it) }
+        ensureLocalRuntime()?.let { reason ->
+            return Result.failure(IllegalStateException(reason))
+        }
+        target.connect().onFailure { return Result.failure(it) }
+        return runCatching { target.listProviders() }
+    }
+
+    /** The local target whose connected account provides [toolId]'s catalog. */
+    private fun localCatalogTarget(toolId: String): Result<RuntimeTarget> {
         val agent =
             LocalAgent.fromId(toolId)
                 ?: return Result.failure(IllegalStateException("No catalog for manual member '$toolId'."))
@@ -209,11 +221,7 @@ class RoomCoordinator(
                     it.type == RuntimeType.LOCAL &&
                     it.kind == BackendKind.LOCAL
             } ?: return Result.failure(IllegalStateException("Local $toolId runtime is not available."))
-        ensureLocalRuntime()?.let { reason ->
-            return Result.failure(IllegalStateException(reason))
-        }
-        target.connect().onFailure { return Result.failure(it) }
-        return runCatching { target.listProviders() }
+        return Result.success(target)
     }
 
     /**
@@ -333,22 +341,7 @@ class RoomCoordinator(
         // Persist in append order: the engine calls back synchronously, a single
         // consumer writes, so seq order on disk matches the transcript.
         val persistQueue = Channel<RoomMessage>(Channel.UNLIMITED)
-        val persistJob =
-            scope.launch {
-                for (message in persistQueue) {
-                    runCatching {
-                        repository.insertMessageWithSeq(
-                            roomId = roomId,
-                            seq = message.seq,
-                            authorKind = message.authorKind.name,
-                            authorMemberId = message.authorMemberId,
-                            text = message.text,
-                            handoffDepth = message.handoffDepth,
-                            createdAtMillis = message.createdAtMillis,
-                        )
-                    }
-                }
-            }
+        val persistJob = launchMessagePersister(roomId, persistQueue)
         val engine =
             RoomEngine(
                 members = members,
@@ -379,14 +372,7 @@ class RoomCoordinator(
             )
         synchronized(jobs) { engines[roomId] = engine }
         // Task card record: one per user submission, updated with how it ended.
-        val task =
-            TaskEntity(
-                id = UUID.randomUUID().toString(),
-                roomId = roomId,
-                title = SecretRedaction.redact(text.lineSequence().firstOrNull().orEmpty()).take(120),
-                brief = SecretRedaction.redact(text).take(2_000),
-                state = TASK_RUNNING,
-            )
+        val task = newTask(roomId, text)
         runCatching { repository.upsertTask(task) }
         try {
             val outcome = engine.submitUserMessage(text)
@@ -400,16 +386,60 @@ class RoomCoordinator(
                 )
             }
         } finally {
-            // Even on user stop, what the engine already appended must reach disk.
-            withContext(NonCancellable) {
-                persistQueue.close()
-                persistJob.join()
-                engine.lastSeenSeqSnapshot().forEach { (memberId, seq) ->
-                    runCatching { repository.updateLastSeenSeq(memberId, seq) }
-                }
+            finishRoomRun(room, persistQueue, persistJob, engine)
+        }
+    }
+
+    /** Task card record for one user submission, secrets redacted. */
+    private fun newTask(
+        roomId: String,
+        text: String,
+    ): TaskEntity =
+        TaskEntity(
+            id = UUID.randomUUID().toString(),
+            roomId = roomId,
+            title = SecretRedaction.redact(text.lineSequence().firstOrNull().orEmpty()).take(120),
+            brief = SecretRedaction.redact(text).take(2_000),
+            state = TASK_RUNNING,
+        )
+
+    /** Single consumer writing appended messages in seq order. */
+    private fun launchMessagePersister(
+        roomId: String,
+        persistQueue: Channel<RoomMessage>,
+    ): Job =
+        scope.launch {
+            for (message in persistQueue) {
                 runCatching {
-                    repository.upsertRoom(room.copy(updatedAtMillis = clock()))
+                    repository.insertMessageWithSeq(
+                        roomId = roomId,
+                        seq = message.seq,
+                        authorKind = message.authorKind.name,
+                        authorMemberId = message.authorMemberId,
+                        text = message.text,
+                        handoffDepth = message.handoffDepth,
+                        createdAtMillis = message.createdAtMillis,
+                    )
                 }
+            }
+        }
+
+    /** Drains persistence and records last-seen state, even on user stop. */
+    private suspend fun finishRoomRun(
+        room: RoomEntity,
+        persistQueue: Channel<RoomMessage>,
+        persistJob: Job,
+        engine: RoomEngine,
+    ) {
+        // Even on user stop, what the engine already appended must reach disk.
+        withContext(NonCancellable) {
+            persistQueue.close()
+            persistJob.join()
+            engine.lastSeenSeqSnapshot().forEach { (memberId, seq) ->
+                runCatching { repository.updateLastSeenSeq(memberId, seq) }
+            }
+            runCatching {
+                repository.upsertRoom(room.copy(updatedAtMillis = clock()))
             }
         }
     }

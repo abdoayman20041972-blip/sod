@@ -356,10 +356,9 @@ class RoomEngine(
                 // Only the first queued handoff carries the return of control,
                 // so one reply mentioning several members resumes the asker once.
                 val resume = if (resumeAttached) null else resumeFor(item, mention.kind)
-                if (routeToTarget(item, mention, target, replyText, queue, state, resume)) {
-                    enqueued = true
-                    if (resume != null) resumeAttached = true
-                }
+                val routed = routeToTarget(item, mention, target, replyText, queue, state, resume)
+                enqueued = enqueued || routed
+                resumeAttached = resumeAttached || (routed && resume != null)
             }
         }
         return enqueued

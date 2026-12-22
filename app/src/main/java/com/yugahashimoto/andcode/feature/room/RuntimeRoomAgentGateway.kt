@@ -69,6 +69,7 @@ import java.util.UUID
  * non-blocking, Antigravity/Claude Code block until the turn ends; the watcher and
  * approval handlers run concurrently either way.
  */
+@Suppress("LongParameterList", "LargeClass", "TooManyFunctions") // One gateway per room run; see class doc.
 class RuntimeRoomAgentGateway(
     private val registry: RuntimeRegistry,
     private val repository: RoomRepository,
@@ -177,6 +178,16 @@ class RuntimeRoomAgentGateway(
                 is Preparation.Rejected -> return resolved
                 is Preparation.Ready -> resolved.value
             }
+        return openSession(request, target, effective)
+    }
+
+    /** Opens the session and checks the tool can ask for approval on write turns. */
+    private suspend fun openSession(
+        request: RoomTurnRequest,
+        target: RuntimeTarget,
+        effective: RoomMember,
+    ): Preparation<PreparedTurn> {
+        val member = request.member
         val session =
             when (val opened = resolveSession(target, effective)) {
                 is Preparation.Rejected -> return opened
@@ -208,11 +219,11 @@ class RuntimeRoomAgentGateway(
             )
         }
         val fixedProvider = RoomTools.fixedProviderId(member.toolId)
-        if (fixedProvider != null &&
-            member.providerId != null &&
-            member.providerId != fixedProvider &&
-            member.providerId !in RoomTools.providerAliases(member.toolId)
-        ) {
+        val wrongProvider =
+            fixedProvider != null &&
+                member.providerId != null &&
+                member.providerId != fixedProvider
+        if (wrongProvider && member.providerId !in RoomTools.providerAliases(member.toolId)) {
             return RoomTurnResult.Failure(
                 "Member @${member.mentionSlug} names provider '${member.providerId}', but " +
                     "'${member.toolId}' only runs its own provider '$fixedProvider'. " +
@@ -271,11 +282,8 @@ class RuntimeRoomAgentGateway(
         member: RoomMember,
     ): Preparation<RoomMember> {
         val fixedProvider = RoomTools.fixedProviderId(member.toolId)
-        if (member.providerId != null && member.modelId != null) {
+        if (member.modelId != null && (member.providerId != null || fixedProvider != null)) {
             return Preparation.Ready(member.copy(providerId = fixedProvider ?: member.providerId))
-        }
-        if (fixedProvider != null && member.modelId != null) {
-            return Preparation.Ready(member.copy(providerId = fixedProvider))
         }
         val catalog =
             runCatching { target.listProviders() }.getOrElse { error ->
