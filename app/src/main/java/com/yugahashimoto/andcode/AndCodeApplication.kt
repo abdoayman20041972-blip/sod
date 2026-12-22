@@ -370,7 +370,10 @@ class AndCodeApplication : Application() {
         val startupCommandsRunner =
             StartupCommandsRunner(
                 runtimeDirectory = runtimeDirectory,
-                githubToken = { settings.githubToken },
+                trustStore = settings,
+                onApprovalNeeded = { commands, hash ->
+                    notifications.notifyStartupCommandsApproval(commands, hash)
+                },
             )
         val launcher =
             LocalRuntimeProcessLauncher(
