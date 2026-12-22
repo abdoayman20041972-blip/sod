@@ -20,6 +20,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.yugahashimoto.andcode.BuildConfig
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.util.pollWhileActive
 import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplayStatus
@@ -344,16 +345,21 @@ class AppAndroidControlExecutor(
 
     override fun uiGlobalAction(action: String): Boolean = requireAccessibilityService().performGlobal(action)
 
-    override fun listNotifications(limit: Int): List<ActiveNotificationInfo> = AndCodeNotificationListenerService.listActive(limit)
+    override fun listNotifications(limit: Int): List<ActiveNotificationInfo> {
+        requireDeviceControl()
+        return AndCodeNotificationListenerService.listActive(limit)
+    }
 
     override fun replyNotification(
         key: String,
         text: String,
     ) {
+        requireDeviceControl()
         AndCodeNotificationListenerService.reply(key, text)
     }
 
     override fun dismissNotification(key: String) {
+        requireDeviceControl()
         AndCodeNotificationListenerService.dismiss(key)
     }
 
@@ -413,9 +419,23 @@ class AppAndroidControlExecutor(
             "was updated during this install."
     }
 
-    private fun requireAccessibilityService(): AndCodeAccessibilityService =
-        AndCodeAccessibilityService.currentInstance()
+    private fun requireAccessibilityService(): AndCodeAccessibilityService {
+        requireDeviceControl()
+        return AndCodeAccessibilityService.currentInstance()
             ?: error("AndCode Accessibility Service is not enabled. Enable it in Android Settings -> Accessibility.")
+    }
+
+    /**
+     * In builds without the device-control services (`standard`, `play`) the services are not
+     * declared at all, so "enable it in Settings" would send the agent and the user chasing a
+     * screen that does not exist. Fail with the actual reason instead.
+     */
+    private fun requireDeviceControl() {
+        check(BuildConfig.HAS_DEVICE_CONTROL) {
+            "Device control is not available in this build: it declares no Accessibility or " +
+                "Notification Listener service. Install the Sōd Full build to use it."
+        }
+    }
 
     private fun requireConnectedAdbTarget(): String {
         val state =
