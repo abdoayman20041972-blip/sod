@@ -70,7 +70,7 @@ fun AndroidControlSetupSheet(
             )
             SectionCard {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!com.yugahashimoto.andcode.BuildConfig.IS_PLAY_DISTRIBUTION) {
+                    if (com.yugahashimoto.andcode.BuildConfig.HAS_DEVICE_CONTROL) {
                         PermissionSetupRow(
                             icon = Icons.Default.Build,
                             title = stringResource(R.string.android_accessibility_settings_row),
@@ -84,6 +84,14 @@ fun AndroidControlSetupSheet(
                             statusText = grantStatusText(status.notificationAccessGranted),
                             granted = status.notificationAccessGranted,
                             onClick = onOpenNotificationAccess,
+                        )
+                    } else {
+                        // standard/play builds declare neither service, so there is no settings
+                        // screen to send the user to; say so instead of silently omitting rows.
+                        Text(
+                            text = stringResource(R.string.android_control_not_in_this_build),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="android_control_not_in_this_build">التحكم في الشاشة والوصول إلى الإشعارات غير متاحين في هذه النسخة؛ يتوافران فقط في نسخة Sōd الكاملة. أما ADB اللاسلكي بالأسفل فيعمل هنا كالمعتاد.</string>
+</resources>
