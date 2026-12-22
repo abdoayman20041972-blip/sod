@@ -181,11 +181,9 @@ class StartupCommandsRunner(
     companion object {
         /** Trust-store key for the workspace startup-commands file. */
         const val TRUST_KEY = "startup-commands:/workspace/.and-code/startup-commands.json"
-    }
 
-    private companion object {
-        const val CONFIG_FILE_RELATIVE_PATH = ".and-code/startup-commands.json"
-        const val LOG_FILE_PREFIX = "startup-command"
+        private const val CONFIG_FILE_RELATIVE_PATH = ".and-code/startup-commands.json"
+        private const val LOG_FILE_PREFIX = "startup-command"
     }
 }
 

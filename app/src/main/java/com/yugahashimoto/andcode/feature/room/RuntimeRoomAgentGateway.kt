@@ -116,12 +116,12 @@ class RuntimeRoomAgentGateway(
                 run.copy(
                     state = if (result is RoomTurnResult.Reply) RUN_COMPLETED else RUN_FAILED,
                     finishedAtMillis = clock(),
-                    inputTokens = (result as? ReplyWithUsage)?.inputTokens,
-                    outputTokens = (result as? ReplyWithUsage)?.outputTokens,
-                    reportedCost = (result as? ReplyWithUsage)?.reportedCost,
+                    inputTokens = (result as? RoomTurnResult.Reply)?.inputTokens,
+                    outputTokens = (result as? RoomTurnResult.Reply)?.outputTokens,
+                    reportedCost = (result as? RoomTurnResult.Reply)?.reportedCost,
                 ),
             )
-            (result as? ReplyWithUsage)?.reply ?: result
+            result
         } catch (cancellation: CancellationException) {
             // Engine timeout or user stop: abort the member's session so it does not keep
             // writing after the room has moved on, record the interruption, rethrow.
@@ -139,14 +139,6 @@ class RuntimeRoomAgentGateway(
             )
         }
     }
-
-    /** Reply plus the usage the runtime itself reported; nulls mean "not reported". */
-    private data class ReplyWithUsage(
-        val reply: RoomTurnResult.Reply,
-        val inputTokens: Long?,
-        val outputTokens: Long?,
-        val reportedCost: Double?,
-    ) : RoomTurnResult
 
     private suspend fun executeTurn(
         target: RuntimeTarget,
@@ -458,8 +450,8 @@ class RuntimeRoomAgentGateway(
             )
         }
         return SettledReply(
-            ReplyWithUsage(
-                reply = RoomTurnResult.Reply(text),
+            RoomTurnResult.Reply(
+                text = text,
                 inputTokens = last.info.tokens?.input,
                 outputTokens = last.info.tokens?.output,
                 reportedCost = last.info.cost,

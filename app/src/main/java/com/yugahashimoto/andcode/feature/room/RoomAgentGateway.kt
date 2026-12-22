@@ -22,7 +22,16 @@ data class RoomTurnRequest(
 )
 
 sealed interface RoomTurnResult {
-    data class Reply(val text: String) : RoomTurnResult
+    /**
+     * A member reply plus the usage the tool itself reported; nulls mean
+     * "not reported" and are shown honestly as such, never invented.
+     */
+    data class Reply(
+        val text: String,
+        val inputTokens: Long? = null,
+        val outputTokens: Long? = null,
+        val reportedCost: Double? = null,
+    ) : RoomTurnResult
 
     data class Failure(val message: String) : RoomTurnResult
 
