@@ -3869,7 +3869,8 @@ class ChatViewModel(
                     permission.sessionId,
                     permission.id,
                     response,
-                    remember,
+                    // A remembered grant is never kept for risky actions.
+                    remember && com.yugahashimoto.andcode.core.security.ApprovalPolicy.mayAlwaysAllow(permission),
                 )
             }.onSuccess { accepted ->
                 if (accepted) {
@@ -4362,7 +4363,8 @@ class ChatViewModel(
     }
 
     private fun handlePermissionAsked(event: OpenCodeEvent.PermissionAsked) {
-        if (shouldAutoAccept()) {
+        // Sōd strict approvals: auto-accept never covers dangerous actions.
+        if (com.yugahashimoto.andcode.core.security.ApprovalPolicy.mayAutoAccept(event.request, shouldAutoAccept())) {
             val request = event.request
             val autoBackend = backend ?: return
             viewModelScope.launch {
