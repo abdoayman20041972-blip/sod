@@ -104,7 +104,10 @@ val appModule =
             val startupCommandsRunner =
                 StartupCommandsRunner(
                     runtimeDirectory = runtimeDirectory,
-                    githubToken = { settings.githubToken },
+                    trustStore = settings,
+                    onApprovalNeeded = { commands, hash ->
+                        get<RuntimeNotificationHelper>().notifyStartupCommandsApproval(commands, hash)
+                    },
                 )
             LocalRuntimeProcessLauncher(
                 runtimeDirectory = runtimeDirectory,

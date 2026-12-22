@@ -404,7 +404,10 @@ class SettingsViewModel(
                 settingsTick.update { it + 1 }
                 onLocalRuntimeRestartNeeded?.invoke()
             }.onFailure { error ->
-                githubState.value = GitHubState(message = error.message ?: "GitHub authorization failed")
+                githubState.value =
+                    GitHubState(
+                        message = error.message?.let(SecretRedaction::redact) ?: "GitHub authorization failed",
+                    )
             }
         }
     }
@@ -631,7 +634,8 @@ class SettingsViewModel(
                                 completed = result.getOrDefault(false)
                                 android.util.Log.w(
                                     TAG,
-                                    "completeProviderOAuth attempt=$attempt completed=$completed error=${result.exceptionOrNull()?.message}",
+                                    "completeProviderOAuth attempt=$attempt completed=$completed " +
+                                        "error=${result.exceptionOrNull()?.message?.let(SecretRedaction::redact)}",
                                 )
                                 if (!completed) delay(AUTO_OAUTH_POLL_MS)
                             }
@@ -644,7 +648,12 @@ class SettingsViewModel(
                         }
                     }
                     .onFailure { error ->
-                        android.util.Log.e(TAG, "authorizeProvider FAILED: ${error.message}", error)
+                        // Do not pass the throwable itself to Log: its message/stack can echo a
+                        // credential returned by a provider or CLI.
+                        android.util.Log.e(
+                            TAG,
+                            "authorizeProvider FAILED: ${error.message?.let(SecretRedaction::redact)}",
+                        )
                         updateProviderAuthError(error)
                     }
             }

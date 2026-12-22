@@ -18,6 +18,21 @@ class PermissionActionReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent?,
     ) {
+        if (intent?.action == RuntimeNotificationHelper.ACTION_STARTUP_COMMANDS_APPROVAL) {
+            val hash = intent.getStringExtra(RuntimeNotificationHelper.EXTRA_STARTUP_HASH) ?: return
+            val approve = intent.getBooleanExtra(RuntimeNotificationHelper.EXTRA_STARTUP_APPROVE, false)
+            val app = context.applicationContext as? AndCodeApplication ?: return
+            if (approve) {
+                runCatching {
+                    app.settings.trust(
+                        com.yugahashimoto.andcode.runtime.local.StartupCommandsRunner.TRUST_KEY,
+                        hash,
+                    )
+                }
+            }
+            runCatching { app.notifications.cancelStartupCommandsApproval() }
+            return
+        }
         if (intent?.action != RuntimeNotificationHelper.ACTION_PERMISSION_RESPONSE) return
         val sessionId = intent.getStringExtra(RuntimeNotificationHelper.EXTRA_SESSION_ID) ?: return
         val permissionId = intent.getStringExtra(RuntimeNotificationHelper.EXTRA_PERMISSION_ID) ?: return

@@ -545,7 +545,8 @@ class ClaudeCodeRuntime(
 
         val effectiveMode =
             if (permissionMode.requiresBridge && !ClaudePermissionHooks.isInstalled(runtime.rootfs)) {
-                ClaudePermissionMode.ACCEPT_EDITS
+                // No bridge to answer prompts: fall back to plan, never to silent auto-approval.
+                ClaudePermissionMode.PLAN
             } else {
                 permissionMode
             }

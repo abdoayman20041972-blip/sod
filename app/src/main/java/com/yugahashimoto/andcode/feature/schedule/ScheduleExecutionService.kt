@@ -540,7 +540,7 @@ class ScheduleExecutionService : Service() {
                     }
                     is OpenCodeEvent.PermissionAsked -> {
                         if (event.request.sessionId != targetSessionId) return@collect
-                        if (autoAccept) {
+                        if (com.yugahashimoto.andcode.core.security.ApprovalPolicy.mayAutoAccept(event.request, autoAccept)) {
                             runCatching {
                                 target.respondToPermission(
                                     event.request.sessionId,

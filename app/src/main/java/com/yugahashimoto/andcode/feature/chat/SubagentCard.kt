@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.OpenCodePart
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.runtime.local.ANTIGRAVITY_SUBAGENT_TOOL
 import com.yugahashimoto.andcode.runtime.local.CODEX_COLLAB_AGENT_TOOL
 import com.yugahashimoto.andcode.runtime.local.CODEX_SUBAGENT_ACTIVITY_TOOL
@@ -231,7 +232,7 @@ private fun parseCodexCollabCallMeta(state: Map<String, JsonElement>): SubagentM
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
             .orEmpty()
             .ifEmpty { listOfNotNull(state.string("agentThreadId")) }
-    val prompt = state.string("prompt") ?: legacy?.string("prompt")
+    val prompt = (state.string("prompt") ?: legacy?.string("prompt"))?.let(SecretRedaction::redact)
     val model = state.string("model") ?: legacy?.string("model")
     val effort = state.string("reasoningEffort") ?: legacy?.string("reasoningEffort")
     return SubagentMeta.CodexCollabCall(
@@ -257,8 +258,8 @@ private fun parseClaudeRunMeta(
         input?.string("subagent_type")
             ?: input?.string("agent_type")
             ?: state.string(ClaudeStreamJsonParser.SUBAGENT_TYPE_STATE_KEY)
-    val description = input?.string("description")
-    val prompt = input?.string("prompt")
+    val description = input?.string("description")?.let(SecretRedaction::redact)
+    val prompt = input?.string("prompt")?.let(SecretRedaction::redact)
     val model = state.string(ClaudeStreamJsonParser.SUBAGENT_MODEL_STATE_KEY) ?: input?.string("model")
     val agentId = state.string(ClaudeStreamJsonParser.SUBAGENT_AGENT_ID_STATE_KEY)
     val rawChildren = state[ClaudeStreamJsonParser.SUBAGENT_PARTS_STATE_KEY] as? JsonArray

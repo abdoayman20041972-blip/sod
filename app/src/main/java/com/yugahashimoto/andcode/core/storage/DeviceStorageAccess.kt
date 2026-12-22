@@ -24,7 +24,7 @@ class DeviceStorageAccess(
     private val context: Context,
 ) {
     fun isGranted(): Boolean {
-        if (BuildConfig.IS_PLAY_DISTRIBUTION) return false
+        if (!BuildConfig.HAS_ALL_FILES_ACCESS) return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
@@ -34,11 +34,11 @@ class DeviceStorageAccess(
     }
 
     /** True when the grant lives on a settings screen instead of a runtime permission dialog. */
-    fun needsSettingsScreen(): Boolean = !BuildConfig.IS_PLAY_DISTRIBUTION && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+    fun needsSettingsScreen(): Boolean = BuildConfig.HAS_ALL_FILES_ACCESS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     /** The runtime permissions to request on the releases that still use them. */
     fun runtimePermissions(): Array<String> =
-        if (BuildConfig.IS_PLAY_DISTRIBUTION || needsSettingsScreen()) {
+        if (!BuildConfig.HAS_ALL_FILES_ACCESS || needsSettingsScreen()) {
             emptyArray()
         } else {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)

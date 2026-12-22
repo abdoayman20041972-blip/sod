@@ -19,7 +19,14 @@ plugins {
 // `gradleprops` field this project's future fdroiddata metadata will declare) to produce a build
 // with no Firebase/Google Play services code at all.
 val isFdroidBuild = providers.gradleProperty("andcode.fdroidBuild").orNull.toBoolean()
-if (!isFdroidBuild) {
+
+// The Sōd `standard`/`full` flavors ship no Firebase code (no-op reporters, like `fdroid`), and
+// google-services.json still names the upstream package, so their builds skip the Firebase
+// plugins outright with -Pandcode.noFirebase=true instead of merely leaving Firebase off the
+// flavor classpath.
+val skipFirebasePlugins =
+    isFdroidBuild || providers.gradleProperty("andcode.noFirebase").orNull.toBoolean()
+if (!skipFirebasePlugins) {
     apply(plugin = "com.google.gms.google-services")
     apply(plugin = "com.google.firebase.crashlytics")
 }
@@ -145,13 +152,20 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.yugahashimoto.andcode"
+        applicationId = "io.github.abdoayman20041972blip.sod"
         minSdk = 26
         targetSdk = 35
         versionCode = 100
         versionName = "1.2.69"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "IS_PLAY_DISTRIBUTION", "false")
+
+        // Device-control services (Accessibility + Notification Listener) and all-files access
+        // are declared by the main manifest, so flavors that keep them inherit `true` here.
+        // `standard` and `play` strip both from their manifests and flip these to `false`; code
+        // must gate on the flags, never assume the services exist.
+        buildConfigField("boolean", "HAS_DEVICE_CONTROL", "true")
+        buildConfigField("boolean", "HAS_ALL_FILES_ACCESS", "true")
 
         // The on-device runtime (see ANDROID_ABIS in scripts/prepare_android_runtime_native_libs.py)
         // only exists for these two ABIs. Without the filter JNA and Vosk drag in libraries for
@@ -186,6 +200,29 @@ android {
             dimension = "distribution"
             targetSdk = 36
             buildConfigField("boolean", "IS_PLAY_DISTRIBUTION", "true")
+            buildConfigField("boolean", "HAS_DEVICE_CONTROL", "false")
+            buildConfigField("boolean", "HAS_ALL_FILES_ACCESS", "false")
+        }
+        // Sōd's default distributed build: like `play` it strips the Accessibility and
+        // Notification Listener services and all-files access (app/src/standard/AndroidManifest.xml),
+        // so sideloading it does not trip Play Protect's restricted-services block, but without
+        // Play's other constraints (targetSdk stays at the default). No Firebase code; build with
+        // -Pandcode.noFirebase=true.
+        create("standard") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "HAS_DEVICE_CONTROL", "false")
+            buildConfigField("boolean", "HAS_ALL_FILES_ACCESS", "false")
+        }
+        // Sōd's opt-in build for users who explicitly want agent device control: keeps the
+        // Accessibility and Notification Listener services and all-files access exactly as
+        // upstream declares them. Play Protect may block sideloading it for declaring those
+        // services. The applicationId suffix lets it coexist with `standard` on one device.
+        // No Firebase code; build with -Pandcode.noFirebase=true.
+        create("full") {
+            dimension = "distribution"
+            applicationIdSuffix = ".full"
+            versionNameSuffix = "-full"
         }
     }
 

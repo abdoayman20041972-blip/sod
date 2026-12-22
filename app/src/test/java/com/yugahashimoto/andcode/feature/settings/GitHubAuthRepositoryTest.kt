@@ -13,6 +13,15 @@ import java.net.UnknownHostException
 @OptIn(ExperimentalCoroutinesApi::class)
 class GitHubAuthRepositoryTest {
     @Test
+    fun `oauth scopes stay limited to account org repository and workflow access`() {
+        assertEquals("read:user read:org repo workflow", GITHUB_OAUTH_SCOPES)
+        assertFalse(GITHUB_OAUTH_SCOPES.split(' ').contains("gist"))
+        assertFalse(GITHUB_OAUTH_SCOPES.split(' ').contains("notifications"))
+        assertFalse(GITHUB_OAUTH_SCOPES.split(' ').contains("admin:org"))
+        assertFalse(GITHUB_OAUTH_SCOPES.split(' ').contains("delete_repo"))
+    }
+
+    @Test
     fun `blank client id disables device flow`() {
         assertFalse(GitHubAuthRepositoryTestProbe.isConfigured(""))
         assertTrue(GitHubAuthRepositoryTestProbe.isConfigured("client-id"))

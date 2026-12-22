@@ -355,7 +355,7 @@ object AgentSettingsCatalog {
             AgentSettingDescriptor(
                 key = "autoAcceptPermissions",
                 category = "security",
-                description = "Auto-approve every tool permission request from agents.",
+                description = "Auto-approve routine tool permission requests from agents. Dangerous actions always ask.",
                 type = AgentSettingType.BOOLEAN,
                 read = { it.autoAcceptPermissions },
                 protectedReason = PROTECTED_SECURITY,

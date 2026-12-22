@@ -38,7 +38,12 @@ fun GitHubSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Icon(Icons.Default.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Text(stringResource(R.string.github_intro))
+            Text(stringResource(R.string.github_intro_scoped))
+            Text(
+                stringResource(R.string.github_scope_notice),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(state.githubLogin ?: stringResource(R.string.github_not_connected))
             state.githubMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             // Without a client ID the connect button below is disabled forever, and a dead button
