@@ -1609,7 +1609,6 @@
     <string name="android_adb_settings_row">Wireless debugging (ADB)</string>
     <string name="android_control_setup_title">Set up Android device control</string>
     <string name="android_control_setup_description">Android only lets you grant these permissions yourself. Tap an item to open the matching settings screen; once allowed, the agent can use screen control and notifications, plus wireless ADB on Android 11 and later. You can change this later in Settings.</string>
-    <string name="android_control_not_in_this_build">Screen control and notification access are not included in this build. They are only available in the Sōd Full build; wireless ADB below still works here.</string>
     <string name="android_control_setup_close">Close</string>
     <string name="mcp_opt_in_enable">Turn on</string>
     <string name="mcp_opt_in_keep_off">Keep off</string>
