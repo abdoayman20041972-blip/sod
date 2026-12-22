@@ -537,7 +537,7 @@
     <string name="chat_mode_auto_accept">Auto accept</string>
     <string name="chat_auto_accept_short">Auto</string>
     <string name="run_settings_title">Run settings</string>
-    <string name="run_settings_auto_accept_caption">Approve permission prompts without asking</string>
+    <string name="run_settings_auto_accept_caption">Approve routine permission prompts without asking. Dangerous actions always ask.</string>
     <string name="run_settings_model_default">Model default</string>
     <string name="run_settings_default_effort">Model default (%1$s)</string>
     <string name="run_settings_default_effort_short">%1$s (default)</string>
