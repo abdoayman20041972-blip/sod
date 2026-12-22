@@ -145,7 +145,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.yugahashimoto.andcode"
+        applicationId = "io.github.abdoayman20041972blip.sod"
         minSdk = 26
         targetSdk = 35
         versionCode = 100

@@ -1,4 +1,13 @@
-# AndCode
+# Sōd
+
+> **Sōd** (from the ancient Hebrew *sod*, סוד — "council of counsel" and "secret") is an experimental fork of [AndCode](https://github.com/yuga-hashimoto/and-code) by yuga-hashimoto, used under its MIT license (see [LICENSE](LICENSE); original copyright and attribution are retained).
+>
+> The goal of this fork is a **group room** where multiple AI coding agents — signed in with their normal subscription accounts, not API keys — deliberate together on Android and hand tasks to each other by @-mention, on top of AndCode's on-device Linux runtime. Security hardening from the fork plan (optional device-services flavor, GitHub token scoping, stricter approvals, secret redaction between agents, scoped storage, per-agent HOME isolation) is being implemented branch by branch.
+>
+> **Status: experimental.** This fork is under active development and is not affiliated with AndCode or its author. The upstream README follows below for reference; download links and badges there refer to the original project, not to Sōd releases.
+
+---
+
 
 <p align="center">
   <a href="https://github.com/yuga-hashimoto/and-code/actions/workflows/android.yml"><img src="https://github.com/yuga-hashimoto/and-code/actions/workflows/android.yml/badge.svg" alt="CI" /></a>
