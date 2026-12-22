@@ -53,4 +53,56 @@ class RoomRepository(
         dao.messagesAfter(roomId, afterSeq)
 
     suspend fun unfinishedRuns(): List<RunEntity> = dao.unfinishedRuns()
+
+    // --- Phase 5b: real gateway / coordinator access ---
+
+    suspend fun room(roomId: String): RoomEntity? = dao.room(roomId)
+
+    suspend fun members(roomId: String): List<MemberEntity> = dao.members(roomId)
+
+    suspend fun messages(roomId: String): List<RoomMessageEntity> = dao.messages(roomId)
+
+    suspend fun accountProfile(profileId: String): AccountProfileEntity? =
+        dao.accountProfile(profileId)
+
+    /**
+     * Stores a message with the seq the engine allocated, so the persisted transcript and the
+     * engine's in-memory seq (and every member's delta cursor) stay the same numbering.
+     */
+    suspend fun insertMessageWithSeq(
+        roomId: String,
+        seq: Long,
+        authorKind: String,
+        authorMemberId: String?,
+        text: String,
+        handoffDepth: Int,
+        createdAtMillis: Long,
+    ) {
+        dao.insertMessage(
+            RoomMessageEntity(
+                id = UUID.randomUUID().toString(),
+                roomId = roomId,
+                seq = seq,
+                authorKind = authorKind,
+                authorMemberId = authorMemberId,
+                text = SecretRedaction.redact(text),
+                handoffDepth = handoffDepth,
+                createdAtMillis = createdAtMillis,
+            ),
+        )
+    }
+
+    suspend fun updateLastSeenSeq(memberId: String, seq: Long) =
+        dao.updateLastSeenSeq(memberId, seq)
+
+    suspend fun latestMemberSession(memberId: String): MemberSessionEntity? =
+        dao.latestMemberSession(memberId)
+
+    suspend fun upsertMemberSession(session: MemberSessionEntity) =
+        dao.upsertMemberSession(session)
+
+    suspend fun upsertRun(run: RunEntity) = dao.upsertRun(run)
+
+    suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) =
+        dao.upsertApprovalRecord(record)
 }

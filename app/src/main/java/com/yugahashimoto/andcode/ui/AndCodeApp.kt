@@ -127,6 +127,7 @@ import com.yugahashimoto.andcode.feature.inbox.InboxViewModel
 import com.yugahashimoto.andcode.feature.onboarding.AndroidSetupScreen
 import com.yugahashimoto.andcode.feature.onboarding.OnboardingChoiceScreen
 import com.yugahashimoto.andcode.feature.schedule.ScheduleEditorScreen
+import com.yugahashimoto.andcode.feature.room.RoomViewModel
 import com.yugahashimoto.andcode.feature.schedule.ScheduleListScreen
 import com.yugahashimoto.andcode.feature.schedule.ScheduleRunsScreen
 import com.yugahashimoto.andcode.feature.schedule.ScheduleViewModel
@@ -182,6 +183,7 @@ import com.yugahashimoto.andcode.ui.navigation.guestBrowserRoute
 import com.yugahashimoto.andcode.ui.navigation.scheduleDetailRoute
 import com.yugahashimoto.andcode.ui.navigation.scheduleEditRoute
 import com.yugahashimoto.andcode.ui.navigation.settingsNavGraph
+import com.yugahashimoto.andcode.ui.navigation.roomNavGraph
 import com.yugahashimoto.andcode.ui.navigation.terminalRoute
 import com.yugahashimoto.andcode.ui.navigation.workspaceNavGraph
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
@@ -375,6 +377,15 @@ fun AndCodeApp(
         )
     val schedules by scheduleViewModel.schedules.collectAsState()
     val scheduleRuns by scheduleViewModel.runs.collectAsState()
+
+    val roomViewModel: RoomViewModel =
+        viewModel(
+            key = "rooms",
+            factory =
+                ViewModelFactory {
+                    RoomViewModel(app.roomRepository, app.roomCoordinator)
+                },
+        )
 
     // A crash the user hit while away from a computer is only recoverable from here. Copying is
     // what discards the record; closing the dialog only hides it, and the diagnostics sheet still
@@ -2363,6 +2374,12 @@ fun AndCodeApp(
                                 onBack = { navController.popBackStack() },
                             )
                         }
+
+                        roomNavGraph(
+                            navController = navController,
+                            roomViewModel = roomViewModel,
+                            onOpenDrawer = { openDrawer() },
+                        )
 
                         workspaceNavGraph(
                             navController = navController,

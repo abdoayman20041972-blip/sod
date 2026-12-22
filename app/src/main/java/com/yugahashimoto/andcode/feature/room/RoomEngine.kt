@@ -25,6 +25,12 @@ class RoomEngine(
     private val gateway: RoomAgentGateway,
     private val clock: () -> Long = System::currentTimeMillis,
     private val roomSummary: String = "",
+    /** Persisted transcript to continue from (Phase 5b); seq numbering carries on after it. */
+    initialMessages: List<RoomMessage> = emptyList(),
+    /** Per-member delta cursors restored from persistence, keyed by member id. */
+    initialLastSeenSeq: Map<String, Long> = emptyMap(),
+    /** Called synchronously for every newly appended message, so the caller can persist it. */
+    private val onMessage: (RoomMessage) -> Unit = {},
 ) {
     private val membersBySlug: Map<String, RoomMember>
     private val membersById: Map<String, RoomMember>
@@ -39,9 +45,9 @@ class RoomEngine(
     }
 
     private val mutex = Mutex()
-    private val messages = mutableListOf<RoomMessage>()
-    private var nextSeq = 1L
-    private val lastSeenSeq = mutableMapOf<String, Long>()
+    private val messages = initialMessages.sortedBy { it.seq }.toMutableList()
+    private var nextSeq = (messages.maxOfOrNull { it.seq } ?: 0L) + 1L
+    private val lastSeenSeq = initialLastSeenSeq.toMutableMap()
     private var lastUserFingerprint: String? = null
     private var consecutiveFailures = 0
     private var dailyDay = -1L
@@ -52,6 +58,9 @@ class RoomEngine(
 
     /** Snapshot of the room transcript in seq order (already secret-redacted). */
     fun transcript(): List<RoomMessage> = messages.toList()
+
+    /** Per-member delta cursors, for the caller to persist after a run. */
+    fun lastSeenSeqSnapshot(): Map<String, Long> = lastSeenSeq.toMap()
 
     /** Requests a graceful stop after the current turn, with a recorded summary. */
     fun stop() {
@@ -303,6 +312,7 @@ class RoomEngine(
                 createdAtMillis = clock(),
             )
         messages += message
+        onMessage(message)
         return message
     }
 

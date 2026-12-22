@@ -332,10 +332,15 @@ other with `@` mentions. Design rules, set by the project owner:
   permissions, and secrets are redacted before any text crosses between
   members or is stored in the room transcript.
 
-Status: Phase 5a (this branch) is the pure engine, room data model, and unit
-tests with fake agents only — no real member runs yet, and there is no room
-UI. A real OpenCode member and a minimal screen are Phase 5b; a second
-ordinary-account member with `@` handoff is the MVP (5c–5d).
+Status: Phase 5a is the pure engine, room data model, and unit tests with
+fake agents. Phase 5b (this branch) adds the real gateway over the app's
+manual runtime registry, one OpenCode member on the connected ordinary
+account (free models/quota or subscription — the room does not distinguish),
+a minimal room screen with an in-room approval card (approve once / reject,
+never remembered, timeout means reject), and a foreground service while a
+member works. A second ordinary-account member with `@` handoff is the MVP
+(5c–5d). Device verification of 5b (a full file task approved inside the
+room) is still outstanding.
 
 ## Handoff (Runtime Switching Mid-Conversation)
 

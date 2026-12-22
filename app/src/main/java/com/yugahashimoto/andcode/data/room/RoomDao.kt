@@ -29,6 +29,12 @@ interface RoomDao {
     @Query("SELECT * FROM room_members WHERE roomId = :roomId ORDER BY displayName ASC")
     fun observeMembers(roomId: String): Flow<List<MemberEntity>>
 
+    @Query("SELECT * FROM room_members WHERE roomId = :roomId ORDER BY displayName ASC")
+    suspend fun members(roomId: String): List<MemberEntity>
+
+    @Query("SELECT * FROM account_profiles WHERE id = :profileId")
+    suspend fun accountProfile(profileId: String): AccountProfileEntity?
+
     @Query("UPDATE room_members SET lastSeenSeq = :seq WHERE id = :memberId")
     suspend fun updateLastSeenSeq(memberId: String, seq: Long)
 
@@ -46,6 +52,9 @@ interface RoomDao {
 
     @Query("SELECT * FROM room_messages WHERE roomId = :roomId ORDER BY seq ASC")
     fun observeMessages(roomId: String): Flow<List<RoomMessageEntity>>
+
+    @Query("SELECT * FROM room_messages WHERE roomId = :roomId ORDER BY seq ASC")
+    suspend fun messages(roomId: String): List<RoomMessageEntity>
 
     @Query("SELECT * FROM room_messages WHERE roomId = :roomId AND seq > :afterSeq ORDER BY seq ASC")
     suspend fun messagesAfter(roomId: String, afterSeq: Long): List<RoomMessageEntity>

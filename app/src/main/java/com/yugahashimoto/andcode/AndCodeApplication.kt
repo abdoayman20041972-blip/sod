@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import androidx.room.Room
 import androidx.startup.AppInitializer
 import com.yugahashimoto.andcode.core.api.GitHubApiClient
 import com.yugahashimoto.andcode.core.diagnostics.AnalyticsReporter
@@ -34,6 +35,8 @@ import com.yugahashimoto.andcode.data.repository.RuntimeCatalogRepository
 import com.yugahashimoto.andcode.data.repository.SessionAutoArchiver
 import com.yugahashimoto.andcode.data.repository.SessionPullRequestDiscovery
 import com.yugahashimoto.andcode.data.repository.UsageRepository
+import com.yugahashimoto.andcode.data.room.RoomRepository
+import com.yugahashimoto.andcode.data.room.SodRoomDatabase
 import com.yugahashimoto.andcode.data.schedule.ScheduleRepository
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.di.appModule
@@ -48,6 +51,8 @@ import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.withAgentDi
 import com.yugahashimoto.andcode.feature.androidcontrol.apkArchivePackageName
 import com.yugahashimoto.andcode.feature.chat.InterruptedRunTracker
 import com.yugahashimoto.andcode.feature.chat.ProcessExitReasons
+import com.yugahashimoto.andcode.feature.room.RoomApprovalBroker
+import com.yugahashimoto.andcode.feature.room.RoomCoordinator
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleStore
 import com.yugahashimoto.andcode.feature.schedule.ScheduleBridge
 import com.yugahashimoto.andcode.feature.schedule.ScheduleManager
@@ -191,6 +196,13 @@ class AndCodeApplication : Application() {
         private set
 
     lateinit var scheduleManager: ScheduleManager
+        private set
+
+    /** Group rooms (Sōd Phase 5): separate database, manual-registry gateway. */
+    lateinit var roomRepository: RoomRepository
+        private set
+
+    lateinit var roomCoordinator: RoomCoordinator
         private set
 
     lateinit var providerCredentials: LocalProviderCredentialStore
@@ -631,6 +643,44 @@ class AndCodeApplication : Application() {
                     ),
                 additionalTargets = listOf(claudeCodeTarget, antigravityTarget, codexTarget),
             )
+        // Group rooms (Sōd Phase 5b): wired to this MANUAL registry only — the Koin
+        // registry has no Claude and must never serve the room. The gateway resolves
+        // the local OpenCode target itself and refuses remote substitution.
+        roomRepository =
+            RoomRepository(
+                Room.databaseBuilder(this, SodRoomDatabase::class.java, SodRoomDatabase.DATABASE_NAME)
+                    .build()
+                    .roomDao(),
+            )
+        roomCoordinator =
+            RoomCoordinator(
+                context = this,
+                repository = roomRepository,
+                registry = runtimeRegistry,
+                approvals = RoomApprovalBroker(),
+                ensureLocalRuntime = {
+                    when (val status = localRuntimeManager.status()) {
+                        is LocalRuntimeStatus.NotInstalled ->
+                            getString(R.string.notification_runtime_not_installed)
+                        is LocalRuntimeStatus.Broken ->
+                            getString(R.string.notification_runtime_broken) + ": " + status.reason
+                        is LocalRuntimeStatus.UnsupportedAbi ->
+                            getString(R.string.unsupported_abi, status.abi)
+                        else ->
+                            localRuntimeManager.ensureRunning().fold(
+                                onSuccess = { null },
+                                onFailure = { error ->
+                                    error.message ?: error.javaClass.simpleName
+                                },
+                            )
+                    }
+                },
+                runtimeWork = runtimeWork,
+                scope = applicationScope,
+            )
+        // A room turn left unfinished by a killed process is marked interrupted and
+        // announced in its room; it is never re-sent automatically.
+        applicationScope.launch { roomCoordinator.reconcileInterruptedRuns() }
         // Surface the installed/version state to the workspace picker without waiting for the
         // first chat to touch Antigravity.
         applicationScope.launch { antigravityTarget.connect() }

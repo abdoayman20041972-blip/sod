@@ -169,6 +169,15 @@
         </service>
 
         <service
+            android:name=".feature.room.RoomExecutionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a user-started group room member turn running while the app is in the background." />
+        </service>
+
+        <service
             android:name=".feature.assistant.AndCodeRecognitionService"
             android:exported="true"
             android:label="@string/app_name"
