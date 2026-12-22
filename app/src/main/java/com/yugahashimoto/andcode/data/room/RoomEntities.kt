@@ -1,0 +1,133 @@
+package com.yugahashimoto.andcode.data.room
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * Phase 5a persistence for group rooms, in a database separate from the agent
+ * session database. No entity here ever holds a token, key, or credential:
+ * an account profile is a neutral descriptor, and each account signs in itself
+ * inside its official tool.
+ */
+
+@Entity(tableName = "rooms")
+data class RoomEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val workspacePath: String,
+    val state: String,
+    val summary: String = "",
+    val maxHops: Int = 3,
+    val maxTurnsPerUserMessage: Int = 6,
+    val turnTimeoutMillis: Long = 10 * 60 * 1000L,
+    val approvalTimeoutMillis: Long = 5 * 60 * 1000L,
+    val dailyMemberTurnBudget: Int = 0,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long,
+)
+
+@Entity(tableName = "account_profiles")
+data class AccountProfileEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val toolId: String,
+    val providerId: String? = null,
+    /** Reference to the account's isolated config directory; never credential material. */
+    val configDirRef: String,
+    /** Honest label of what the account provides, e.g. "free quota (amount unpublished)". */
+    val sourceLabel: String,
+)
+
+@Entity(
+    tableName = "room_members",
+    indices = [Index(value = ["roomId", "mentionSlug"], unique = true)],
+)
+data class MemberEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    val displayName: String,
+    val mentionSlug: String,
+    /** Owner-written role/persona. */
+    val role: String,
+    val accountProfileId: String,
+    val toolId: String,
+    val providerId: String? = null,
+    val modelId: String? = null,
+    val permission: String,
+    val isLeader: Boolean = false,
+    val enabled: Boolean = true,
+    val lastSeenSeq: Long = 0L,
+)
+
+/** Member-to-session binding, separate from the member so sessions can be replaced. */
+@Entity(
+    tableName = "member_sessions",
+    indices = [Index(value = ["runtimeId", "sessionId"], unique = true)],
+)
+data class MemberSessionEntity(
+    @PrimaryKey val id: String,
+    val memberId: String,
+    val runtimeId: String,
+    val sessionId: String,
+    val generation: Int = 1,
+    val state: String,
+    val updatedAtMillis: Long,
+)
+
+@Entity(
+    tableName = "room_messages",
+    indices = [Index(value = ["roomId", "seq"], unique = true)],
+)
+data class RoomMessageEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    /** Monotonic per room; ordering and delta cursor, not wall-clock time. */
+    val seq: Long,
+    val authorKind: String,
+    val authorMemberId: String? = null,
+    /** Stored already secret-redacted. */
+    val text: String,
+    val handoffDepth: Int = 0,
+    val createdAtMillis: Long,
+)
+
+@Entity(tableName = "room_tasks")
+data class TaskEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    val title: String,
+    val brief: String,
+    val assigneeMemberId: String? = null,
+    val reviewerMemberId: String? = null,
+    val state: String,
+    val expectedOutput: String = "",
+    val resultSummary: String = "",
+    val turnsUsed: Int = 0,
+)
+
+/** One member turn, written before sending (outbox) so a kill cannot double-run it. */
+@Entity(tableName = "room_runs")
+data class RunEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    val memberId: String,
+    val state: String,
+    val startedAtMillis: Long,
+    val finishedAtMillis: Long? = null,
+    val inputTokens: Long? = null,
+    val outputTokens: Long? = null,
+    /** Reported cost only; null means "not reported", never a false zero. */
+    val reportedCost: Double? = null,
+)
+
+@Entity(tableName = "approval_records")
+data class ApprovalRecordEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    val memberId: String,
+    /** Secret-redacted description of the requested action. */
+    val description: String,
+    val decision: String,
+    val decidedAtMillis: Long? = null,
+)

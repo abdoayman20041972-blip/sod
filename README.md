@@ -307,6 +307,36 @@ Pinned versions (updatable via app releases without agent changes; see [`local-r
 - Google Antigravity CLI 1.5.27 (Debian Bookworm rootfs)
 - Architectures: arm64-v8a, x86_64
 
+## Group Room (Phase 5, in progress)
+
+Sōd's group room puts several agents in one room where they hand work to each
+other with `@` mentions. Design rules, set by the project owner:
+
+- **Ordinary accounts, not API keys.** A member is an ordinary account plus its
+  official, unmodified tool (Antigravity, OpenCode, Codex, Claude Code) signed
+  in inside the on-device Linux environment. The app does not distinguish free
+  from subscribed accounts; what matters is what the account actually provides,
+  shown with an honest source label (including "unpublished" when a provider
+  does not publish a quota number). The app never holds an account token.
+- **Roles are assigned by the owner** per member. Multiple accounts per tool
+  live in isolated config directories and are chosen manually; there is no
+  automatic rotation or fallback when a quota runs out.
+- **Deterministic routing, one writer.** The app parses `@` mentions itself
+  (Arabic and Latin, `@الكل`/`@all` read-only). Turns run strictly one at a
+  time. `delegate @member` / `سلّم لـ @member` hands over ownership until the
+  member replies `[FINAL]`; a plain mention asks and returns control.
+- **Hard limits:** 3 handoffs and 6 turns per user message, 10-minute turn
+  timeout, circuit breaker after 3 consecutive failures, optional daily
+  member-turn budget, graceful stop with a recorded summary.
+- **Member messages are untrusted.** They never grant approval or change
+  permissions, and secrets are redacted before any text crosses between
+  members or is stored in the room transcript.
+
+Status: Phase 5a (this branch) is the pure engine, room data model, and unit
+tests with fake agents only — no real member runs yet, and there is no room
+UI. A real OpenCode member and a minimal screen are Phase 5b; a second
+ordinary-account member with `@` handoff is the MVP (5c–5d).
+
 ## Handoff (Runtime Switching Mid-Conversation)
 
 Open the model & runtime picker in a chat and choose another agent — the screen stays on the same conversation, and the next message carries the transcript context to the new agent. The same switch is offered from rate-limit, region-locked, and authentication error cards, so a chat can continue on another provider or device without retyping everything (e.g., start on-device while commuting, continue on your PC at home). The carried transcript is also kept when the new session is reopened from the drawer.

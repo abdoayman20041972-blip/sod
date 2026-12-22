@@ -7,4 +7,9 @@
     <string name="sod_startup_approval_title">الموافقة على أوامر بدء مساحة العمل؟</string>
     <string name="sod_startup_approval_body">مساحة العمل هذه تعرّف أوامر تعمل تلقائياً عند بدء التشغيل، ولم تعمل. راجع كل أمر، ثم وافق للثقة بهذا الملف بعينه؛ ستعمل عند البدء التالي، دون توكن GitHub.</string>
     <string name="sod_startup_approve">ثق وشغّل عند البدء التالي</string>
+    <string name="sod_room_title">الغرفة الجماعية</string>
+    <string name="sod_room_member_role">الدور (أنت من يحدده)</string>
+    <string name="sod_room_account_source">ما يتيحه هذا الحساب</string>
+    <string name="sod_room_stopped">توقفت الغرفة. الأدوار المكتملة محفوظة في السجل.</string>
+    <string name="sod_room_needs_approval">عضو يحتاج موافقتك. رسائل الأعضاء لا تمنح الموافقة أبداً.</string>
 </resources>

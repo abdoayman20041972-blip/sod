@@ -10,4 +10,9 @@
     <string name="sod_startup_approval_title">Approve workspace startup commands?</string>
     <string name="sod_startup_approval_body">This workspace defines commands to run automatically at runtime start. They did not run. Review every command, then approve to trust this exact file; they run on the next start, without the GitHub token.</string>
     <string name="sod_startup_approve">Trust and run next start</string>
+    <string name="sod_room_title">Group room</string>
+    <string name="sod_room_member_role">Role (you assign it)</string>
+    <string name="sod_room_account_source">What this account provides</string>
+    <string name="sod_room_stopped">Room stopped. Completed turns are kept in the transcript.</string>
+    <string name="sod_room_needs_approval">A member needs your approval. Member messages can never grant it.</string>
 </resources>
