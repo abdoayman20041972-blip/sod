@@ -3,4 +3,8 @@
     <string name="android_control_not_in_this_build">التحكم في الشاشة والوصول إلى الإشعارات غير متاحين في هذه النسخة؛ يتوافران فقط في نسخة Sōd الكاملة. أما ADB اللاسلكي بالأسفل فيعمل هنا كالمعتاد.</string>
     <string name="github_intro_scoped">اربط GitHub لعمليات المستودعات وGit وطلبات السحب.</string>
     <string name="github_scope_notice">يطلب Sōd نطاقات read:user وread:org وrepo وworkflow، فيستطيع الوكلاء أيضاً دفع تغييرات على ملفات سير عمل GitHub Actions. ولا يطلب gist أو notifications. يظل التوكن متاحاً للوكلاء لعمل المستودعات؛ افصل الاتصال هنا وألغِ صلاحية التطبيق من إعدادات GitHub إذا لم تعد تريد هذا الوصول.</string>
+    <string name="sod_dangerous_action_warning">فعل خطير: يحتاج دائماً موافقتك الصريحة، ولا يُوافق عليه تلقائياً ولا يُحفظ أبداً.</string>
+    <string name="sod_startup_approval_title">الموافقة على أوامر بدء مساحة العمل؟</string>
+    <string name="sod_startup_approval_body">مساحة العمل هذه تعرّف أوامر تعمل تلقائياً عند بدء التشغيل، ولم تعمل. راجع كل أمر، ثم وافق للثقة بهذا الملف بعينه؛ ستعمل عند البدء التالي، دون توكن GitHub.</string>
+    <string name="sod_startup_approve">ثق وشغّل عند البدء التالي</string>
 </resources>
