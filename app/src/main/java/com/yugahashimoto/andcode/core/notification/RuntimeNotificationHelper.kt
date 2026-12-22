@@ -61,10 +61,10 @@ class RuntimeNotificationHelper(private val context: Context) {
                         buildString {
                             append(chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat))
                             append('\n')
-                            append(request.permission)
+                            append(com.yugahashimoto.andcode.core.security.ApprovalPolicy.displayText(request.permission))
                             if (request.patterns.isNotEmpty()) {
                                 append('\n')
-                                append(request.patterns.joinToString("\n"))
+                                append(request.patterns.joinToString("\n") { com.yugahashimoto.andcode.core.security.ApprovalPolicy.displayText(it) })
                             }
                         },
                     ),
@@ -74,7 +74,9 @@ class RuntimeNotificationHelper(private val context: Context) {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .addAction(0, context.getString(R.string.allow_once), allowOnce)
         // As on the approval card: offered only when the answer can keep something.
-        if (request.canAlwaysAllow) builder.addAction(0, context.getString(R.string.always_allow), allowAlways)
+        if (com.yugahashimoto.andcode.core.security.ApprovalPolicy.mayAlwaysAllow(request)) {
+            builder.addAction(0, context.getString(R.string.always_allow), allowAlways)
+        }
         val notification = builder.addAction(0, context.getString(R.string.reject), reject).build()
 
         safeNotify(permissionNotificationId(request.id), notification)
@@ -336,6 +338,52 @@ class RuntimeNotificationHelper(private val context: Context) {
         )
     }
 
+    /**
+     * Sōd strict approvals: workspace startup commands need explicit approval of their exact
+     * content before they ever run. The notification shows every command (secrets scrubbed);
+     * approving trusts this file hash, and the commands run on the next runtime start.
+     */
+    fun notifyStartupCommandsApproval(
+        commands: List<String>,
+        hash: String,
+    ) {
+        if (!canPostNotifications()) return
+        fun actionIntent(approve: Boolean): PendingIntent {
+            val intent =
+                Intent(context, PermissionActionReceiver::class.java).apply {
+                    action = ACTION_STARTUP_COMMANDS_APPROVAL
+                    putExtra(EXTRA_STARTUP_HASH, hash)
+                    putExtra(EXTRA_STARTUP_APPROVE, approve)
+                }
+            return PendingIntent.getBroadcast(
+                context,
+                ("startup-$hash-$approve").hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        val body =
+            commands.joinToString("\n") {
+                com.yugahashimoto.andcode.core.security.ApprovalPolicy.displayText(it)
+            }
+        val notification =
+            NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(context.getString(R.string.sod_startup_approval_title))
+                .setContentText(context.getString(R.string.sod_startup_approval_body))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .addAction(0, context.getString(R.string.sod_startup_approve), actionIntent(true))
+                .addAction(0, context.getString(R.string.reject), actionIntent(false))
+                .build()
+        safeNotify(NOTIFICATION_ID_STARTUP_COMMANDS, notification)
+    }
+
+    fun cancelStartupCommandsApproval() {
+        runCatching { manager.cancel(NOTIFICATION_ID_STARTUP_COMMANDS) }
+    }
+
     private fun ensureChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -373,6 +421,10 @@ class RuntimeNotificationHelper(private val context: Context) {
         const val CHANNEL_APPROVALS = "opencode_approvals"
         const val CHANNEL_STATUS = "opencode_status"
         const val ACTION_PERMISSION_RESPONSE = "com.yugahashimoto.andcode.PERMISSION_RESPONSE"
+        const val ACTION_STARTUP_COMMANDS_APPROVAL = "com.yugahashimoto.andcode.STARTUP_COMMANDS_APPROVAL"
+        const val EXTRA_STARTUP_HASH = "startup_hash"
+        const val EXTRA_STARTUP_APPROVE = "startup_approve"
+        private const val NOTIFICATION_ID_STARTUP_COMMANDS = 7_000_001
 
         private const val NOTIFICATION_ID_MASK = 0x000FFFFF
         private const val NOTIFICATION_ID_BASE_PERMISSION = 1_000_000
