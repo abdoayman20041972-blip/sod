@@ -45,8 +45,34 @@ By the project owner's decision, the connected token **remains available to agen
 
 To review or remove access: disconnect GitHub in Sōd Settings to delete the stored token from the app, and revoke the OAuth app's authorization in your GitHub account settings (Settings → Applications → Authorized OAuth Apps) so the issued token itself stops working. Reconnecting after this change requests the reduced scope set above; a token issued earlier keeps its old scopes until it is revoked and replaced.
 
----
 
+## Sōd strict approvals
+
+Tool approvals from every agent pass through a central policy (`ApprovalPolicy`) before the
+app-wide or per-schedule auto-accept switch may answer them:
+
+- **Dangerous actions always ask a human** and are never auto-approved or remembered with
+  "Always allow": broad/recursive deletion, force push, edits to `.github/workflows/`,
+  download-and-execute (`curl … | sh`), reading or sending credential/token files, and
+  device-level commands (`adb install`, secure-settings changes, reboot). The approval card
+  labels them and shows the full command with credential shapes scrubbed.
+- **Shell, network, sensitive-path, and device-control requests are approved once at a time**;
+  "Always allow" is only offered for routine workspace requests.
+- **Safer defaults:** Claude Code defaults to *Ask* (falling back to *Plan*, never to silent
+  auto-approval, when its permission bridge is unavailable) and Antigravity defaults to *Plan*.
+  Accept-edits and full-access modes remain available as conscious opt-ins in settings.
+- **Workspace startup commands** (`.and-code/startup-commands.json`) no longer run silently on
+  runtime start. They run only after you approve that exact file content from the approval
+  notification; any change asks again, and their environment never contains the GitHub token.
+
+Honest limits: classification is pattern-based on the request text, so a disguised shell command
+can evade it — this is a gate on the approval channel, not a sandbox, and one approved shell
+command can do anything it contains. Full-access agent modes, once consciously enabled, bypass
+per-tool approvals by design. Device control in the `full` flavor is gated by its own opt-in
+settings rather than per-action approval cards. Imported MCP server definitions can still carry
+server commands that run when that MCP server is enabled.
+
+---
 
 <p align="center">
   <a href="https://github.com/yuga-hashimoto/and-code/actions/workflows/android.yml"><img src="https://github.com/yuga-hashimoto/and-code/actions/workflows/android.yml/badge.svg" alt="CI" /></a>
