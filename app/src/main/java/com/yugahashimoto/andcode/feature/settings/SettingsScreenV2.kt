@@ -444,7 +444,7 @@ fun SettingsScreenV2(
                     onCheckedChange = onToggleAndroidDeviceControl,
                 )
                 if (androidDeviceControlEnabled) {
-                    if (!com.yugahashimoto.andcode.BuildConfig.IS_PLAY_DISTRIBUTION) {
+                    if (com.yugahashimoto.andcode.BuildConfig.HAS_DEVICE_CONTROL) {
                         SettingsDivider()
                         SettingsRow(
                             icon = Icons.Default.Build,
