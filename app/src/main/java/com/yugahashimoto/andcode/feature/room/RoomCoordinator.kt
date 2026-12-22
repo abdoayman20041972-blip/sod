@@ -373,7 +373,7 @@ class RoomCoordinator(
                                         readOnly = readOnly,
                                         startedAtMillis = clock(),
                                     )
-                                )
+                            )
                     }
                 },
             )

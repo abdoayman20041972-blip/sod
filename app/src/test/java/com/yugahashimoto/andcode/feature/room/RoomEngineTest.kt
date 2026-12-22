@@ -302,6 +302,7 @@ class RoomEngineTest {
         assertFalse(packet.contains("message 1 "))
         assertTrue(packet.contains("Task: do it"))
     }
+
     @Test
     fun `handoff crosses tools ask returns and delegate owns until final`() =
         runTest {
@@ -385,5 +386,4 @@ class RoomEngineTest {
             val outcome = engine.submitUserMessage("@جلم اسأل")
             assertEquals(RoomStopReason.COMPLETED, outcome.reason)
         }
-
 }
