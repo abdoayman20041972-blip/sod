@@ -489,6 +489,7 @@ internal fun ensureRoomWorkspaceDir(
     workspaceHostDir: File,
     workspacePath: String,
 ): Boolean {
+    if (!workspacePath.startsWith("/workspace/")) return false
     val relative = workspacePath.removePrefix("/workspace/").trim('/')
     if (relative.isEmpty() || relative.split('/').any { it == ".." }) return false
     val dir = File(workspaceHostDir, relative)
