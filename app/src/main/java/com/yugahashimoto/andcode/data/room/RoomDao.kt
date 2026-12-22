@@ -77,6 +77,12 @@ interface RoomRunsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTask(task: TaskEntity)
 
+    @Query("SELECT * FROM room_tasks WHERE roomId = :roomId ORDER BY rowid DESC")
+    fun observeTasks(roomId: String): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM room_runs WHERE roomId = :roomId ORDER BY startedAtMillis ASC")
+    suspend fun runs(roomId: String): List<RunEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRun(run: RunEntity)
 

@@ -30,7 +30,11 @@ import com.yugahashimoto.andcode.runtime.RuntimeConnectionStore
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.RateLimitGroup
+import com.yugahashimoto.andcode.runtime.RateLimitWindow
+import com.yugahashimoto.andcode.runtime.RuntimeCapabilities
 import com.yugahashimoto.andcode.runtime.RuntimeType
+import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -109,12 +113,20 @@ class RuntimeRoomAgentGatewayTest {
         override suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) {
             approvals += record
         }
+
+        override fun observeTasks(roomId: String): Flow<List<TaskEntity>> = flowOf(emptyList())
+
+        override suspend fun runs(roomId: String): List<RunEntity> = runs.toList()
     }
 
     private class FakeTarget(
         override val agent: LocalAgent? = LocalAgent.OPEN_CODE,
         override val type: RuntimeType = RuntimeType.LOCAL,
         override val kind: BackendKind = BackendKind.LOCAL,
+        override val capabilities: RuntimeCapabilities =
+            RuntimeCapabilities(permissions = true, questions = true),
+        override val rateLimits: StateFlow<SubscriptionRateLimit?> =
+            MutableStateFlow<SubscriptionRateLimit?>(null).asStateFlow(),
     ) : RuntimeTarget {
         override val id: String = agent?.targetId ?: "remote-1"
         override val displayName: String = "Fake"
@@ -213,30 +225,42 @@ class RuntimeRoomAgentGatewayTest {
         override fun deleteConnection(id: String) = Unit
     }
 
-    private fun member(toolId: String = "opencode") =
-        RoomMember(
-            id = "member-1",
-            displayName = "منفذ",
-            mentionSlug = "منفذ",
-            role = "implementer",
-            accountProfileId = "acct-1",
-            toolId = toolId,
-            providerId = "opencode",
-            modelId = "free-model",
-        )
+    private fun member(
+        toolId: String = "opencode",
+        providerId: String? = "opencode",
+        modelId: String? = "free-model",
+        slug: String = "منفذ",
+    ) = RoomMember(
+        id = "member-$slug",
+        displayName = slug,
+        mentionSlug = slug,
+        role = "implementer",
+        accountProfileId = "acct-1",
+        toolId = toolId,
+        providerId = providerId,
+        modelId = modelId,
+    )
 
     private fun gateway(
         target: FakeTarget,
         dao: FakeDao = FakeDao(),
         broker: RoomApprovalBroker = RoomApprovalBroker(),
+        additionalTargets: List<FakeTarget> = emptyList(),
+        manual: RoomManualBroker = RoomManualBroker(),
     ): RuntimeRoomAgentGateway {
-        val registry = RuntimeRegistry(store = FakeStore(), localTarget = target)
+        val registry =
+            RuntimeRegistry(
+                store = FakeStore(),
+                localTarget = target,
+                additionalTargets = additionalTargets,
+            )
         return RuntimeRoomAgentGateway(
             registry = registry,
             repository = RoomRepository(dao),
             roomId = "room-1",
             workspacePath = "/workspace/sod-rooms/test",
             approvals = broker,
+            manual = manual,
             ensureLocalRuntime = { null },
             approvalTimeoutMillis = 5_000,
             pollIntervalMillis = 10,
@@ -354,21 +378,226 @@ class RuntimeRoomAgentGatewayTest {
         }
 
     @Test
-    fun `non-opencode member is refused honestly in 5b`() =
+    fun `codex member runs on its own provider and model`() =
         runTest {
-            val target = FakeTarget()
+            val codex = FakeTarget(agent = LocalAgent.CODEX)
+            codex.onSend = { sessionId ->
+                reply(sessionId, "a-1", "codex done [FINAL]")
+                eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+            }
             val result =
-                gateway(target).runTurn(
-                    RoomTurnRequest(
-                        member = member(toolId = "codex"),
-                        contextPacket = "task",
-                        kind = HandoffKind.ASK,
-                        readOnly = false,
+                gateway(FakeTarget(), additionalTargets = listOf(codex)).runTurn(
+                    request(
+                        member =
+                            member(
+                                toolId = "codex",
+                                providerId = "openai",
+                                modelId = "gpt-test",
+                                slug = "كودكس",
+                            ),
+                    ),
+                )
+            assertEquals(RoomTurnResult.Reply("codex done [FINAL]"), result)
+            assertEquals("openai", codex.sentPrompts.first().providerId)
+            assertEquals("gpt-test", codex.sentPrompts.first().modelId)
+            assertEquals(null, codex.sentPrompts.first().agent)
+        }
+
+    @Test
+    fun `antigravity account default resolves from its catalog`() =
+        runTest {
+            val antigravity = FakeTarget(agent = LocalAgent.ANTIGRAVITY)
+            antigravity.catalog =
+                ProviderCatalog(
+                    all =
+                        listOf(
+                            OpenCodeProvider(
+                                id = "antigravity",
+                                models =
+                                    mapOf(
+                                        "gemini-test" to OpenCodeModel(id = "gemini-test"),
+                                    ),
+                            ),
+                        ),
+                    default = mapOf("antigravity" to "gemini-test"),
+                    connected = listOf("antigravity"),
+                )
+            antigravity.onSend = { sessionId ->
+                reply(sessionId, "a-1", "agy done [FINAL]")
+                eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+            }
+            val result =
+                gateway(FakeTarget(), additionalTargets = listOf(antigravity)).runTurn(
+                    request(
+                        member =
+                            member(
+                                toolId = "antigravity",
+                                providerId = null,
+                                modelId = null,
+                                slug = "جيميناي",
+                            ),
+                    ),
+                )
+            assertEquals(RoomTurnResult.Reply("agy done [FINAL]"), result)
+            assertEquals("antigravity", antigravity.sentPrompts.first().providerId)
+            assertEquals("gemini-test", antigravity.sentPrompts.first().modelId)
+        }
+
+    @Test
+    fun `mismatched provider for a fixed tool is rejected before sending`() =
+        runTest {
+            val codex = FakeTarget(agent = LocalAgent.CODEX)
+            val result =
+                gateway(FakeTarget(), additionalTargets = listOf(codex)).runTurn(
+                    request(
+                        member =
+                            member(
+                                toolId = "codex",
+                                providerId = "deepseek",
+                                modelId = "deepseek-chat",
+                                slug = "كودكس",
+                            ),
                     ),
                 )
             assertTrue(result is RoomTurnResult.Failure)
-            assertTrue(target.sentPrompts.isEmpty())
+            assertTrue(codex.sentPrompts.isEmpty())
         }
+
+    @Test
+    fun `claude code write turn without permission bridge fails honestly`() =
+        runTest {
+            val claude =
+                FakeTarget(
+                    agent = LocalAgent.CLAUDE_CODE,
+                    capabilities = RuntimeCapabilities(permissions = false, questions = false),
+                )
+            val result =
+                gateway(FakeTarget(), additionalTargets = listOf(claude)).runTurn(
+                    request(
+                        member =
+                            member(
+                                toolId = "claude-code",
+                                providerId = "anthropic",
+                                modelId = "sonnet-test",
+                                slug = "كلود",
+                            ),
+                    ),
+                )
+            assertTrue(result is RoomTurnResult.Failure)
+            assertTrue(
+                (result as RoomTurnResult.Failure).message.contains("permission bridge"),
+            )
+            assertTrue(claude.sentPrompts.isEmpty())
+        }
+
+    @Test
+    fun `manual member waits for the owner to import the reply`() =
+        runTest {
+            val manual = RoomManualBroker()
+            val dao = FakeDao()
+            val turn =
+                async {
+                    gateway(FakeTarget(), dao = dao, manual = manual).runTurn(
+                        request(
+                            member =
+                                member(
+                                    toolId = "manual:glm",
+                                    providerId = null,
+                                    modelId = null,
+                                    slug = "جلم",
+                                ),
+                        ),
+                    )
+                }
+            val pending = withTimeout(5_000) { manual.pending.first { it.isNotEmpty() } }.first()
+            assertEquals("glm", pending.preset)
+            assertTrue(pending.packet.contains("do the task"))
+            manual.decide(pending.id, ManualTaskDecision.Imported("glm reply [FINAL]"))
+            assertEquals(
+                RoomTurnResult.Reply("glm reply [FINAL]"),
+                withTimeout(5_000) { turn.await() },
+            )
+            assertTrue(dao.runs.all { it.state == RuntimeRoomAgentGateway.RUN_COMPLETED })
+        }
+
+    @Test
+    fun `manual member cancel fails the turn honestly`() =
+        runTest {
+            val manual = RoomManualBroker()
+            val turn =
+                async {
+                    gateway(FakeTarget(), manual = manual).runTurn(
+                        request(
+                            member =
+                                member(
+                                    toolId = "manual:muse",
+                                    providerId = null,
+                                    modelId = null,
+                                    slug = "ميوز",
+                                ),
+                        ),
+                    )
+                }
+            val pending = withTimeout(5_000) { manual.pending.first { it.isNotEmpty() } }.first()
+            manual.decide(pending.id, ManualTaskDecision.Cancelled)
+            val result = withTimeout(5_000) { turn.await() }
+            assertTrue(result is RoomTurnResult.Failure)
+        }
+
+    @Test
+    fun `usage counter reports only what the tool reported`() {
+        val runs =
+            listOf(
+                RunEntity(
+                    id = "r1",
+                    roomId = "room-1",
+                    memberId = "member-1",
+                    state = RuntimeRoomAgentGateway.RUN_COMPLETED,
+                    startedAtMillis = 1L,
+                    inputTokens = 100L,
+                    outputTokens = 40L,
+                    reportedCost = 0.01,
+                ),
+                RunEntity(
+                    id = "r2",
+                    roomId = "room-1",
+                    memberId = "member-1",
+                    state = RuntimeRoomAgentGateway.RUN_COMPLETED,
+                    startedAtMillis = 2L,
+                ),
+            )
+        val withQuota =
+            RoomUsage.summarize(
+                memberId = "member-1",
+                modelId = "gpt-test",
+                runs = runs,
+                rateLimits =
+                    SubscriptionRateLimit(
+                        groups =
+                            listOf(
+                                RateLimitGroup(
+                                    id = "codex",
+                                    fiveHour = RateLimitWindow(usedPercent = 25f, resetsAtEpochSeconds = 99L),
+                                    weekly = RateLimitWindow(usedPercent = 60f),
+                                ),
+                            ),
+                    ),
+            )
+        assertEquals(2, withQuota.turns)
+        assertEquals(100L, withQuota.inputTokens)
+        assertEquals(60f, withQuota.quotaUsedPercent)
+
+        val unreported =
+            RoomUsage.summarize(
+                memberId = "member-2",
+                modelId = null,
+                runs = runs,
+                rateLimits = null,
+            )
+        assertEquals(0, unreported.turns)
+        assertEquals(null, unreported.inputTokens)
+        assertEquals(null, unreported.quotaUsedPercent)
+    }
 
     @Test
     fun `approval timeout rejects instead of approving by silence`() =

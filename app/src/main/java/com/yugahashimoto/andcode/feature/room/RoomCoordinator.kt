@@ -3,11 +3,13 @@ package com.yugahashimoto.andcode.feature.room
 import android.content.Context
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
+import com.yugahashimoto.andcode.data.room.TaskEntity
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
@@ -27,9 +29,12 @@ import java.io.File
 import java.util.UUID
 
 /**
- * App-scoped owner of room runs (Phase 5b). Builds a [RoomEngine] per submission from the
- * persisted room, members and transcript, runs it under a wake-lock lease with the room
- * foreground service up, and persists every message the engine appends — in seq order.
+ * App-scoped owner of room runs (Phase 5b/5c). Builds a [RoomEngine] per submission from
+ * the persisted room, members and transcript, runs it under a wake-lock lease with the
+ * room foreground service up, and persists every message the engine appends — in seq
+ * order. Members are official-tool members (OpenCode/Codex/Antigravity/Claude Code on
+ * the owner's ordinary account) or manual experimental members the owner carries by
+ * hand; a room can hold many of either, each with its own owner-written name and role.
  *
  * One run per room at a time, and the engine itself is sequential, so a room never has
  * two writers on its workspace. Nothing here rotates accounts or falls back to another
@@ -41,6 +46,7 @@ class RoomCoordinator(
     private val repository: RoomRepository,
     private val registry: RuntimeRegistry,
     val approvals: RoomApprovalBroker,
+    val manual: RoomManualBroker = RoomManualBroker(),
     private val ensureLocalRuntime: suspend () -> String?,
     private val runtimeWork: RuntimeWorkTracker,
     /** Host directory bound to the guest `/workspace` inside PRoot. */
@@ -54,12 +60,16 @@ class RoomCoordinator(
     private val jobs = mutableMapOf<String, Job>()
     private val engines = mutableMapOf<String, RoomEngine>()
 
+    /** Live task card per room: who is working now, on what kind of handoff. */
+    private val mutableTaskCards = MutableStateFlow<Map<String, RoomTaskCard>>(emptyMap())
+    val taskCards: StateFlow<Map<String, RoomTaskCard>> = mutableTaskCards.asStateFlow()
+
     fun isRunning(roomId: String): Boolean = roomId in mutableRunningRooms.value
 
     /**
-     * Creates a room with its single Phase 5b member: an OpenCode member on the owner's
-     * ordinary connected account. [sourceLabel] is the honest label of what that account
-     * provides; the profile holds no credential of any kind.
+     * Creates a room with its first member (official tool or manual experimental).
+     * [sourceLabel] is the honest label of what that account provides; the profile
+     * holds no credential of any kind. More members join with [addMember].
      */
     suspend fun createRoom(
         title: String,
@@ -69,6 +79,7 @@ class RoomCoordinator(
         providerId: String?,
         modelId: String?,
         sourceLabel: String,
+        toolId: String = LocalAgent.OPEN_CODE.id,
     ): String {
         val roomId = UUID.randomUUID().toString()
         val now = clock()
@@ -90,17 +101,76 @@ class RoomCoordinator(
                 updatedAtMillis = now,
             ),
         )
+        insertMember(
+            roomId = roomId,
+            memberName = memberName,
+            mentionSlug = mentionSlug,
+            role = role,
+            toolId = toolId,
+            providerId = providerId,
+            modelId = modelId,
+            sourceLabel = sourceLabel,
+            isLeader = true,
+        )
+        return roomId
+    }
+
+    /**
+     * Adds a member to an existing room: an official tool on the owner's ordinary
+     * account (provider/model from that tool's connected catalog), or a manual
+     * experimental member. Returns false when the mention slug is already taken
+     * in the room. The member's session is created at its first mention.
+     */
+    suspend fun addMember(
+        roomId: String,
+        memberName: String,
+        mentionSlug: String,
+        role: String,
+        toolId: String,
+        providerId: String?,
+        modelId: String?,
+        sourceLabel: String,
+        isLeader: Boolean = false,
+    ): Boolean {
+        val existing = repository.members(roomId)
+        if (existing.any { it.mentionSlug == mentionSlug }) return false
+        insertMember(
+            roomId = roomId,
+            memberName = memberName,
+            mentionSlug = mentionSlug,
+            role = role,
+            toolId = toolId,
+            providerId = providerId,
+            modelId = modelId,
+            sourceLabel = sourceLabel,
+            isLeader = isLeader,
+        )
+        return true
+    }
+
+    private suspend fun insertMember(
+        roomId: String,
+        memberName: String,
+        mentionSlug: String,
+        role: String,
+        toolId: String,
+        providerId: String?,
+        modelId: String?,
+        sourceLabel: String,
+        isLeader: Boolean,
+    ) {
         val profileId = UUID.randomUUID().toString()
         repository.upsertAccountProfile(
             AccountProfileEntity(
                 id = profileId,
                 displayName = memberName,
-                toolId = LocalAgent.OPEN_CODE.id,
+                toolId = toolId,
                 providerId = providerId,
-                // Today's single OpenCode sign-in slot. Isolated per-account config
+                // Today's single sign-in slot per tool. Isolated per-account config
                 // directories arrive with the HOME-isolation phase; until then this
-                // reference names the current slot and claims no isolation.
-                configDirRef = "current",
+                // reference names the current slot and claims no isolation. Manual
+                // members have no sign-in in the app at all.
+                configDirRef = if (RoomTools.isManual(toolId)) "manual" else "current",
                 sourceLabel = sourceLabel,
             ),
         )
@@ -112,30 +182,70 @@ class RoomCoordinator(
                 mentionSlug = mentionSlug,
                 role = role,
                 accountProfileId = profileId,
-                toolId = LocalAgent.OPEN_CODE.id,
+                toolId = toolId,
                 providerId = providerId,
                 modelId = modelId,
                 permission = MemberPermission.WRITE_WITH_APPROVAL.name,
-                isLeader = true,
+                isLeader = isLeader,
                 enabled = true,
             ),
         )
-        return roomId
     }
 
-    /** Connected providers/models from the local OpenCode account, for member setup. */
-    suspend fun loadProviderCatalog(): Result<ProviderCatalog> {
+    /**
+     * Connected providers/models from [toolId]'s local account, for member setup.
+     * For OpenCode this is whatever the connected account provides — including
+     * account doors such as GitHub Copilot when connected, and any Chinese
+     * provider the owner connected; the room labels the source honestly and
+     * never treats an API key as the foundation.
+     */
+    suspend fun loadProviderCatalog(toolId: String = LocalAgent.OPEN_CODE.id): Result<ProviderCatalog> {
+        val agent =
+            LocalAgent.fromId(toolId)
+                ?: return Result.failure(IllegalStateException("No catalog for manual member '$toolId'."))
         val target =
             registry.targets.value.firstOrNull {
-                it.agent == LocalAgent.OPEN_CODE &&
+                it.agent == agent &&
                     it.type == RuntimeType.LOCAL &&
                     it.kind == BackendKind.LOCAL
-            } ?: return Result.failure(IllegalStateException("Local OpenCode runtime is not available."))
+            } ?: return Result.failure(IllegalStateException("Local $toolId runtime is not available."))
         ensureLocalRuntime()?.let { reason ->
             return Result.failure(IllegalStateException(reason))
         }
         target.connect().onFailure { return Result.failure(it) }
         return runCatching { target.listProviders() }
+    }
+
+    /**
+     * Honest usage per member: turns and tool-reported tokens/cost from finished
+     * runs, plus the tool's own quota snapshot where it reports one (refreshed
+     * on demand when the tool supports it). Nulls mean "not reported by the
+     * tool" and are shown as such, never invented.
+     */
+    suspend fun usage(roomId: String): Map<String, MemberUsage> {
+        val members = repository.members(roomId)
+        val runs = repository.runs(roomId)
+        return members.associate { member ->
+            val agent = LocalAgent.fromId(member.toolId)
+            val target =
+                agent?.let { wanted ->
+                    registry.targets.value.firstOrNull {
+                        it.agent == wanted &&
+                            it.type == RuntimeType.LOCAL &&
+                            it.kind == BackendKind.LOCAL
+                    }
+                }
+            if (target != null && target.canRefreshRateLimits) {
+                runCatching { target.refreshRateLimits() }
+            }
+            member.id to
+                RoomUsage.summarize(
+                    memberId = member.id,
+                    modelId = member.modelId,
+                    runs = runs,
+                    rateLimits = target?.rateLimits?.value,
+                )
+        }
     }
 
     /** Submits a user message; false when the room already has a run in flight. */
@@ -172,6 +282,7 @@ class RoomCoordinator(
                         engines.remove(roomId)
                     }
                     mutableRunningRooms.update { it - roomId }
+                    mutableTaskCards.update { it - roomId }
                     if (mutableRunningRooms.value.isEmpty()) {
                         RoomExecutionService.stop(context)
                     }
@@ -214,6 +325,7 @@ class RoomCoordinator(
                 roomId = roomId,
                 workspacePath = room.workspacePath,
                 approvals = approvals,
+                manual = manual,
                 ensureLocalRuntime = ensureLocalRuntime,
                 approvalTimeoutMillis = policy.approvalTimeoutMillis,
             )
@@ -247,10 +359,46 @@ class RoomCoordinator(
                 initialMessages = history,
                 initialLastSeenSeq = memberEntities.associate { it.id to it.lastSeenSeq },
                 onMessage = { message -> persistQueue.trySend(message) },
+                onTurnStart = { member, kind, readOnly ->
+                    mutableTaskCards.update { cards ->
+                        cards +
+                            (
+                                roomId to
+                                    RoomTaskCard(
+                                        roomId = roomId,
+                                        memberSlug = member.mentionSlug,
+                                        memberName = member.displayName,
+                                        toolId = member.toolId,
+                                        kind = kind,
+                                        readOnly = readOnly,
+                                        startedAtMillis = clock(),
+                                    )
+                                )
+                    }
+                },
             )
         synchronized(jobs) { engines[roomId] = engine }
+        // Task card record: one per user submission, updated with how it ended.
+        val task =
+            TaskEntity(
+                id = UUID.randomUUID().toString(),
+                roomId = roomId,
+                title = SecretRedaction.redact(text.lineSequence().firstOrNull().orEmpty()).take(120),
+                brief = SecretRedaction.redact(text).take(2_000),
+                state = TASK_RUNNING,
+            )
+        runCatching { repository.upsertTask(task) }
         try {
-            engine.submitUserMessage(text)
+            val outcome = engine.submitUserMessage(text)
+            runCatching {
+                repository.upsertTask(
+                    task.copy(
+                        state = outcome.reason.name.lowercase(),
+                        resultSummary = outcome.summary,
+                        turnsUsed = outcome.turnsUsed,
+                    ),
+                )
+            }
         } finally {
             // Even on user stop, what the engine already appended must reach disk.
             withContext(NonCancellable) {
@@ -264,6 +412,10 @@ class RoomCoordinator(
                 }
             }
         }
+    }
+
+    companion object {
+        const val TASK_RUNNING = "running"
     }
 
     /**

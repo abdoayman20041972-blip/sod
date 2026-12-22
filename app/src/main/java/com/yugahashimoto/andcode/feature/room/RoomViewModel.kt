@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
+import com.yugahashimoto.andcode.data.room.TaskEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,11 @@ class RoomViewModel(
     val rooms = repository.observeRooms()
     val runningRooms: StateFlow<Set<String>> = coordinator.runningRooms
     val pendingApprovals: StateFlow<List<PendingRoomApproval>> = coordinator.approvals.pending
+    val pendingManualTasks: StateFlow<List<PendingManualTask>> = coordinator.manual.pending
+    val taskCards: StateFlow<Map<String, RoomTaskCard>> = coordinator.taskCards
+
+    private val mutableUsage = MutableStateFlow<Map<String, MemberUsage>>(emptyMap())
+    val usage: StateFlow<Map<String, MemberUsage>> = mutableUsage.asStateFlow()
 
     private val mutableCatalog = MutableStateFlow<CatalogState>(CatalogState.Idle)
     val catalog: StateFlow<CatalogState> = mutableCatalog.asStateFlow()
@@ -41,12 +47,11 @@ class RoomViewModel(
 
     suspend fun accountProfile(profileId: String): AccountProfileEntity? = repository.accountProfile(profileId)
 
-    fun loadCatalog() {
-        if (mutableCatalog.value is CatalogState.Loading) return
+    fun loadCatalog(toolId: String) {
         mutableCatalog.value = CatalogState.Loading
         viewModelScope.launch {
             mutableCatalog.value =
-                coordinator.loadProviderCatalog().fold(
+                coordinator.loadProviderCatalog(toolId).fold(
                     onSuccess = { CatalogState.Loaded(it) },
                     onFailure = { CatalogState.Failed(it.message ?: it.javaClass.simpleName) },
                 )
@@ -61,6 +66,7 @@ class RoomViewModel(
         providerId: String?,
         modelId: String?,
         sourceLabel: String,
+        toolId: String,
         onCreated: (String) -> Unit,
     ) {
         viewModelScope.launch {
@@ -73,10 +79,51 @@ class RoomViewModel(
                     providerId = providerId,
                     modelId = modelId,
                     sourceLabel = sourceLabel,
+                    toolId = toolId,
                 )
             onCreated(roomId)
         }
     }
+
+    fun addMember(
+        roomId: String,
+        memberName: String,
+        mentionSlug: String,
+        role: String,
+        toolId: String,
+        providerId: String?,
+        modelId: String?,
+        sourceLabel: String,
+        onResult: (Boolean) -> Unit,
+    ) {
+        viewModelScope.launch {
+            onResult(
+                coordinator.addMember(
+                    roomId = roomId,
+                    memberName = memberName,
+                    mentionSlug = mentionSlug,
+                    role = role,
+                    toolId = toolId,
+                    providerId = providerId,
+                    modelId = modelId,
+                    sourceLabel = sourceLabel,
+                ),
+            )
+        }
+    }
+
+    fun tasks(roomId: String): Flow<List<TaskEntity>> = repository.observeTasks(roomId)
+
+    fun refreshUsage(roomId: String) {
+        viewModelScope.launch {
+            mutableUsage.value = runCatching { coordinator.usage(roomId) }.getOrDefault(emptyMap())
+        }
+    }
+
+    fun decideManual(
+        taskId: String,
+        decision: ManualTaskDecision,
+    ) = coordinator.manual.decide(taskId, decision)
 
     fun submit(
         roomId: String,

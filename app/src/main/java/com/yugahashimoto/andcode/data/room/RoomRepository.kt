@@ -105,4 +105,12 @@ class RoomRepository(
     suspend fun upsertRun(run: RunEntity) = dao.upsertRun(run)
 
     suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) = dao.upsertApprovalRecord(record)
+
+    // --- Phase 5c: task cards and the honest usage counter ---
+
+    fun observeTasks(roomId: String): Flow<List<TaskEntity>> = dao.observeTasks(roomId)
+
+    suspend fun upsertTask(task: TaskEntity) = dao.upsertTask(task)
+
+    suspend fun runs(roomId: String): List<RunEntity> = dao.runs(roomId)
 }

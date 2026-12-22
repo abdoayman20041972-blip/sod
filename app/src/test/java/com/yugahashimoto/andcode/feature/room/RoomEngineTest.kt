@@ -12,13 +12,14 @@ class RoomEngineTest {
         slug: String,
         leader: Boolean = false,
         mayMention: Set<String> = emptySet(),
+        toolId: String = "opencode",
     ) = RoomMember(
         id = "id-$slug",
         displayName = slug,
         mentionSlug = slug,
         role = "role of $slug",
         accountProfileId = "acct-$slug",
-        toolId = "opencode",
+        toolId = toolId,
         isLeader = leader,
         mayMention = mayMention,
     )
@@ -301,4 +302,88 @@ class RoomEngineTest {
         assertFalse(packet.contains("message 1 "))
         assertTrue(packet.contains("Task: do it"))
     }
+    @Test
+    fun `handoff crosses tools ask returns and delegate owns until final`() =
+        runTest {
+            val fake =
+                gateway(
+                    "قائد" to
+                        listOf(
+                            RoomTurnResult.Reply("delegate @كودكس نفذ المهمة"),
+                            RoomTurnResult.Reply("راجعت النتيجة [FINAL]"),
+                        ),
+                    "كودكس" to
+                        listOf(
+                            RoomTurnResult.Reply("@جيميناي ما رأيك؟"),
+                            RoomTurnResult.Reply("نفذت [FINAL]"),
+                        ),
+                    "جيميناي" to listOf(RoomTurnResult.Reply("رأيي: تمام")),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(
+                        member("قائد", leader = true, toolId = "opencode"),
+                        member("كودكس", toolId = "codex"),
+                        member("جيميناي", toolId = "antigravity"),
+                    ),
+                    gateway = fake,
+                )
+            val outcome = engine.submitUserMessage("@قائد وزع العمل")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            assertEquals(
+                listOf("قائد", "كودكس", "جيميناي", "كودكس", "قائد"),
+                fake.requests.map { it.member.mentionSlug },
+            )
+            assertEquals(HandoffKind.DELEGATE, fake.requests[1].kind)
+            assertEquals(HandoffKind.ASK, fake.requests[2].kind)
+        }
+
+    @Test
+    fun `global stop ends the chain after the current turn`() =
+        runTest {
+            lateinit var engine: RoomEngine
+            val stoppingGateway =
+                object : RoomAgentGateway {
+                    var calls = 0
+
+                    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult {
+                        calls++
+                        if (calls == 1) engine.stop()
+                        return RoomTurnResult.Reply("@reviewer تابع")
+                    }
+                }
+            engine =
+                RoomEngine(
+                    listOf(member("منفذ", toolId = "codex"), member("reviewer", toolId = "antigravity")),
+                    gateway = stoppingGateway,
+                )
+            val outcome = engine.submitUserMessage("@منفذ ابدأ")
+            assertEquals(RoomStopReason.STOPPED_BY_USER, outcome.reason)
+            assertEquals(1, stoppingGateway.calls)
+        }
+
+    @Test
+    fun `manual member turn uses the manual timeout not the tool timeout`() =
+        runTest {
+            val slowGateway =
+                object : RoomAgentGateway {
+                    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult {
+                        delay(200)
+                        return RoomTurnResult.Reply("يدوي [FINAL]")
+                    }
+                }
+            val engine =
+                RoomEngine(
+                    listOf(member("جلم", toolId = "manual:glm")),
+                    policy =
+                        RoomPolicy(
+                            turnTimeoutMillis = 50,
+                            manualTurnTimeoutMillis = 5_000,
+                        ),
+                    gateway = slowGateway,
+                )
+            val outcome = engine.submitUserMessage("@جلم اسأل")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+        }
+
 }

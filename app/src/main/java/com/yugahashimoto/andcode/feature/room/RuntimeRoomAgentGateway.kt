@@ -18,6 +18,10 @@ import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
+import com.yugahashimoto.andcode.runtime.local.AntigravityPermissionMode
+import com.yugahashimoto.andcode.runtime.local.AntigravityTarget
+import com.yugahashimoto.andcode.runtime.local.ClaudeCodeTarget
+import com.yugahashimoto.andcode.runtime.local.ClaudePermissionMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -31,27 +35,39 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 /**
- * Phase 5b real gateway: one OpenCode member, running the official unmodified OpenCode
- * inside PRoot, signed in with the owner's ordinary account (free models / free quota /
- * subscription — the room does not distinguish; whatever the connected account provides
- * is what the member gets, labelled honestly in the UI).
+ * Phase 5b/5c real gateway: official members (OpenCode, Codex, Antigravity, Claude
+ * Code) running each tool's own unmodified CLI inside PRoot, signed in with the
+ * owner's ordinary account (free models / free quota / subscription — the room does
+ * not distinguish; whatever the connected account provides is what the member gets,
+ * labelled honestly in the UI), plus manual experimental members ([RoomManualBroker])
+ * for destinations with no official door in the app. Chinese models are official
+ * members when connected inside OpenCode and picked as the member's provider/model;
+ * otherwise they are manual members. An API key is never the foundation.
  *
  * Wiring rules that must not regress:
  * - The target comes from the app's MANUAL [RuntimeRegistry] (the one built in
  *   AndCodeApplication), never from Koin, whose registry has no Claude and can drift.
- * - The target must be the LOCAL OpenCode runtime. A remote OpenCode server is never
+ * - The target must be the member tool's LOCAL runtime. A remote server is never
  *   substituted: the member's account and workspace live on this device.
- * - No token is ever read or held here. Provider auth stays inside OpenCode's own store,
- *   in the account's own sign-in. The room passes no API key; note the shared OpenCode
- *   server process means per-member environment stripping is not possible in 5b — that
+ * - No token is ever read or held here. Provider auth stays inside each tool's own
+ *   store, in the account's own sign-in. The room passes no API key; note the shared
+ *   tool processes mean per-member environment stripping is not possible yet — that
  *   needs the isolated-HOME phase, and the UI must not claim otherwise.
+ * - A fixed-provider tool (Codex/Antigravity/Claude Code) only ever receives its own
+ *   provider id, so the model the room shows is the model that runs; a mismatched
+ *   provider is rejected before sending, never silently ignored by the tool.
  * - Approvals are decided by the user on an in-room card, once only. Read-only turns
- *   reject every permission request. Dangerous actions (Phase 4 [ApprovalPolicy]) are
- *   labelled and, like everything else here, never auto-approved or remembered.
+ *   reject every permission request and run in the tool's plan mode where it has one.
+ *   Dangerous actions (Phase 4 [ApprovalPolicy]) are labelled and, like everything
+ *   else here, never auto-approved or remembered. Where a tool's own mode decides
+ *   without asking (Antigravity accept-edits, Codex's own approval policy), the room
+ *   does not pretend a card appeared; the README states this limit honestly.
  *
  * Turn settling copies the schedule service's proven pattern: subscribe to events before
  * sending, then race the event stream against transcript polling, extracting the reply
- * against a baseline of message ids taken before the prompt was sent.
+ * against a baseline of message ids taken before the prompt was sent. Codex sends
+ * non-blocking, Antigravity/Claude Code block until the turn ends; the watcher and
+ * approval handlers run concurrently either way.
  */
 class RuntimeRoomAgentGateway(
     private val registry: RuntimeRegistry,
@@ -59,17 +75,75 @@ class RuntimeRoomAgentGateway(
     private val roomId: String,
     private val workspacePath: String,
     private val approvals: RoomApprovalBroker,
+    private val manual: RoomManualBroker = RoomManualBroker(),
     /** Null when the local PRoot runtime is ready, else a user-readable reason. */
     private val ensureLocalRuntime: suspend () -> String?,
     private val approvalTimeoutMillis: Long = RoomPolicy().approvalTimeoutMillis,
     private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : RoomAgentGateway {
-    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult =
-        when (val preparation = prepareTurn(request.member)) {
+    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult {
+        if (RoomTools.isManual(request.member.toolId)) return runManualTurn(request)
+        return when (val preparation = prepareTurn(request)) {
             is Preparation.Rejected -> preparation.failure
             is Preparation.Ready -> runPreparedTurn(request, preparation.value)
         }
+    }
+
+    /**
+     * A manual experimental turn: record the run (outbox), show the owner the
+     * secret-redacted packet on a card, and wait for the reply they paste back.
+     * The imported reply is untrusted member text; it grants no approval. A
+     * cancel or the engine's manual timeout fails the turn honestly.
+     */
+    private suspend fun runManualTurn(request: RoomTurnRequest): RoomTurnResult {
+        val member = request.member
+        val run =
+            RunEntity(
+                id = UUID.randomUUID().toString(),
+                roomId = roomId,
+                memberId = member.id,
+                state = RUN_RUNNING,
+                startedAtMillis = clock(),
+            )
+        repository.upsertRun(run)
+        return try {
+            val decision =
+                manual.awaitDecision(
+                    PendingManualTask(
+                        id = run.id,
+                        roomId = roomId,
+                        memberId = member.id,
+                        memberSlug = member.mentionSlug,
+                        memberName = member.displayName,
+                        preset = RoomTools.manualPreset(member.toolId) ?: "manual",
+                        kind = request.kind,
+                        packet = SecretRedaction.redact(request.contextPacket),
+                    ),
+                )
+            when (decision) {
+                is ManualTaskDecision.Imported -> {
+                    val reply = decision.reply.trim()
+                    if (reply.isEmpty()) {
+                        repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                        RoomTurnResult.Failure("Manual reply for @${member.mentionSlug} was empty; nothing was imported.")
+                    } else {
+                        repository.upsertRun(run.copy(state = RUN_COMPLETED, finishedAtMillis = clock()))
+                        RoomTurnResult.Reply(text = reply)
+                    }
+                }
+                ManualTaskDecision.Cancelled -> {
+                    repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                    RoomTurnResult.Failure("Manual task for @${member.mentionSlug} was cancelled by the owner.")
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            runCatching {
+                repository.upsertRun(run.copy(state = RUN_INTERRUPTED, finishedAtMillis = clock()))
+            }
+            throw cancellation
+        }
+    }
 
     /** A turn that passed every preflight check: the connected target and its session. */
     private data class PreparedTurn(
@@ -90,7 +164,8 @@ class RuntimeRoomAgentGateway(
      * runnable, the local target connects, and a session opens. A rejection here has
      * sent nothing and recorded nothing.
      */
-    private suspend fun prepareTurn(member: RoomMember): Preparation<PreparedTurn> {
+    private suspend fun prepareTurn(request: RoomTurnRequest): Preparation<PreparedTurn> {
+        val member = request.member
         validateMember(member)?.let { return Preparation.Rejected(it) }
         val target =
             when (val connected = connectLocalTarget(member)) {
@@ -107,18 +182,44 @@ class RuntimeRoomAgentGateway(
                 is Preparation.Rejected -> return opened
                 is Preparation.Ready -> opened.value
             }
+        applyPermissionMode(target, session.id, request.readOnly)
+        if (!request.readOnly && !target.capabilities.permissions) {
+            // Claude Code without its permission bridge cannot ask the owner;
+            // running a write turn anyway would break strict approvals, so the
+            // turn fails honestly before anything is sent.
+            return Preparation.Rejected(
+                RoomTurnResult.Failure(
+                    "@${member.mentionSlug}'s tool cannot ask for approval right now " +
+                        "(permission bridge not ready), so a write turn was not sent. " +
+                        "Read-only turns still work.",
+                ),
+            )
+        }
         return Preparation.Ready(PreparedTurn(target, session.id, effective))
     }
 
     /** Why [member] cannot run at all, or null when the selection is runnable. */
     private fun validateMember(member: RoomMember): RoomTurnResult.Failure? {
-        if (member.toolId != LocalAgent.OPEN_CODE.id) {
+        if (LocalAgent.fromId(member.toolId) == null) {
             return RoomTurnResult.Failure(
-                "Member @${member.mentionSlug} uses '${member.toolId}', which the room cannot run yet; " +
-                    "Phase 5b runs one OpenCode member only.",
+                "Member @${member.mentionSlug} uses unknown tool '${member.toolId}'; " +
+                    "official members run OpenCode, Codex, Antigravity, or Claude Code, " +
+                    "and everything else is a manual experimental member.",
             )
         }
-        if ((member.providerId == null) != (member.modelId == null)) {
+        val fixedProvider = RoomTools.fixedProviderId(member.toolId)
+        if (fixedProvider != null &&
+            member.providerId != null &&
+            member.providerId != fixedProvider &&
+            member.providerId !in RoomTools.providerAliases(member.toolId)
+        ) {
+            return RoomTurnResult.Failure(
+                "Member @${member.mentionSlug} names provider '${member.providerId}', but " +
+                    "'${member.toolId}' only runs its own provider '$fixedProvider'. " +
+                    "Pick a model from that tool's account, or make this an OpenCode member.",
+            )
+        }
+        if (fixedProvider == null && (member.providerId == null) != (member.modelId == null)) {
             return RoomTurnResult.Failure(
                 "Member @${member.mentionSlug} has only half a model selection " +
                     "(provider=${member.providerId}, model=${member.modelId}); pick both or neither.",
@@ -128,17 +229,53 @@ class RuntimeRoomAgentGateway(
     }
 
     /**
+     * Puts the member's session in the mode this turn needs, where the tool has
+     * modes: plan for read-only turns, and for write turns the strictest mode
+     * that can still write with the owner deciding (Claude Code ask; Antigravity
+     * has no ask mode, so accept-edits — edits are accepted by the tool and its
+     * other permission requests still reach the in-room card). OpenCode uses its
+     * plan agent per prompt instead; Codex follows its own approval policy and
+     * its requests reach the card.
+     */
+    private fun applyPermissionMode(
+        target: RuntimeTarget,
+        sessionId: String,
+        readOnly: Boolean,
+    ) {
+        when (target) {
+            is AntigravityTarget ->
+                target.setPermissionMode(
+                    if (readOnly) AntigravityPermissionMode.PLAN else AntigravityPermissionMode.ACCEPT_EDITS,
+                    sessionId,
+                )
+            is ClaudeCodeTarget ->
+                target.setPermissionMode(
+                    if (readOnly) ClaudePermissionMode.PLAN else ClaudePermissionMode.ASK,
+                    sessionId,
+                )
+            else -> Unit
+        }
+    }
+
+    /**
      * The member with an explicit provider/model. A member left on the account default
      * gets the catalog's default connected model named explicitly, exactly as a normal
-     * chat always sends its picked model: prompting a fresh ACP session with no model
-     * selected fails every turn with a generic service error on device.
+     * chat always sends its picked model: prompting a fresh session with no model
+     * selected fails every turn with a generic service error on device. For a
+     * fixed-provider tool the provider is always that tool's own, so the model shown
+     * in the room is the model that runs; a model picked without a provider gets the
+     * fixed provider filled in.
      */
     private suspend fun resolveEffectiveMember(
         target: RuntimeTarget,
         member: RoomMember,
     ): Preparation<RoomMember> {
+        val fixedProvider = RoomTools.fixedProviderId(member.toolId)
         if (member.providerId != null && member.modelId != null) {
-            return Preparation.Ready(member)
+            return Preparation.Ready(member.copy(providerId = fixedProvider ?: member.providerId))
+        }
+        if (fixedProvider != null && member.modelId != null) {
+            return Preparation.Ready(member.copy(providerId = fixedProvider))
         }
         val catalog =
             runCatching { target.listProviders() }.getOrElse { error ->
@@ -149,7 +286,12 @@ class RuntimeRoomAgentGateway(
                     ),
                 )
             }
-        val connected = catalog.all.filter { it.id in catalog.connected && it.models.isNotEmpty() }
+        val connected =
+            catalog.all.filter { provider ->
+                provider.id in catalog.connected &&
+                    provider.models.isNotEmpty() &&
+                    (fixedProvider == null || provider.id == fixedProvider)
+            }
         val defaultPick =
             connected.firstNotNullOfOrNull { provider ->
                 catalog.default[provider.id]
@@ -162,19 +304,20 @@ class RuntimeRoomAgentGateway(
                 ?: return Preparation.Rejected(
                     RoomTurnResult.Failure(
                         "No connected model is available for @${member.mentionSlug}; " +
-                            "connect a provider in OpenCode or pick a model for the member.",
+                            "sign in to the member's tool account or pick a model for the member.",
                     ),
                 )
         return Preparation.Ready(member.copy(providerId = pick.first, modelId = pick.second))
     }
 
-    /** The connected local OpenCode target, or why [member] cannot reach it. */
+    /** The connected local target for [member]'s tool, or why it cannot reach it. */
     private suspend fun connectLocalTarget(member: RoomMember): Preparation<RuntimeTarget> {
+        val agent = LocalAgent.fromId(member.toolId)
         val target =
-            localOpenCodeTarget()
+            agent?.let { localTargetFor(it) }
                 ?: return Preparation.Rejected(
                     RoomTurnResult.Failure(
-                        "The local OpenCode runtime is not available, so @${member.mentionSlug} cannot run. " +
+                        "The local ${member.toolId} runtime is not available, so @${member.mentionSlug} cannot run. " +
                             "A remote server is never substituted for the on-device account.",
                     ),
                 )
@@ -184,7 +327,8 @@ class RuntimeRoomAgentGateway(
         target.connect().onFailure { error ->
             return Preparation.Rejected(
                 RoomTurnResult.Failure(
-                    "Could not connect to the local OpenCode runtime: ${error.message ?: error.javaClass.simpleName}",
+                    "Could not connect to the local ${member.toolId} runtime: " +
+                        (error.message ?: error.javaClass.simpleName),
                 ),
             )
         }
@@ -278,9 +422,15 @@ class RuntimeRoomAgentGateway(
                         text = request.contextPacket,
                         providerId = member.providerId,
                         modelId = member.modelId,
-                        // Read-only turns also run under OpenCode's built-in plan agent;
+                        // Read-only OpenCode turns also run under its built-in plan
+                        // agent; other tools got their plan mode in prepareTurn, and
                         // permission rejection below is the second line of defence.
-                        agent = if (request.readOnly) READ_ONLY_AGENT else null,
+                        agent =
+                            if (request.readOnly && member.toolId == LocalAgent.OPEN_CODE.id) {
+                                READ_ONLY_AGENT
+                            } else {
+                                null
+                            },
                     ),
                 )
                 repository.upsertRun(run.copy(state = RUN_RUNNING))
@@ -607,7 +757,7 @@ class RuntimeRoomAgentGateway(
             runCatching { target.listMessages(sessionId) }.getOrNull().orEmpty()
         return extractReply(finalMessages, baselineIds, idleSeen = true)?.result
             ?: RoomTurnResult.Failure(
-                "The local OpenCode process exited during @${member.mentionSlug}'s turn.",
+                "The local ${member.toolId} process exited during @${member.mentionSlug}'s turn.",
             )
     }
 
@@ -720,9 +870,9 @@ class RuntimeRoomAgentGateway(
 
     private data class SessionRef(val id: String)
 
-    private fun localOpenCodeTarget(): RuntimeTarget? =
+    private fun localTargetFor(agent: LocalAgent): RuntimeTarget? =
         registry.targets.value.firstOrNull { target ->
-            target.agent == LocalAgent.OPEN_CODE &&
+            target.agent == agent &&
                 target.type == RuntimeType.LOCAL &&
                 target.kind == BackendKind.LOCAL
         }

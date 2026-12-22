@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -43,7 +46,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
@@ -51,12 +56,58 @@ import com.yugahashimoto.andcode.core.security.ApprovalPolicy
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
+import com.yugahashimoto.andcode.data.room.TaskEntity
+import java.util.Locale
 
 /**
- * Phase 5b minimal room UI: room list, create a room with one OpenCode member on the
- * owner's connected account, and the room itself — transcript, in-room approval card,
- * send/stop. Multi-member management is a later step; nothing here pretends otherwise.
+ * Phase 5b/5c room UI: room list, create a room, add many members (official tools
+ * on the owner's ordinary account — OpenCode/Codex/Antigravity/Claude Code — and
+ * manual experimental services the owner carries by hand), and the room itself:
+ * members, live task card, honest usage counter, transcript, in-room approval
+ * card (approve once / reject, never "always"), manual task card (copy packet,
+ * paste reply), send/stop.
  */
+
+private val OFFICIAL_TOOLS = listOf("opencode", "codex", "antigravity", "claude-code")
+
+@Composable
+private fun toolLabel(toolId: String): String =
+    stringResource(
+        when (toolId) {
+            "opencode" -> R.string.sod_room_tool_opencode
+            "codex" -> R.string.sod_room_tool_codex
+            "antigravity" -> R.string.sod_room_tool_antigravity
+            "claude-code" -> R.string.sod_room_tool_claude_code
+            "manual:muse" -> R.string.sod_room_manual_muse
+            "manual:instinct" -> R.string.sod_room_manual_instinct
+            "manual:claude" -> R.string.sod_room_manual_claude
+            "manual:chatgpt" -> R.string.sod_room_manual_chatgpt
+            "manual:glm" -> R.string.sod_room_manual_glm
+            "manual:qwen" -> R.string.sod_room_manual_qwen
+            "manual:deepseek" -> R.string.sod_room_manual_deepseek
+            "manual:kimi" -> R.string.sod_room_manual_kimi
+            "manual:minimax" -> R.string.sod_room_manual_minimax
+            "manual:doubao" -> R.string.sod_room_manual_doubao
+            "manual:trae" -> R.string.sod_room_manual_trae
+            "manual:manus" -> R.string.sod_room_manual_manus
+            "manual:genspark" -> R.string.sod_room_manual_genspark
+            "manual:perplexity" -> R.string.sod_room_manual_perplexity
+            "manual:v0" -> R.string.sod_room_manual_v0
+            else -> R.string.sod_room_manual_service
+        },
+    )
+
+@Composable
+private fun sourceLabelFor(toolId: String): String =
+    stringResource(
+        when (toolId) {
+            "codex" -> R.string.sod_room_source_codex
+            "antigravity" -> R.string.sod_room_source_antigravity
+            "claude-code" -> R.string.sod_room_source_claude_code
+            "opencode" -> R.string.sod_room_account_source_default
+            else -> R.string.sod_room_source_manual
+        },
+    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -124,67 +175,118 @@ fun RoomListScreen(
     }
 
     if (showCreate) {
-        CreateRoomDialog(
+        MemberDialog(
             viewModel = viewModel,
+            title = stringResource(R.string.sod_room_create),
+            showRoomTitle = true,
             onDismiss = { showCreate = false },
-            onCreated = { roomId ->
-                showCreate = false
-                onOpenRoom(roomId)
+            onConfirm = { form, onError ->
+                viewModel.createRoom(
+                    title = form.roomTitle,
+                    memberName = form.memberName,
+                    mentionSlug = form.slug,
+                    role = form.role,
+                    providerId = form.providerId,
+                    modelId = form.modelId,
+                    sourceLabel = form.sourceLabel,
+                    toolId = form.toolId,
+                    onCreated = { roomId ->
+                        showCreate = false
+                        onOpenRoom(roomId)
+                    },
+                )
+                onError(false)
             },
         )
     }
 }
 
-@Composable
-private fun CreateRoomDialog(
-    viewModel: RoomViewModel,
-    onDismiss: () -> Unit,
-    onCreated: (String) -> Unit,
-) {
-    val catalogState by viewModel.catalog.collectAsState()
-    LaunchedEffect(Unit) { viewModel.loadCatalog() }
+private data class MemberForm(
+    val roomTitle: String,
+    val memberName: String,
+    val slug: String,
+    val role: String,
+    val toolId: String,
+    val providerId: String?,
+    val modelId: String?,
+    val sourceLabel: String,
+)
 
-    var title by remember { mutableStateOf("") }
+@Composable
+private fun MemberDialog(
+    viewModel: RoomViewModel,
+    title: String,
+    showRoomTitle: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (MemberForm, (Boolean) -> Unit) -> Unit,
+) {
+    var roomTitle by remember { mutableStateOf("") }
     var memberName by remember { mutableStateOf("") }
     var slug by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("") }
+    var toolId by remember { mutableStateOf("opencode") }
     var providerId by remember { mutableStateOf<String?>(null) }
     var modelId by remember { mutableStateOf<String?>(null) }
+    var slugTaken by remember { mutableStateOf(false) }
+
+    val catalogState by viewModel.catalog.collectAsState()
+    LaunchedEffect(toolId) {
+        providerId = null
+        modelId = null
+        if (!RoomTools.isManual(toolId)) viewModel.loadCatalog(toolId)
+    }
 
     val slugValid =
         slug.matches(Regex("[\\p{L}\\p{N}_-]+")) &&
             slug != MentionParser.ALL_SLUG_AR &&
             !slug.equals(MentionParser.ALL_SLUG_EN, ignoreCase = true)
-    val canCreate = memberName.isNotBlank() && slugValid && role.isNotBlank()
-
-    val sourceLabel = stringResource(R.string.sod_room_account_source_default)
+    val canConfirm = memberName.isNotBlank() && slugValid && role.isNotBlank()
+    val sourceLabel = sourceLabelFor(toolId)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.sod_room_create)) },
+        title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CreateRoomFields(
-                    title = title,
-                    onTitleChange = { title = it },
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                if (showRoomTitle) {
+                    OutlinedTextField(
+                        value = roomTitle,
+                        onValueChange = { roomTitle = it },
+                        label = { Text(stringResource(R.string.sod_room_title_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                ToolPicker(toolId = toolId, onPick = { toolId = it })
+                MemberFields(
                     memberName = memberName,
                     onMemberNameChange = { memberName = it },
                     slug = slug,
-                    onSlugChange = { slug = it.trim() },
+                    onSlugChange = {
+                        slug = it.trim()
+                        slugTaken = false
+                    },
                     slugValid = slugValid,
+                    slugTaken = slugTaken,
                     role = role,
                     onRoleChange = { role = it },
                 )
-                ProviderModelPickers(
-                    catalogState = catalogState,
-                    providerId = providerId,
-                    modelId = modelId,
-                    onProviderPick = { picked ->
-                        providerId = picked
-                        modelId = null
-                    },
-                    onModelPick = { picked -> modelId = picked },
-                )
+                if (!RoomTools.isManual(toolId)) {
+                    ProviderModelPickers(
+                        catalogState = catalogState,
+                        toolId = toolId,
+                        providerId = providerId,
+                        modelId = modelId,
+                        onProviderPick = { picked ->
+                            providerId = picked
+                            modelId = null
+                        },
+                        onModelPick = { picked -> modelId = picked },
+                    )
+                }
                 Text(
                     text = stringResource(R.string.sod_room_account_source) + ": " + sourceLabel,
                     style = MaterialTheme.typography.bodySmall,
@@ -194,20 +296,29 @@ private fun CreateRoomDialog(
         },
         confirmButton = {
             Button(
-                enabled = canCreate,
+                enabled = canConfirm,
                 onClick = {
-                    viewModel.createRoom(
-                        title = title,
-                        memberName = memberName.trim(),
-                        mentionSlug = slug,
-                        role = role.trim(),
-                        // Both or neither: a provider without a model would silently
-                        // run something other than what the owner picked.
-                        providerId = if (modelId != null) providerId else null,
-                        modelId = modelId,
-                        sourceLabel = sourceLabel,
-                        onCreated = onCreated,
-                    )
+                    val fixedProvider = RoomTools.fixedProviderId(toolId)
+                    onConfirm(
+                        MemberForm(
+                            roomTitle = roomTitle,
+                            memberName = memberName.trim(),
+                            slug = slug,
+                            role = role.trim(),
+                            toolId = toolId,
+                            // Both or neither for OpenCode; a fixed-provider tool
+                            // always names its own provider with a picked model.
+                            providerId =
+                                when {
+                                    RoomTools.isManual(toolId) -> null
+                                    modelId == null -> null
+                                    fixedProvider != null -> fixedProvider
+                                    else -> providerId
+                                },
+                            modelId = if (RoomTools.isManual(toolId)) null else modelId,
+                            sourceLabel = sourceLabel,
+                        ),
+                    ) { taken -> slugTaken = taken }
                 },
             ) {
                 Text(stringResource(R.string.sod_room_create_action))
@@ -222,24 +333,34 @@ private fun CreateRoomDialog(
 }
 
 @Composable
-private fun CreateRoomFields(
-    title: String,
-    onTitleChange: (String) -> Unit,
+private fun ToolPicker(
+    toolId: String,
+    onPick: (String) -> Unit,
+) {
+    val toolIds = OFFICIAL_TOOLS + RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
+    val options = mutableListOf<Pair<String?, String>>()
+    for (id in toolIds) {
+        options += id to toolLabel(id)
+    }
+    PickerField(
+        label = stringResource(R.string.sod_room_tool),
+        value = toolLabel(toolId),
+        options = options,
+        onPick = { picked -> picked?.let(onPick) },
+    )
+}
+
+@Composable
+private fun MemberFields(
     memberName: String,
     onMemberNameChange: (String) -> Unit,
     slug: String,
     onSlugChange: (String) -> Unit,
     slugValid: Boolean,
+    slugTaken: Boolean,
     role: String,
     onRoleChange: (String) -> Unit,
 ) {
-    OutlinedTextField(
-        value = title,
-        onValueChange = onTitleChange,
-        label = { Text(stringResource(R.string.sod_room_title_hint)) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
     OutlinedTextField(
         value = memberName,
         onValueChange = onMemberNameChange,
@@ -252,10 +373,12 @@ private fun CreateRoomFields(
         onValueChange = onSlugChange,
         label = { Text(stringResource(R.string.sod_room_member_slug)) },
         singleLine = true,
-        isError = slug.isNotEmpty() && !slugValid,
+        isError = (slug.isNotEmpty() && !slugValid) || slugTaken,
         supportingText = {
-            if (slug.isNotEmpty() && !slugValid) {
-                Text(stringResource(R.string.sod_room_member_slug_invalid))
+            when {
+                slugTaken -> Text(stringResource(R.string.sod_room_slug_taken))
+                slug.isNotEmpty() && !slugValid ->
+                    Text(stringResource(R.string.sod_room_member_slug_invalid))
             }
         },
         modifier = Modifier.fillMaxWidth(),
@@ -272,17 +395,26 @@ private fun CreateRoomFields(
 @Composable
 private fun ProviderModelPickers(
     catalogState: RoomViewModel.CatalogState,
+    toolId: String,
     providerId: String?,
     modelId: String?,
     onProviderPick: (String?) -> Unit,
     onModelPick: (String?) -> Unit,
 ) {
     val catalog = (catalogState as? RoomViewModel.CatalogState.Loaded)?.catalog
+    val fixedProvider = RoomTools.fixedProviderId(toolId)
     val connectedProviders =
         catalog?.all?.filter { provider ->
-            provider.id in catalog.connected && provider.models.isNotEmpty()
+            provider.id in catalog.connected &&
+                provider.models.isNotEmpty() &&
+                (fixedProvider == null || provider.id == fixedProvider)
         }.orEmpty()
-    val selectedProvider = connectedProviders.firstOrNull { it.id == providerId }
+    val selectedProvider =
+        if (fixedProvider != null) {
+            connectedProviders.firstOrNull()
+        } else {
+            connectedProviders.firstOrNull { it.id == providerId }
+        }
     val models =
         selectedProvider?.models?.values
             ?.filter { it.status != "deprecated" }
@@ -309,16 +441,18 @@ private fun ProviderModelPickers(
                     color = MaterialTheme.colorScheme.error,
                 )
             } else {
-                PickerField(
-                    label = stringResource(R.string.sod_room_provider),
-                    value =
-                        selectedProvider?.name
-                            ?: stringResource(R.string.sod_room_model_default),
-                    options =
-                        listOf(null to stringResource(R.string.sod_room_model_default)) +
-                            connectedProviders.map { it.id to it.name },
-                    onPick = onProviderPick,
-                )
+                if (fixedProvider == null) {
+                    PickerField(
+                        label = stringResource(R.string.sod_room_provider),
+                        value =
+                            selectedProvider?.name
+                                ?: stringResource(R.string.sod_room_model_default),
+                        options =
+                            listOf(null to stringResource(R.string.sod_room_model_default)) +
+                                connectedProviders.map { it.id to it.name },
+                        onPick = onProviderPick,
+                    )
+                }
                 if (selectedProvider != null) {
                     PickerField(
                         label = stringResource(R.string.sod_room_model),
@@ -376,31 +510,41 @@ fun RoomScreen(
 ) {
     val members by viewModel.members(room.id).collectAsState(initial = emptyList())
     val messages by viewModel.messages(room.id).collectAsState(initial = emptyList())
+    val tasks by viewModel.tasks(room.id).collectAsState(initial = emptyList())
     val runningRooms by viewModel.runningRooms.collectAsState()
     val pendingApprovals by viewModel.pendingApprovals.collectAsState()
+    val pendingManual by viewModel.pendingManualTasks.collectAsState()
+    val taskCards by viewModel.taskCards.collectAsState()
+    val usage by viewModel.usage.collectAsState()
     val running = room.id in runningRooms
     val roomApprovals = pendingApprovals.filter { it.roomId == room.id }
+    val roomManual = pendingManual.filter { it.roomId == room.id }
 
     var input by remember { mutableStateOf("") }
+    var showAddMember by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+    LaunchedEffect(running, messages.size, members.size) {
+        viewModel.refreshUsage(room.id)
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text(room.title)
-                        members.firstOrNull()?.let { member ->
-                            MemberLine(member = member, viewModel = viewModel)
-                        }
-                    }
-                },
+                title = { Text(room.title) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showAddMember = true }) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = stringResource(R.string.sod_room_add_member),
+                        )
                     }
                 },
             )
@@ -410,6 +554,9 @@ fun RoomScreen(
             modifier = Modifier.padding(padding).fillMaxSize().imePadding(),
         ) {
             if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+            MembersCard(members = members, viewModel = viewModel)
+            TaskCard(live = taskCards[room.id], last = tasks.firstOrNull())
+            UsageCard(members = members, usage = usage)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -419,6 +566,12 @@ fun RoomScreen(
                 items(messages, key = { it.id }) { message ->
                     RoomMessageRow(message = message, members = members)
                 }
+            }
+            roomManual.forEach { task ->
+                ManualTaskCard(
+                    task = task,
+                    onDecide = { decision -> viewModel.decideManual(task.id, decision) },
+                )
             }
             roomApprovals.forEach { approval ->
                 RoomApprovalCard(
@@ -435,6 +588,266 @@ fun RoomScreen(
                     if (viewModel.submit(room.id, input.trim())) input = ""
                 },
             )
+        }
+    }
+
+    if (showAddMember) {
+        MemberDialog(
+            viewModel = viewModel,
+            title = stringResource(R.string.sod_room_add_member),
+            showRoomTitle = false,
+            onDismiss = { showAddMember = false },
+            onConfirm = { form, onError ->
+                viewModel.addMember(
+                    roomId = room.id,
+                    memberName = form.memberName,
+                    mentionSlug = form.slug,
+                    role = form.role,
+                    toolId = form.toolId,
+                    providerId = form.providerId,
+                    modelId = form.modelId,
+                    sourceLabel = form.sourceLabel,
+                    onResult = { added ->
+                        if (added) showAddMember = false else onError(true)
+                    },
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun MembersCard(
+    members: List<MemberEntity>,
+    viewModel: RoomViewModel,
+) {
+    if (members.isEmpty()) return
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.sod_room_members),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            members.forEach { member -> MemberLine(member = member, viewModel = viewModel) }
+        }
+    }
+}
+
+@Composable
+private fun MemberLine(
+    member: MemberEntity,
+    viewModel: RoomViewModel,
+) {
+    val profile by produceState(initialValue = null as String?, member.accountProfileId) {
+        value = viewModel.accountProfile(member.accountProfileId)?.sourceLabel
+    }
+    val modelLabel =
+        listOfNotNull(member.providerId, member.modelId).joinToString("/")
+            .ifBlank { stringResource(R.string.sod_room_model_default) }
+    val badges = mutableListOf(toolLabel(member.toolId))
+    if (RoomTools.isManual(member.toolId)) badges += stringResource(R.string.sod_room_manual_badge)
+    if (member.isLeader) badges += stringResource(R.string.sod_room_leader_badge)
+    val badgeText = badges.joinToString(" · ")
+    Text(
+        text =
+            stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel) +
+                " · " + badgeText + " · " + member.role +
+                (profile?.let { " · $it" } ?: ""),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun TaskCard(
+    live: RoomTaskCard?,
+    last: TaskEntity?,
+) {
+    if (live == null && last == null) return
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            ),
+    ) {
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.sod_room_task_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            if (live != null) {
+                Text(
+                    text =
+                        stringResource(
+                            R.string.sod_room_task_running,
+                            live.memberSlug,
+                            toolLabel(live.toolId),
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            } else if (last != null) {
+                Text(
+                    text = last.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text =
+                        stringResource(
+                            R.string.sod_room_task_state,
+                            last.state,
+                            last.turnsUsed,
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageCard(
+    members: List<MemberEntity>,
+    usage: Map<String, MemberUsage>,
+) {
+    if (members.isEmpty()) return
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.sod_room_usage_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            members.forEach { member ->
+                UsageLine(member = member, usage = usage[member.id])
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageLine(
+    member: MemberEntity,
+    usage: MemberUsage?,
+) {
+    val parts = mutableListOf<String>()
+    parts +=
+        stringResource(
+            R.string.sod_room_usage_turns,
+            member.mentionSlug,
+            usage?.turns ?: 0,
+        )
+    if (usage?.inputTokens != null && usage.outputTokens != null) {
+        parts +=
+            stringResource(
+                R.string.sod_room_usage_tokens,
+                usage.inputTokens,
+                usage.outputTokens,
+            )
+    }
+    usage?.reportedCost?.let { cost ->
+        parts +=
+            stringResource(
+                R.string.sod_room_usage_cost,
+                String.format(Locale.US, "%.4f", cost),
+            )
+    }
+    val quota = usage?.quotaUsedPercent
+    parts +=
+        if (quota != null) {
+            stringResource(
+                R.string.sod_room_quota_percent,
+                String.format(Locale.US, "%.0f", quota),
+            )
+        } else {
+            stringResource(R.string.sod_room_quota_not_reported)
+        }
+    Text(
+        text = parts.joinToString(" · "),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun ManualTaskCard(
+    task: PendingManualTask,
+    onDecide: (ManualTaskDecision) -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    var reply by remember(task.id) { mutableStateOf("") }
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            ),
+    ) {
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.sod_room_manual_task_title, task.memberSlug),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = toolLabel(RoomTools.MANUAL_PREFIX + task.preset),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Text(
+                text = stringResource(R.string.sod_room_manual_task_note),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = task.packet,
+                style = MaterialTheme.typography.bodySmall,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 160.dp)
+                        .verticalScroll(rememberScrollState()),
+            )
+            OutlinedButton(
+                onClick = { clipboard.setText(AnnotatedString(task.packet)) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.sod_room_manual_copy))
+            }
+            OutlinedTextField(
+                value = reply,
+                onValueChange = { reply = it },
+                label = { Text(stringResource(R.string.sod_room_manual_paste_hint)) },
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 6,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = reply.isNotBlank(),
+                    onClick = { onDecide(ManualTaskDecision.Imported(reply)) },
+                ) {
+                    Text(stringResource(R.string.sod_room_manual_import))
+                }
+                OutlinedButton(onClick = { onDecide(ManualTaskDecision.Cancelled) }) {
+                    Text(stringResource(R.string.sod_room_manual_cancel))
+                }
+            }
         }
     }
 }
@@ -472,26 +885,6 @@ private fun RoomInputRow(
             }
         }
     }
-}
-
-@Composable
-private fun MemberLine(
-    member: MemberEntity,
-    viewModel: RoomViewModel,
-) {
-    val profile by produceState(initialValue = null as String?, member.accountProfileId) {
-        value = viewModel.accountProfile(member.accountProfileId)?.sourceLabel
-    }
-    val modelLabel =
-        listOfNotNull(member.providerId, member.modelId).joinToString("/")
-            .ifBlank { stringResource(R.string.sod_room_model_default) }
-    Text(
-        text =
-            stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel) +
-                (profile?.let { " · $it" } ?: ""),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 @Composable

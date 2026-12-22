@@ -333,14 +333,68 @@ other with `@` mentions. Design rules, set by the project owner:
   members or is stored in the room transcript.
 
 Status: Phase 5a is the pure engine, room data model, and unit tests with
-fake agents. Phase 5b (this branch) adds the real gateway over the app's
-manual runtime registry, one OpenCode member on the connected ordinary
-account (free models/quota or subscription — the room does not distinguish),
-a minimal room screen with an in-room approval card (approve once / reject,
-never remembered, timeout means reject), and a foreground service while a
-member works. A second ordinary-account member with `@` handoff is the MVP
-(5c–5d). Device verification of 5b (a full file task approved inside the
-room) is still outstanding.
+fake agents. Phase 5b added the real gateway over the app's manual runtime
+registry, one OpenCode member on the connected ordinary account, a minimal
+room screen with an in-room approval card (approve once / reject, never
+remembered, timeout means reject), and a foreground service while a member
+works. Phase 5c (this branch) generalizes the same gateway to every official
+tool in the app and to many members per room, each with an owner-written
+mention name and role: OpenCode, Codex (ChatGPT account), Antigravity
+(Google account), and Claude Code (only does anything when the account
+actually provides it — no subscription is assumed, and a write turn fails
+honestly when its permission bridge cannot ask the owner). `@` handoff works
+between different tools: a plain mention asks and returns control to the
+asker, `delegate @member` / `سلّم لـ @member` hands over ownership until
+`[FINAL]`, then control returns to the delegator. The room shows a live task
+card, approval cards, a global stop that ends the current turn and the chain,
+and an honest usage counter: turns plus tokens/cost/quota exactly as each
+tool reports them, or "quota not reported by the tool" — never invented
+numbers. OpenCode members pick provider/model from the connected account's
+catalog, which includes ordinary-account doors such as GitHub Copilot device
+OAuth when connected; Codex/Antigravity/Claude Code members pick from their
+own tool's catalog and only ever run that tool's own provider.
+
+Manual experimental members cover everything without an official door in the
+app, through one generic pattern with a selectable service list: Muse
+(backup account only), Instinct over Telegram, ordinary Claude and ChatGPT
+chat, GLM (Z.ai chat), Qwen, DeepSeek, Kimi, MiniMax, Doubao, Trae, Manus,
+Genspark, Perplexity, and v0. The room prepares a secret-redacted task
+packet; the owner explicitly copies/sends it and pastes the reply back. No
+cookies, OTPs, tokens, session automation, MTProto, or JS injection, and the
+imported reply is untrusted member text that can never grant approval.
+
+Candidate doors, as researched 2026-12-23 (quota figures are only stated
+where a provider publishes them; otherwise "unconfirmed"):
+
+| Candidate | Door | In this batch |
+|---|---|---|
+| OpenCode (incl. Copilot device OAuth, ChatGPT/Claude/Google account doors where the catalog offers them) | Official, ordinary account | Official member, provider/model from catalog |
+| Codex | Official CLI, ChatGPT account | Official member |
+| Antigravity | Official CLI, Google account | Official member |
+| Claude Code | Official CLI, account permitting | Official member, honest failure without bridge/account |
+| GLM | Official plan inside OpenCode, but by pasted plan key, not account OAuth | Manual via Z.ai chat; key exception is a pending owner decision, not assumed |
+| DeepSeek | No plan/subscription/account CLI; paid API or free chat | Manual, labelled |
+| Kimi | Kimi Code CLI is official OAuth but paid-only (Plus); free chat exists | Manual now; official door dormant/documented |
+| Qwen | Free Qwen OAuth closed 2026-04-15; Qwen Code is subscription; Qoder CLI has a limited free Alibaba account tier | Manual now; Qoder is a documented official candidate, not built in this batch |
+| MiniMax / StepFun | Official CLIs are paid | MiniMax manual via web; StepFun not built |
+| CodeBuddy (Tencent) | Account sign-in CLI with a limited free tier | Documented strong official candidate, not built in this batch |
+| Copilot CLI, Junie Lite, Kiro Free, Mistral Vibe, Grok Build, Devin CLI, Warp, Amp | Official account CLIs, free/limited tiers | Documented deferred candidates; none is installed in the app yet |
+| Muse, Instinct, ordinary Claude/ChatGPT, Doubao/Trae, Manus, Genspark, Perplexity, v0 | No official door in the app | Manual experimental, labelled |
+| Token/cookie/proxy/session automation, third-party Claude-subscription plugins, Antigravity sign-in inside third parties, Gemini CLI free tier and Qwen free OAuth (both closed), Roo/Continue | Rejected | Not built |
+
+Limits, honestly: every new CLI binary would need a PRoot/ARM64 smoke test
+on the owner's device before it could join as an official member, which is
+why the deferred CLIs above are documented rather than half-wired. Some free
+tiers train on submitted data by default — check each service's settings
+before sending sensitive code through a manual member. Where a tool's own
+mode decides without asking (Antigravity accept-edits for write turns,
+Codex's own approval policy), no in-room card appears for that action; the
+card governs every permission request the tool actually raises, read-only
+turns reject all of them, and nothing is ever "always allowed". One sign-in
+slot per tool today (no per-account HOME isolation yet), so several members
+of the same tool share that tool's account with different models/roles.
+Device verification of 5b/5c (a full file task approved inside the room,
+cross-tool handoff, manual import) is still outstanding.
 
 ## Handoff (Runtime Switching Mid-Conversation)
 

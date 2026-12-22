@@ -31,6 +31,8 @@ class RoomEngine(
     initialLastSeenSeq: Map<String, Long> = emptyMap(),
     /** Called synchronously for every newly appended message, so the caller can persist it. */
     private val onMessage: (RoomMessage) -> Unit = {},
+    /** Called as each turn starts, so the caller can show a live task card. */
+    private val onTurnStart: (member: RoomMember, kind: HandoffKind, readOnly: Boolean) -> Unit = { _, _, _ -> },
 ) {
     private val membersBySlug: Map<String, RoomMember>
     private val membersById: Map<String, RoomMember>
@@ -74,6 +76,12 @@ class RoomEngine(
         val depth: Int,
         val readOnly: Boolean,
         val memberInitiated: Boolean,
+        /**
+         * Who regains control when this item finishes: an ask returns control to
+         * its asker, and a delegate returns control to its delegator after
+         * [MentionParser.FINAL_MARKER]. Null when control returns to the room.
+         */
+        val resume: WorkItem? = null,
     )
 
     suspend fun submitUserMessage(text: String): RoomRunOutcome =
@@ -180,6 +188,7 @@ class RoomEngine(
 
         val packet = buildContextPacket(item)
         state.turns++
+        onTurnStart(item.member, item.kind, item.readOnly)
         val result = runTurn(item, packet)
         return handleTurnResult(item, result, queue, state)
     }
@@ -206,8 +215,17 @@ class RoomEngine(
         item: WorkItem,
         packet: String,
     ): RoomTurnResult? {
+        // A manual experimental member waits on the owner carrying the packet
+        // out and pasting the reply back, so it gets the manual timeout, not
+        // the official tool turn timeout.
+        val timeoutMillis =
+            if (RoomTools.isManual(item.member.toolId)) {
+                policy.manualTurnTimeoutMillis
+            } else {
+                policy.turnTimeoutMillis
+            }
         return try {
-            withTimeoutOrNull(policy.turnTimeoutMillis) {
+            withTimeoutOrNull(timeoutMillis) {
                 gateway.runTurn(
                     RoomTurnRequest(
                         member = item.member,
@@ -294,18 +312,29 @@ class RoomEngine(
         val reply = append(RoomAuthorKind.MEMBER, item.member.id, result.text, item.depth)
         lastSeenSeq[item.member.id] = reply.seq
 
-        if (MentionParser.isFinalReply(result.text)) return
+        if (MentionParser.isFinalReply(result.text)) {
+            // Delegate finished: control returns to the delegator, if any.
+            item.resume?.let { queue.addFirst(it) }
+            return
+        }
 
         val enqueued = routeMentions(item, result.text, queue, state)
-        // A delegate owns the task until [FINAL]: with no handoff and
-        // no final marker, it continues on the next turn (bounded by
-        // the turn limit in [processNext]).
-        if (!enqueued && item.kind == HandoffKind.DELEGATE && state.limitReason == null) {
-            queue.addFirst(
-                item.copy(
-                    taskText = "Continue your delegated task. Reply with ${MentionParser.FINAL_MARKER} when done.",
-                ),
-            )
+        if (!enqueued && state.limitReason == null) {
+            when {
+                // A delegate owns the task until [FINAL]: with no handoff and
+                // no final marker, it continues on the next turn (bounded by
+                // the turn limit in [processNext]).
+                item.kind == HandoffKind.DELEGATE ->
+                    queue.addFirst(
+                        item.copy(
+                            taskText =
+                                "Continue your delegated task. Reply with " +
+                                    "${MentionParser.FINAL_MARKER} when done.",
+                        ),
+                    )
+                // An ask answered: control returns to the asker.
+                item.resume != null -> queue.addFirst(item.resume)
+            }
         }
     }
 
@@ -321,10 +350,15 @@ class RoomEngine(
             append(RoomAuthorKind.SYSTEM, null, "Unknown mention @$slug ignored.", item.depth)
         }
         var enqueued = false
+        var resumeAttached = false
         for (mention in parsed.mentions) {
             for (target in mentionTargets(mention, item.member)) {
-                if (routeToTarget(item, mention, target, replyText, queue, state)) {
+                // Only the first queued handoff carries the return of control,
+                // so one reply mentioning several members resumes the asker once.
+                val resume = if (resumeAttached) null else resumeFor(item, mention.kind)
+                if (routeToTarget(item, mention, target, replyText, queue, state, resume)) {
                     enqueued = true
+                    if (resume != null) resumeAttached = true
                 }
             }
         }
@@ -344,6 +378,30 @@ class RoomEngine(
     }
 
     /**
+     * Who regains control after a handoff of [kind] from [item]: a delegate
+     * returns to its delegator after [FINAL]; an ask returns to its asker when
+     * the asker itself holds a task (delegate, or a pending return). A plain
+     * ask from a plain ask returns to the room, which keeps ping-pong bounded
+     * by the hop limit alone.
+     */
+    private fun resumeFor(
+        item: WorkItem,
+        kind: HandoffKind,
+    ): WorkItem? {
+        val returns =
+            kind == HandoffKind.DELEGATE ||
+                item.kind == HandoffKind.DELEGATE ||
+                item.resume != null
+        if (!returns) return null
+        return item.copy(
+            taskText =
+                "Control returns to you: the member you handed off to has answered. " +
+                    "Continue your task and reply with ${MentionParser.FINAL_MARKER} when done.",
+            memberInitiated = true,
+        )
+    }
+
+    /**
      * Queues one handoff unless a routing limit rejects it (self-mention,
      * the author's mention allowlist, or the hop limit); true when queued.
      */
@@ -354,6 +412,7 @@ class RoomEngine(
         replyText: String,
         queue: ArrayDeque<WorkItem>,
         state: RunState,
+        resume: WorkItem?,
     ): Boolean {
         return when {
             target.id == item.member.id -> {
@@ -383,6 +442,7 @@ class RoomEngine(
                         depth = item.depth + 1,
                         readOnly = mention.isAll,
                         memberInitiated = true,
+                        resume = resume,
                     )
                 true
             }
