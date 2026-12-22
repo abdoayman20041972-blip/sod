@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.core.diagnostics
 import android.content.Context
 import android.os.Build
 import com.yugahashimoto.andcode.BuildConfig
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -32,7 +33,10 @@ object CrashLog {
     /** The last recorded crash, or null when the app has not crashed since the record was cleared. */
     fun read(context: Context): String? =
         runCatching {
+            // Redact on read as well as write so a report recorded by an older build is scrubbed
+            // before it is displayed, copied, or shared.
             file(context).takeIf(File::exists)?.readText()?.takeIf(String::isNotBlank)
+                ?.let(SecretRedaction::redact)
         }.getOrNull()
 
     fun clear(context: Context) {
@@ -58,7 +62,7 @@ object CrashLog {
                 appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
                 appendLine("Heap: ${heapUsage()}")
                 appendLine()
-                append(stackTrace.take(MAX_TRACE_CHARS))
+                append(SecretRedaction.redact(stackTrace.take(MAX_TRACE_CHARS)))
             }
         val target = file(context)
         target.parentFile?.mkdirs()

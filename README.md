@@ -28,6 +28,23 @@ Build either flavor from source (the `andcode.noFirebase` property skips the Fir
 ./gradlew -Pandcode.noFirebase=true :app:assembleFullRelease
 ```
 
+## Sōd GitHub token scopes
+
+When you connect GitHub, Sōd requests only these OAuth scopes:
+
+| Scope | Why it is kept |
+|---|---|
+| `read:user` | Identify the connected account. |
+| `read:org` | Organization membership visibility for organization repositories. |
+| `repo` | Clone, push, pull-request, and issue access for public and private repositories. |
+| `workflow` | Create or modify GitHub Actions workflow files under `.github/workflows/`. |
+
+Sōd no longer requests `gist` or `notifications`, because no app feature calls those APIs; creating/managing gists and reading or marking notifications through the token are unavailable. The `workflow` scope is kept by the project owner's decision so agents can create or modify GitHub Actions workflow files from inside the app. That scope is powerful and its risk is explicit: workflow files define code GitHub executes on its own runners, potentially with repository secrets, so anyone holding this token — including an agent following malicious instructions it read — can make GitHub run code. It is retained for agent automation work, not because it is harmless.
+
+By the project owner's decision, the connected token **remains available to agents** for repository work (`GH_TOKEN` / `OPENCODE_GITHUB_TOKEN` and the Git credential helper inside the Linux runtime); there is no per-session approval gate. Reducing the scopes limits the damage if the token is exposed, but it does not remove it: `repo` is still broad write access to the account's public and private repositories, and an agent — or malicious instructions an agent reads — can read the token from its environment. Sōd scrubs common credential shapes from tool cards, Git clone output, GitHub sign-in errors, selected OAuth logs, and crash reports, but that is defense in depth at display/log boundaries, not isolation.
+
+To review or remove access: disconnect GitHub in Sōd Settings to delete the stored token from the app, and revoke the OAuth app's authorization in your GitHub account settings (Settings → Applications → Authorized OAuth Apps) so the issued token itself stops working. Reconnecting after this change requests the reduced scope set above; a token issued earlier keeps its old scopes until it is revoked and replaced.
+
 ---
 
 

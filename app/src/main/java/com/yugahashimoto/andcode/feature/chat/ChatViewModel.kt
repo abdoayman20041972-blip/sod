@@ -31,6 +31,7 @@ import com.yugahashimoto.andcode.core.diagnostics.StallReason
 import com.yugahashimoto.andcode.core.diagnostics.diagnoseStall
 import com.yugahashimoto.andcode.core.diagnostics.inspectRun
 import com.yugahashimoto.andcode.core.diagnostics.provesRunProgress
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
 import com.yugahashimoto.andcode.data.repository.RuntimeActivityRepository
@@ -457,14 +458,19 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
             }
         }
         "tool" -> {
-            val inputText = formatToolInput(stateMap["input"])
+            // Tool cards are a display/copy boundary: an agent can print its environment or a
+            // credential file, so scrub credential shapes before the text reaches UI state.
+            // This does not alter the agent session or the stored transcript.
+            val inputText = formatToolInput(stateMap["input"])?.let(SecretRedaction::redact)
             val rawOutput = stateMap["output"]?.jsonPrimitiveOrNull()
             val truncated = rawOutput != null && rawOutput.length > MAX_TOOL_OUTPUT_CHARS
             val toolName = tool ?: "tool"
             val parsedTodos = if (toolName == "todowrite") parseTodosFromInput(stateMap["input"]) else emptyList()
             val status = parseToolStatus(stateMap["status"]?.jsonPrimitiveOrNull())
-            val boundedOutput = if (truncated) rawOutput?.takeLast(MAX_TOOL_OUTPUT_CHARS) else rawOutput
-            val errorText = stateMap["error"]?.jsonPrimitiveOrNull()
+            val boundedOutput =
+                (if (truncated) rawOutput?.takeLast(MAX_TOOL_OUTPUT_CHARS) else rawOutput)
+                    ?.let(SecretRedaction::redact)
+            val errorText = stateMap["error"]?.jsonPrimitiveOrNull()?.let(SecretRedaction::redact)
             val subagent =
                 parseSubagentMeta(
                     partId = partId,
@@ -479,9 +485,11 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
                 name = toolName,
                 status = status,
                 title =
-                    stateMap["title"]?.jsonPrimitiveOrNull()?.takeIf { it.isNotBlank() }
-                        ?: subagent?.displayTitle
-                        ?: inputText?.lineSequence()?.firstOrNull(),
+                    (
+                        stateMap["title"]?.jsonPrimitiveOrNull()?.takeIf { it.isNotBlank() }
+                            ?: subagent?.displayTitle
+                            ?: inputText?.lineSequence()?.firstOrNull()
+                    )?.let(SecretRedaction::redact),
                 input = inputText,
                 output = boundedOutput,
                 outputTruncated = truncated,

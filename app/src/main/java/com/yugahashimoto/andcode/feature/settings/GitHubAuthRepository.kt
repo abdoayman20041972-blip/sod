@@ -19,6 +19,23 @@ private const val DNS_RETRY_ATTEMPTS = 3
 private const val DNS_RETRY_DELAY_MS = 800L
 
 /**
+ * The OAuth scopes Sōd requests when connecting GitHub.
+ *
+ * Kept to what the app and its agents actually use:
+ * - `read:user`: identify the connected account (`GET /user`).
+ * - `read:org`: organization membership visibility for organization repositories.
+ * - `repo`: private/public repository access for clone, push, pull requests, and issues.
+ * - `workflow`: pushing or modifying GitHub Actions workflow files under `.github/workflows/`.
+ *   Kept by the project owner's decision so agents can edit automation files from inside the
+ *   app. This is a powerful scope: workflow files define code GitHub runs on its own runners,
+ *   so a token holder can make GitHub execute code, potentially with repository secrets.
+ *
+ * Deliberately not requested: `gist` (creating or managing gists) and `notifications`
+ * (reading/marking notifications). No app feature calls those APIs.
+ */
+internal const val GITHUB_OAUTH_SCOPES = "read:user read:org repo workflow"
+
+/**
  * Retries [block] when it fails with [UnknownHostException] - a transient DNS resolution blip.
  *
  * Confirmed on a real device: connecting GitHub failed with "Unable to resolve host github.com:
@@ -83,13 +100,11 @@ class GitHubAuthRepository(
     suspend fun requestDeviceCode(): GitHubDeviceCode =
         withContext(Dispatchers.IO) {
             require(isConfigured) { "GitHub client ID is not configured" }
-            // repo: git push, PR creation, private repos. workflow: push/modify .github/workflows.
-            // read:org: org repo visibility. gist: log/output sharing. notifications: PR updates.
             val body =
                 FormBody.Builder().add(
                     "client_id",
                     clientId,
-                ).add("scope", "read:user read:org repo workflow gist notifications").build()
+                ).add("scope", GITHUB_OAUTH_SCOPES).build()
             executeJson("https://github.com/login/device/code", body)
         }
 
