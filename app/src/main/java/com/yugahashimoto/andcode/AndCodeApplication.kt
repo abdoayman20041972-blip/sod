@@ -872,6 +872,7 @@ class AndCodeApplication : Application() {
                     }
                 },
                 runtimeWork = runtimeWork,
+                workspaceHostDir = File(File(filesDir, "runtime"), "workspace"),
                 scope = applicationScope,
             )
         // A room turn left unfinished by a killed process is marked interrupted and

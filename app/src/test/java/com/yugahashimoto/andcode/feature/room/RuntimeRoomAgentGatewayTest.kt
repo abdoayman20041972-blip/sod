@@ -4,7 +4,9 @@ import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
+import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodePart
+import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.PermissionRequest
@@ -43,6 +45,8 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class RuntimeRoomAgentGatewayTest {
     private class FakeDao : RoomDao {
@@ -138,7 +142,9 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun listMessages(sessionId: String): List<OpenCodeMessage> = messages.toList()
 
-        override suspend fun listProviders(): ProviderCatalog = ProviderCatalog()
+        var catalog: ProviderCatalog = ProviderCatalog()
+
+        override suspend fun listProviders(): ProviderCatalog = catalog
 
         override suspend fun listAgents() = emptyList<com.yugahashimoto.andcode.core.api.OpenCodeAgent>()
 
@@ -237,13 +243,15 @@ class RuntimeRoomAgentGatewayTest {
         )
     }
 
-    private fun request(readOnly: Boolean = false) =
-        RoomTurnRequest(
-            member = member(),
-            contextPacket = "do the task",
-            kind = HandoffKind.DELEGATE,
-            readOnly = readOnly,
-        )
+    private fun request(
+        readOnly: Boolean = false,
+        member: RoomMember = member(),
+    ) = RoomTurnRequest(
+        member = member,
+        contextPacket = "do the task",
+        kind = HandoffKind.DELEGATE,
+        readOnly = readOnly,
+    )
 
     @Test
     fun `reply is extracted against the baseline and the session is reused`() =
@@ -401,4 +409,66 @@ class RuntimeRoomAgentGatewayTest {
                 dao.approvals.map { it.decision },
             )
         }
+
+    @Test
+    fun `account-default member prompts with the catalog default model named explicitly`() =
+        runTest {
+            val target = FakeTarget()
+            target.catalog =
+                ProviderCatalog(
+                    all =
+                        listOf(
+                            OpenCodeProvider(
+                                id = "opencode",
+                                models =
+                                    mapOf(
+                                        "big-pickle" to OpenCodeModel(id = "big-pickle"),
+                                        "deepseek-free" to OpenCodeModel(id = "deepseek-free"),
+                                    ),
+                            ),
+                        ),
+                    default = mapOf("opencode" to "deepseek-free"),
+                    connected = listOf("opencode"),
+                )
+            target.onSend = { sessionId ->
+                reply(sessionId, "a-1", "done [FINAL]")
+                eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+            }
+            val defaultMember = member().copy(providerId = null, modelId = null)
+
+            val result = gateway(target).runTurn(request(member = defaultMember))
+
+            assertEquals(RoomTurnResult.Reply("done [FINAL]"), result)
+            assertEquals("opencode", target.sentPrompts.first().providerId)
+            assertEquals("deepseek-free", target.sentPrompts.first().modelId)
+        }
+
+    @Test
+    fun `account-default member with no connected model fails honestly before sending`() =
+        runTest {
+            val target = FakeTarget()
+            val defaultMember = member().copy(providerId = null, modelId = null)
+
+            val result = gateway(target).runTurn(request(member = defaultMember))
+
+            assertTrue(result is RoomTurnResult.Failure)
+            assertTrue((result as RoomTurnResult.Failure).message.contains("No connected model"))
+            assertTrue(target.sentPrompts.isEmpty())
+            assertEquals(0, target.createdSessions)
+        }
+
+    @Test
+    fun `room workspace folder is created under the host workspace mount`() {
+        val host = Files.createTempDirectory("sod-room-ws").toFile()
+        try {
+            assertTrue(ensureRoomWorkspaceDir(host, "/workspace/sod-rooms/abcd1234"))
+            assertTrue(File(host, "sod-rooms/abcd1234").isDirectory)
+            // Idempotent, and paths outside the mount are refused.
+            assertTrue(ensureRoomWorkspaceDir(host, "/workspace/sod-rooms/abcd1234"))
+            assertTrue(!ensureRoomWorkspaceDir(host, "/etc/passwd"))
+            assertTrue(!ensureRoomWorkspaceDir(host, "/workspace/../escape"))
+        } finally {
+            host.deleteRecursively()
+        }
+    }
 }

@@ -75,6 +75,7 @@ class RuntimeRoomAgentGateway(
     private data class PreparedTurn(
         val target: RuntimeTarget,
         val sessionId: String,
+        val member: RoomMember,
     )
 
     /** Preflight outcome: either the prepared turn, or the failure to report as-is. */
@@ -96,12 +97,17 @@ class RuntimeRoomAgentGateway(
                 is Preparation.Rejected -> return connected
                 is Preparation.Ready -> connected.value
             }
+        val effective =
+            when (val resolved = resolveEffectiveMember(target, member)) {
+                is Preparation.Rejected -> return resolved
+                is Preparation.Ready -> resolved.value
+            }
         val session =
-            resolveSession(target, member)
-                ?: return Preparation.Rejected(
-                    RoomTurnResult.Failure("Could not open a session for @${member.mentionSlug}."),
-                )
-        return Preparation.Ready(PreparedTurn(target, session.id))
+            when (val opened = resolveSession(target, effective)) {
+                is Preparation.Rejected -> return opened
+                is Preparation.Ready -> opened.value
+            }
+        return Preparation.Ready(PreparedTurn(target, session.id, effective))
     }
 
     /** Why [member] cannot run at all, or null when the selection is runnable. */
@@ -119,6 +125,47 @@ class RuntimeRoomAgentGateway(
             )
         }
         return null
+    }
+
+    /**
+     * The member with an explicit provider/model. A member left on the account default
+     * gets the catalog's default connected model named explicitly, exactly as a normal
+     * chat always sends its picked model: prompting a fresh ACP session with no model
+     * selected fails every turn with a generic service error on device.
+     */
+    private suspend fun resolveEffectiveMember(
+        target: RuntimeTarget,
+        member: RoomMember,
+    ): Preparation<RoomMember> {
+        if (member.providerId != null && member.modelId != null) {
+            return Preparation.Ready(member)
+        }
+        val catalog =
+            runCatching { target.listProviders() }.getOrElse { error ->
+                return Preparation.Rejected(
+                    RoomTurnResult.Failure(
+                        "Could not load the connected account's models for @${member.mentionSlug}: " +
+                            (error.message ?: error.javaClass.simpleName),
+                    ),
+                )
+            }
+        val connected = catalog.all.filter { it.id in catalog.connected && it.models.isNotEmpty() }
+        val defaultPick =
+            connected.firstNotNullOfOrNull { provider ->
+                catalog.default[provider.id]
+                    ?.takeIf { it in provider.models }
+                    ?.let { provider.id to it }
+            }
+        val pick =
+            defaultPick
+                ?: connected.firstOrNull()?.let { provider -> provider.id to provider.models.keys.first() }
+                ?: return Preparation.Rejected(
+                    RoomTurnResult.Failure(
+                        "No connected model is available for @${member.mentionSlug}; " +
+                            "connect a provider in OpenCode or pick a model for the member.",
+                    ),
+                )
+        return Preparation.Ready(member.copy(providerId = pick.first, modelId = pick.second))
     }
 
     /** The connected local OpenCode target, or why [member] cannot reach it. */
@@ -149,7 +196,7 @@ class RuntimeRoomAgentGateway(
         request: RoomTurnRequest,
         prepared: PreparedTurn,
     ): RoomTurnResult {
-        val member = request.member
+        val member = prepared.member
         val target = prepared.target
         val sessionId = prepared.sessionId
         val baselineIds =
@@ -505,7 +552,10 @@ class RuntimeRoomAgentGateway(
                 is PollOutcome.Waiting -> stableFingerprint = poll.stableFingerprint
             }
             state.sessionError?.let { message ->
-                return RoomTurnResult.Failure("@${member.mentionSlug} failed: $message")
+                return RoomTurnResult.Failure(
+                    "@${member.mentionSlug} failed: $message " +
+                        "(workspace $workspacePath, model ${member.providerId}/${member.modelId})",
+                )
             }
             if (state.processExited) {
                 return processExitedResult(target, member, sessionId, baselineIds)
@@ -633,12 +683,12 @@ class RuntimeRoomAgentGateway(
     private suspend fun resolveSession(
         target: RuntimeTarget,
         member: RoomMember,
-    ): SessionRef? {
+    ): Preparation<SessionRef> {
         val existing = repository.latestMemberSession(member.id)
         if (existing != null && existing.state == SESSION_ACTIVE && existing.runtimeId == target.id) {
             val alive =
                 runCatching { target.listMessages(existing.sessionId) }.isSuccess
-            if (alive) return SessionRef(existing.sessionId)
+            if (alive) return Preparation.Ready(SessionRef(existing.sessionId))
         }
         val created =
             runCatching {
@@ -646,7 +696,14 @@ class RuntimeRoomAgentGateway(
                     title = "Sōd room @${member.mentionSlug}",
                     directory = workspacePath,
                 )
-            }.getOrNull() ?: return null
+            }.getOrElse { error ->
+                return Preparation.Rejected(
+                    RoomTurnResult.Failure(
+                        "Could not open a session for @${member.mentionSlug} in $workspacePath: " +
+                            (error.message ?: error.javaClass.simpleName),
+                    ),
+                )
+            }
         repository.upsertMemberSession(
             MemberSessionEntity(
                 id = UUID.randomUUID().toString(),
@@ -658,7 +715,7 @@ class RuntimeRoomAgentGateway(
                 updatedAtMillis = clock(),
             ),
         )
-        return SessionRef(created.id)
+        return Preparation.Ready(SessionRef(created.id))
     }
 
     private data class SessionRef(val id: String)

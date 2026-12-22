@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 /**
@@ -42,6 +43,8 @@ class RoomCoordinator(
     val approvals: RoomApprovalBroker,
     private val ensureLocalRuntime: suspend () -> String?,
     private val runtimeWork: RuntimeWorkTracker,
+    /** Host directory bound to the guest `/workspace` inside PRoot. */
+    private val workspaceHostDir: File,
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -72,6 +75,11 @@ class RoomCoordinator(
         // A fresh folder per room by default, so a first experiment cannot write into
         // an existing project by accident.
         val workspacePath = "/workspace/sod-rooms/${roomId.take(8)}"
+        // The folder must exist before OpenCode opens a session in it: a session whose
+        // cwd was never created fails every prompt with a generic service error.
+        check(ensureRoomWorkspaceDir(workspaceHostDir, workspacePath)) {
+            "Could not create the room workspace folder $workspacePath"
+        }
         repository.upsertRoom(
             RoomEntity(
                 id = roomId,
@@ -184,6 +192,10 @@ class RoomCoordinator(
         text: String,
     ) {
         val room = repository.room(roomId) ?: return
+        // Rooms created before the folder was materialised get it now, before any turn.
+        check(ensureRoomWorkspaceDir(workspaceHostDir, room.workspacePath)) {
+            "Could not create the room workspace folder ${room.workspacePath}"
+        }
         val memberEntities = repository.members(roomId).filter { it.enabled }
         val members = memberEntities.map { it.toRoomMember() }
         val history = repository.messages(roomId).map { it.toRoomMessage() }
@@ -316,3 +328,17 @@ private fun RoomMessageEntity.toRoomMessage(): RoomMessage =
         handoffDepth = handoffDepth,
         createdAtMillis = createdAtMillis,
     )
+
+/**
+ * Creates the host folder behind a room's guest [workspacePath] (`/workspace/...`).
+ * Returns false for a path outside the workspace mount or when creation fails.
+ */
+internal fun ensureRoomWorkspaceDir(
+    workspaceHostDir: File,
+    workspacePath: String,
+): Boolean {
+    val relative = workspacePath.removePrefix("/workspace/").trim('/')
+    if (relative.isEmpty() || relative.split('/').any { it == ".." }) return false
+    val dir = File(workspaceHostDir, relative)
+    return dir.isDirectory || dir.mkdirs()
+}
