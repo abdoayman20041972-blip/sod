@@ -6,6 +6,7 @@ import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
+import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
@@ -16,12 +17,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -184,37 +185,8 @@ class RoomCoordinator(
     ) {
         val room = repository.room(roomId) ?: return
         val memberEntities = repository.members(roomId).filter { it.enabled }
-        val members =
-            memberEntities.map { entity ->
-                RoomMember(
-                    id = entity.id,
-                    displayName = entity.displayName,
-                    mentionSlug = entity.mentionSlug,
-                    role = entity.role,
-                    accountProfileId = entity.accountProfileId,
-                    toolId = entity.toolId,
-                    providerId = entity.providerId,
-                    modelId = entity.modelId,
-                    permission =
-                        runCatching { MemberPermission.valueOf(entity.permission) }
-                            .getOrDefault(MemberPermission.WRITE_WITH_APPROVAL),
-                    isLeader = entity.isLeader,
-                    enabled = entity.enabled,
-                )
-            }
-        val history =
-            repository.messages(roomId).map { entity ->
-                RoomMessage(
-                    seq = entity.seq,
-                    authorKind =
-                        runCatching { RoomAuthorKind.valueOf(entity.authorKind) }
-                            .getOrDefault(RoomAuthorKind.SYSTEM),
-                    authorMemberId = entity.authorMemberId,
-                    text = entity.text,
-                    handoffDepth = entity.handoffDepth,
-                    createdAtMillis = entity.createdAtMillis,
-                )
-            }
+        val members = memberEntities.map { it.toRoomMember() }
+        val history = repository.messages(roomId).map { it.toRoomMessage() }
         val policy =
             RoomPolicy(
                 maxHops = room.maxHops,
@@ -315,3 +287,32 @@ class RoomCoordinator(
         }
     }
 }
+
+private fun MemberEntity.toRoomMember(): RoomMember =
+    RoomMember(
+        id = id,
+        displayName = displayName,
+        mentionSlug = mentionSlug,
+        role = role,
+        accountProfileId = accountProfileId,
+        toolId = toolId,
+        providerId = providerId,
+        modelId = modelId,
+        permission =
+            runCatching { MemberPermission.valueOf(permission) }
+                .getOrDefault(MemberPermission.WRITE_WITH_APPROVAL),
+        isLeader = isLeader,
+        enabled = enabled,
+    )
+
+private fun RoomMessageEntity.toRoomMessage(): RoomMessage =
+    RoomMessage(
+        seq = seq,
+        authorKind =
+            runCatching { RoomAuthorKind.valueOf(authorKind) }
+                .getOrDefault(RoomAuthorKind.SYSTEM),
+        authorMemberId = authorMemberId,
+        text = text,
+        handoffDepth = handoffDepth,
+        createdAtMillis = createdAtMillis,
+    )

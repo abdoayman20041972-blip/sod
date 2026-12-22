@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.room
 
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.QuestionRequest
@@ -64,8 +65,47 @@ class RuntimeRoomAgentGateway(
     private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : RoomAgentGateway {
-    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult {
-        val member = request.member
+    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult =
+        when (val preparation = prepareTurn(request.member)) {
+            is Preparation.Rejected -> preparation.failure
+            is Preparation.Ready -> runPreparedTurn(request, preparation.value)
+        }
+
+    /** A turn that passed every preflight check: the connected target and its session. */
+    private data class PreparedTurn(
+        val target: RuntimeTarget,
+        val sessionId: String,
+    )
+
+    /** Preflight outcome: either the prepared turn, or the failure to report as-is. */
+    private sealed interface Preparation<out T> {
+        data class Ready<T>(val value: T) : Preparation<T>
+
+        data class Rejected(val failure: RoomTurnResult.Failure) : Preparation<Nothing>
+    }
+
+    /**
+     * Every check that must pass before a run is recorded, in order: the member is
+     * runnable, the local target connects, and a session opens. A rejection here has
+     * sent nothing and recorded nothing.
+     */
+    private suspend fun prepareTurn(member: RoomMember): Preparation<PreparedTurn> {
+        validateMember(member)?.let { return Preparation.Rejected(it) }
+        val target =
+            when (val connected = connectLocalTarget(member)) {
+                is Preparation.Rejected -> return connected
+                is Preparation.Ready -> connected.value
+            }
+        val session =
+            resolveSession(target, member)
+                ?: return Preparation.Rejected(
+                    RoomTurnResult.Failure("Could not open a session for @${member.mentionSlug}."),
+                )
+        return Preparation.Ready(PreparedTurn(target, session.id))
+    }
+
+    /** Why [member] cannot run at all, or null when the selection is runnable. */
+    private fun validateMember(member: RoomMember): RoomTurnResult.Failure? {
         if (member.toolId != LocalAgent.OPEN_CODE.id) {
             return RoomTurnResult.Failure(
                 "Member @${member.mentionSlug} uses '${member.toolId}', which the room cannot run yet; " +
@@ -78,24 +118,42 @@ class RuntimeRoomAgentGateway(
                     "(provider=${member.providerId}, model=${member.modelId}); pick both or neither.",
             )
         }
-        val target = localOpenCodeTarget()
-            ?: return RoomTurnResult.Failure(
-                "The local OpenCode runtime is not available, so @${member.mentionSlug} cannot run. " +
-                    "A remote server is never substituted for the on-device account.",
-            )
+        return null
+    }
+
+    /** The connected local OpenCode target, or why [member] cannot reach it. */
+    private suspend fun connectLocalTarget(member: RoomMember): Preparation<RuntimeTarget> {
+        val target =
+            localOpenCodeTarget()
+                ?: return Preparation.Rejected(
+                    RoomTurnResult.Failure(
+                        "The local OpenCode runtime is not available, so @${member.mentionSlug} cannot run. " +
+                            "A remote server is never substituted for the on-device account.",
+                    ),
+                )
         ensureLocalRuntime()?.let { reason ->
-            return RoomTurnResult.Failure("Local runtime is not ready: $reason")
+            return Preparation.Rejected(RoomTurnResult.Failure("Local runtime is not ready: $reason"))
         }
         target.connect().onFailure { error ->
-            return RoomTurnResult.Failure(
-                "Could not connect to the local OpenCode runtime: ${error.message ?: error.javaClass.simpleName}",
+            return Preparation.Rejected(
+                RoomTurnResult.Failure(
+                    "Could not connect to the local OpenCode runtime: ${error.message ?: error.javaClass.simpleName}",
+                ),
             )
         }
+        return Preparation.Ready(target)
+    }
 
-        val session = resolveSession(target, member)
-            ?: return RoomTurnResult.Failure("Could not open a session for @${member.mentionSlug}.")
+    /** Records the run, executes the prepared turn, and records how it settled. */
+    private suspend fun runPreparedTurn(
+        request: RoomTurnRequest,
+        prepared: PreparedTurn,
+    ): RoomTurnResult {
+        val member = request.member
+        val target = prepared.target
+        val sessionId = prepared.sessionId
         val baselineIds =
-            runCatching { target.listMessages(session.id).map { it.info.id }.toSet() }
+            runCatching { target.listMessages(sessionId).map { it.info.id }.toSet() }
                 .getOrElse { emptySet() }
 
         val run =
@@ -111,7 +169,7 @@ class RuntimeRoomAgentGateway(
         repository.upsertRun(run)
 
         return try {
-            val result = executeTurn(target, member, session.id, baselineIds, request, run)
+            val result = executeTurn(target, member, sessionId, baselineIds, request, run)
             repository.upsertRun(
                 run.copy(
                     state = if (result is RoomTurnResult.Reply) RUN_COMPLETED else RUN_FAILED,
@@ -125,7 +183,7 @@ class RuntimeRoomAgentGateway(
         } catch (cancellation: CancellationException) {
             // Engine timeout or user stop: abort the member's session so it does not keep
             // writing after the room has moved on, record the interruption, rethrow.
-            runCatching { target.abortSession(session.id) }
+            runCatching { target.abortSession(sessionId) }
             runCatching {
                 repository.upsertRun(
                     run.copy(state = RUN_INTERRUPTED, finishedAtMillis = clock()),
@@ -211,45 +269,81 @@ class RuntimeRoomAgentGateway(
     ) {
         runCatching {
             target.events().collect { event ->
-                when (event) {
-                    is OpenCodeEvent.SessionIdle ->
-                        if (event.sessionId == sessionId) state.idleSeen = true
-                    is OpenCodeEvent.SessionStatusChanged ->
-                        if (event.sessionId == sessionId && event.status == "idle") state.idleSeen = true
-                    is OpenCodeEvent.SessionError ->
-                        if (event.sessionId == null || event.sessionId == sessionId) {
-                            if (!event.isAbort) state.sessionError = event.message ?: event.name
-                            state.idleSeen = true
-                        }
-                    is OpenCodeEvent.PermissionAsked ->
-                        if (event.request.sessionId == sessionId) {
-                            // Handling suspends on the user's card; the collector must
-                            // keep draining events (idle, replies) meanwhile.
-                            val job =
-                                scope.launch { handlePermission(target, member, event.request, readOnly) }
-                            synchronized(state.handlerJobs) { state.handlerJobs += job }
-                        }
-                    is OpenCodeEvent.PermissionReplied ->
-                        if (event.sessionId == sessionId) {
-                            approvals.decide(event.requestId, RoomApprovalDecision.AnsweredElsewhere)
-                        }
-                    is OpenCodeEvent.QuestionAsked ->
-                        if (event.request.sessionId == sessionId) {
-                            val job =
-                                scope.launch { handleQuestion(target, member, event.request) }
-                            synchronized(state.handlerJobs) { state.handlerJobs += job }
-                        }
-                    is OpenCodeEvent.QuestionReplied ->
-                        if (event.sessionId == sessionId) {
-                            approvals.decide(event.requestId, RoomApprovalDecision.AnsweredElsewhere)
-                        }
-                    else -> Unit
-                }
+                handleEvent(event, target, member, sessionId, readOnly, state, scope)
             }
         }.onFailure { error ->
             if (error is CancellationException) throw error
             // Stream died; transcript polling still settles the turn.
         }
+    }
+
+    /** Routes one runtime event: session state settles the turn, asks go to the user. */
+    private fun handleEvent(
+        event: OpenCodeEvent,
+        target: RuntimeTarget,
+        member: RoomMember,
+        sessionId: String,
+        readOnly: Boolean,
+        state: TurnState,
+        scope: CoroutineScope,
+    ) {
+        when (event) {
+            is OpenCodeEvent.SessionIdle,
+            is OpenCodeEvent.SessionStatusChanged,
+            is OpenCodeEvent.SessionError,
+            -> handleSessionEvent(event, sessionId, state)
+            is OpenCodeEvent.PermissionAsked ->
+                if (event.request.sessionId == sessionId) {
+                    launchHandler(state, scope) { handlePermission(target, member, event.request, readOnly) }
+                }
+            is OpenCodeEvent.QuestionAsked ->
+                if (event.request.sessionId == sessionId) {
+                    launchHandler(state, scope) { handleQuestion(target, member, event.request) }
+                }
+            is OpenCodeEvent.PermissionReplied ->
+                if (event.sessionId == sessionId) {
+                    approvals.decide(event.requestId, RoomApprovalDecision.AnsweredElsewhere)
+                }
+            is OpenCodeEvent.QuestionReplied ->
+                if (event.sessionId == sessionId) {
+                    approvals.decide(event.requestId, RoomApprovalDecision.AnsweredElsewhere)
+                }
+            else -> Unit
+        }
+    }
+
+    /** Idle and error signals for this turn's session, recorded on [state]. */
+    private fun handleSessionEvent(
+        event: OpenCodeEvent,
+        sessionId: String,
+        state: TurnState,
+    ) {
+        when (event) {
+            is OpenCodeEvent.SessionIdle ->
+                if (event.sessionId == sessionId) state.idleSeen = true
+            is OpenCodeEvent.SessionStatusChanged ->
+                if (event.sessionId == sessionId && event.status == "idle") state.idleSeen = true
+            is OpenCodeEvent.SessionError ->
+                if (event.sessionId == null || event.sessionId == sessionId) {
+                    if (!event.isAbort) state.sessionError = event.message ?: event.name
+                    state.idleSeen = true
+                }
+            else -> Unit
+        }
+    }
+
+    /**
+     * Runs an approval handler off the collector: handling suspends on the user's
+     * card, and the collector must keep draining events (idle, replies) meanwhile.
+     * The job is tracked so a settled turn can grace, then cancel, its handlers.
+     */
+    private fun launchHandler(
+        state: TurnState,
+        scope: CoroutineScope,
+        handler: suspend () -> Unit,
+    ) {
+        val job = scope.launch { handler() }
+        synchronized(state.handlerJobs) { state.handlerJobs += job }
     }
 
     private suspend fun handlePermission(
@@ -385,30 +479,65 @@ class RuntimeRoomAgentGateway(
         var stableFingerprint: String? = null
         while (true) {
             delay(pollIntervalMillis)
-            val messages =
-                runCatching { target.listMessages(sessionId) }.getOrNull()
-            if (messages != null) {
-                extractReply(messages, baselineIds, state.idleSeen)?.let { settled ->
-                    // The event stream knows a finished message from a step boundary;
-                    // the transcript alone needs the same finished message twice.
-                    if (state.idleSeen || settled.fingerprint == stableFingerprint) {
-                        return settled.result
-                    }
-                    stableFingerprint = settled.fingerprint
-                } ?: run { stableFingerprint = null }
+            when (val poll = pollTranscript(target, sessionId, baselineIds, state, stableFingerprint)) {
+                is PollOutcome.Settled -> return poll.result
+                is PollOutcome.Waiting -> stableFingerprint = poll.stableFingerprint
             }
             state.sessionError?.let { message ->
                 return RoomTurnResult.Failure("@${member.mentionSlug} failed: $message")
             }
             if (state.processExited) {
-                val finalMessages =
-                    runCatching { target.listMessages(sessionId) }.getOrNull().orEmpty()
-                extractReply(finalMessages, baselineIds, idleSeen = true)?.let { return it.result }
-                return RoomTurnResult.Failure(
-                    "The local OpenCode process exited during @${member.mentionSlug}'s turn.",
-                )
+                return processExitedResult(target, member, sessionId, baselineIds)
             }
         }
+    }
+
+    /** One transcript poll: the settled result, or the fingerprint to compare next time. */
+    private sealed interface PollOutcome {
+        data class Settled(val result: RoomTurnResult) : PollOutcome
+
+        data class Waiting(val stableFingerprint: String?) : PollOutcome
+    }
+
+    /**
+     * Reads the transcript once. The event stream knows a finished message from a step
+     * boundary; the transcript alone needs the same finished message twice, so a reply
+     * seen without idle settles only when its fingerprint repeats on the next poll. A
+     * failed read keeps the previous fingerprint; a read with no finished reply clears it.
+     */
+    private suspend fun pollTranscript(
+        target: RuntimeTarget,
+        sessionId: String,
+        baselineIds: Set<String>,
+        state: TurnState,
+        stableFingerprint: String?,
+    ): PollOutcome {
+        val messages =
+            runCatching { target.listMessages(sessionId) }.getOrNull()
+                ?: return PollOutcome.Waiting(stableFingerprint)
+        val settled =
+            extractReply(messages, baselineIds, state.idleSeen)
+                ?: return PollOutcome.Waiting(null)
+        return if (state.idleSeen || settled.fingerprint == stableFingerprint) {
+            PollOutcome.Settled(settled.result)
+        } else {
+            PollOutcome.Waiting(settled.fingerprint)
+        }
+    }
+
+    /** The turn's outcome after the process died: one final read, else the exit failure. */
+    private suspend fun processExitedResult(
+        target: RuntimeTarget,
+        member: RoomMember,
+        sessionId: String,
+        baselineIds: Set<String>,
+    ): RoomTurnResult {
+        val finalMessages =
+            runCatching { target.listMessages(sessionId) }.getOrNull().orEmpty()
+        return extractReply(finalMessages, baselineIds, idleSeen = true)?.result
+            ?: RoomTurnResult.Failure(
+                "The local OpenCode process exited during @${member.mentionSlug}'s turn.",
+            )
     }
 
     private data class SettledReply(
@@ -422,43 +551,58 @@ class RuntimeRoomAgentGateway(
         baselineIds: Set<String>,
         idleSeen: Boolean,
     ): SettledReply? {
+        val newAssistant = newAssistantMessages(messages, baselineIds) ?: return null
+        val last = newAssistant.last()
+        val fingerprint = "${last.info.id}:${last.info.time.completed}:${last.info.error?.name}"
+        last.info.error?.let { error ->
+            return SettledReply(RoomTurnResult.Failure(replyErrorMessage(error)), fingerprint)
+        }
+        if (last.info.time.completed == null && !idleSeen) return null
+        val text =
+            newAssistant.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
+        return SettledReply(finishedResult(text, last), fingerprint)
+    }
+
+    /**
+     * Assistant messages newer than [baselineIds], or null while the member has not
+     * started replying: no messages yet, the prompt itself still newest, or no new
+     * assistant message among them.
+     */
+    private fun newAssistantMessages(
+        messages: List<OpenCodeMessage>,
+        baselineIds: Set<String>,
+    ): List<OpenCodeMessage>? {
         val newest = messages.lastOrNull() ?: return null
         // The prompt itself is newest until the member starts replying.
         if (newest.info.role == "user") return null
         val newAssistant =
             messages.filter { it.info.id !in baselineIds && it.info.role == "assistant" }
-        if (newAssistant.isEmpty()) return null
-        val last = newAssistant.last()
-        val fingerprint = "${last.info.id}:${last.info.time.completed}:${last.info.error?.name}"
-        last.info.error?.let { error ->
-            val message =
-                if (error.isAbort) {
-                    "The turn was stopped."
-                } else {
-                    error.message ?: error.name ?: "The member's tool reported an error."
-                }
-            return SettledReply(RoomTurnResult.Failure(message), fingerprint)
+        return newAssistant.takeIf { it.isNotEmpty() }
+    }
+
+    /** The user-readable wording for a reply the member's tool reported as an error. */
+    private fun replyErrorMessage(error: OpenCodeMessageError): String =
+        if (error.isAbort) {
+            "The turn was stopped."
+        } else {
+            error.message ?: error.name ?: "The member's tool reported an error."
         }
-        val finished = last.info.time.completed != null || idleSeen
-        if (!finished) return null
-        val text =
-            newAssistant.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
+
+    /** A finished reply's result: its text and reported usage, or the empty-reply failure. */
+    private fun finishedResult(
+        text: String,
+        last: OpenCodeMessage,
+    ): RoomTurnResult =
         if (text.isEmpty()) {
-            return SettledReply(
-                RoomTurnResult.Failure("The member finished without a text reply."),
-                fingerprint,
-            )
-        }
-        return SettledReply(
+            RoomTurnResult.Failure("The member finished without a text reply.")
+        } else {
             RoomTurnResult.Reply(
                 text = text,
                 inputTokens = last.info.tokens?.input,
                 outputTokens = last.info.tokens?.output,
                 reportedCost = last.info.cost,
-            ),
-            fingerprint,
-        )
-    }
+            )
+        }
 
     /**
      * The member's persistent session, created on first mention in the room workspace.

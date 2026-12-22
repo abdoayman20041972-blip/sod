@@ -19,6 +19,7 @@ import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.diagnostics.StallDiagnosis
 import com.yugahashimoto.andcode.core.diagnostics.explain
+import com.yugahashimoto.andcode.core.security.ApprovalPolicy
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 
 class RuntimeNotificationHelper(private val context: Context) {
@@ -61,10 +62,10 @@ class RuntimeNotificationHelper(private val context: Context) {
                         buildString {
                             append(chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat))
                             append('\n')
-                            append(com.yugahashimoto.andcode.core.security.ApprovalPolicy.displayText(request.permission))
+                            append(ApprovalPolicy.displayText(request.permission))
                             if (request.patterns.isNotEmpty()) {
                                 append('\n')
-                                append(request.patterns.joinToString("\n") { com.yugahashimoto.andcode.core.security.ApprovalPolicy.displayText(it) })
+                                append(request.patterns.joinToString("\n") { ApprovalPolicy.displayText(it) })
                             }
                         },
                     ),
@@ -74,7 +75,7 @@ class RuntimeNotificationHelper(private val context: Context) {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .addAction(0, context.getString(R.string.allow_once), allowOnce)
         // As on the approval card: offered only when the answer can keep something.
-        if (com.yugahashimoto.andcode.core.security.ApprovalPolicy.mayAlwaysAllow(request)) {
+        if (ApprovalPolicy.mayAlwaysAllow(request)) {
             builder.addAction(0, context.getString(R.string.always_allow), allowAlways)
         }
         val notification = builder.addAction(0, context.getString(R.string.reject), reject).build()
@@ -348,6 +349,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         hash: String,
     ) {
         if (!canPostNotifications()) return
+
         fun actionIntent(approve: Boolean): PendingIntent {
             val intent =
                 Intent(context, PermissionActionReceiver::class.java).apply {
@@ -364,7 +366,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         }
         val body =
             commands.joinToString("\n") {
-                com.yugahashimoto.andcode.core.security.ApprovalPolicy.displayText(it)
+                ApprovalPolicy.displayText(it)
             }
         val notification =
             NotificationCompat.Builder(context, CHANNEL_APPROVALS)

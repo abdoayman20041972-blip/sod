@@ -151,18 +151,6 @@ private fun CreateRoomDialog(
     var providerId by remember { mutableStateOf<String?>(null) }
     var modelId by remember { mutableStateOf<String?>(null) }
 
-    val catalog = (catalogState as? RoomViewModel.CatalogState.Loaded)?.catalog
-    val connectedProviders =
-        catalog?.all?.filter { provider ->
-            provider.id in catalog.connected && provider.models.isNotEmpty()
-        }.orEmpty()
-    val selectedProvider = connectedProviders.firstOrNull { it.id == providerId }
-    val models =
-        selectedProvider?.models?.values
-            ?.filter { it.status != "deprecated" }
-            ?.sortedBy { it.name }
-            .orEmpty()
-
     val slugValid =
         slug.matches(Regex("[\\p{L}\\p{N}_-]+")) &&
             slug != MentionParser.ALL_SLUG_AR &&
@@ -176,84 +164,27 @@ private fun CreateRoomDialog(
         title = { Text(stringResource(R.string.sod_room_create)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(stringResource(R.string.sod_room_title_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                CreateRoomFields(
+                    title = title,
+                    onTitleChange = { title = it },
+                    memberName = memberName,
+                    onMemberNameChange = { memberName = it },
+                    slug = slug,
+                    onSlugChange = { slug = it.trim() },
+                    slugValid = slugValid,
+                    role = role,
+                    onRoleChange = { role = it },
                 )
-                OutlinedTextField(
-                    value = memberName,
-                    onValueChange = { memberName = it },
-                    label = { Text(stringResource(R.string.sod_room_member_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = slug,
-                    onValueChange = { slug = it.trim() },
-                    label = { Text(stringResource(R.string.sod_room_member_slug)) },
-                    singleLine = true,
-                    isError = slug.isNotEmpty() && !slugValid,
-                    supportingText = {
-                        if (slug.isNotEmpty() && !slugValid) {
-                            Text(stringResource(R.string.sod_room_member_slug_invalid))
-                        }
+                ProviderModelPickers(
+                    catalogState = catalogState,
+                    providerId = providerId,
+                    modelId = modelId,
+                    onProviderPick = { picked ->
+                        providerId = picked
+                        modelId = null
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    onModelPick = { picked -> modelId = picked },
                 )
-                OutlinedTextField(
-                    value = role,
-                    onValueChange = { role = it },
-                    label = { Text(stringResource(R.string.sod_room_member_role)) },
-                    placeholder = { Text(stringResource(R.string.sod_room_role_hint)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                when (catalogState) {
-                    RoomViewModel.CatalogState.Loading, RoomViewModel.CatalogState.Idle ->
-                        Text(
-                            stringResource(R.string.sod_room_catalog_loading),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    is RoomViewModel.CatalogState.Failed ->
-                        Text(
-                            stringResource(R.string.sod_room_catalog_failed),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    is RoomViewModel.CatalogState.Loaded -> {
-                        if (connectedProviders.isEmpty()) {
-                            Text(
-                                stringResource(R.string.sod_room_catalog_failed),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        } else {
-                            PickerField(
-                                label = stringResource(R.string.sod_room_provider),
-                                value = selectedProvider?.name
-                                    ?: stringResource(R.string.sod_room_model_default),
-                                options = listOf(null to stringResource(R.string.sod_room_model_default)) +
-                                    connectedProviders.map { it.id to it.name },
-                                onPick = { picked ->
-                                    providerId = picked
-                                    modelId = null
-                                },
-                            )
-                            if (selectedProvider != null) {
-                                PickerField(
-                                    label = stringResource(R.string.sod_room_model),
-                                    value = models.firstOrNull { it.id == modelId }?.name
-                                        ?: stringResource(R.string.sod_room_model_default),
-                                    options = listOf(null to stringResource(R.string.sod_room_model_default)) +
-                                        models.map { it.id to it.name },
-                                    onPick = { picked -> modelId = picked },
-                                )
-                            }
-                        }
-                    }
-                }
                 Text(
                     text = stringResource(R.string.sod_room_account_source) + ": " + sourceLabel,
                     style = MaterialTheme.typography.bodySmall,
@@ -288,6 +219,121 @@ private fun CreateRoomDialog(
             }
         },
     )
+}
+
+@Composable
+private fun CreateRoomFields(
+    title: String,
+    onTitleChange: (String) -> Unit,
+    memberName: String,
+    onMemberNameChange: (String) -> Unit,
+    slug: String,
+    onSlugChange: (String) -> Unit,
+    slugValid: Boolean,
+    role: String,
+    onRoleChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = title,
+        onValueChange = onTitleChange,
+        label = { Text(stringResource(R.string.sod_room_title_hint)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = memberName,
+        onValueChange = onMemberNameChange,
+        label = { Text(stringResource(R.string.sod_room_member_name)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = slug,
+        onValueChange = onSlugChange,
+        label = { Text(stringResource(R.string.sod_room_member_slug)) },
+        singleLine = true,
+        isError = slug.isNotEmpty() && !slugValid,
+        supportingText = {
+            if (slug.isNotEmpty() && !slugValid) {
+                Text(stringResource(R.string.sod_room_member_slug_invalid))
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = role,
+        onValueChange = onRoleChange,
+        label = { Text(stringResource(R.string.sod_room_member_role)) },
+        placeholder = { Text(stringResource(R.string.sod_room_role_hint)) },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun ProviderModelPickers(
+    catalogState: RoomViewModel.CatalogState,
+    providerId: String?,
+    modelId: String?,
+    onProviderPick: (String?) -> Unit,
+    onModelPick: (String?) -> Unit,
+) {
+    val catalog = (catalogState as? RoomViewModel.CatalogState.Loaded)?.catalog
+    val connectedProviders =
+        catalog?.all?.filter { provider ->
+            provider.id in catalog.connected && provider.models.isNotEmpty()
+        }.orEmpty()
+    val selectedProvider = connectedProviders.firstOrNull { it.id == providerId }
+    val models =
+        selectedProvider?.models?.values
+            ?.filter { it.status != "deprecated" }
+            ?.sortedBy { it.name }
+            .orEmpty()
+
+    when (catalogState) {
+        RoomViewModel.CatalogState.Loading, RoomViewModel.CatalogState.Idle ->
+            Text(
+                stringResource(R.string.sod_room_catalog_loading),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        is RoomViewModel.CatalogState.Failed ->
+            Text(
+                stringResource(R.string.sod_room_catalog_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        is RoomViewModel.CatalogState.Loaded -> {
+            if (connectedProviders.isEmpty()) {
+                Text(
+                    stringResource(R.string.sod_room_catalog_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else {
+                PickerField(
+                    label = stringResource(R.string.sod_room_provider),
+                    value =
+                        selectedProvider?.name
+                            ?: stringResource(R.string.sod_room_model_default),
+                    options =
+                        listOf(null to stringResource(R.string.sod_room_model_default)) +
+                            connectedProviders.map { it.id to it.name },
+                    onPick = onProviderPick,
+                )
+                if (selectedProvider != null) {
+                    PickerField(
+                        label = stringResource(R.string.sod_room_model),
+                        value =
+                            models.firstOrNull { it.id == modelId }?.name
+                                ?: stringResource(R.string.sod_room_model_default),
+                        options =
+                            listOf(null to stringResource(R.string.sod_room_model_default)) +
+                                models.map { it.id to it.name },
+                        onPick = onModelPick,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -380,32 +426,49 @@ fun RoomScreen(
                     onDecide = { decision -> viewModel.decide(approval.id, decision) },
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            RoomInputRow(
+                input = input,
+                onInputChange = { input = it },
+                running = running,
+                onStop = { viewModel.stop(room.id) },
+                onSend = {
+                    if (viewModel.submit(room.id, input.trim())) input = ""
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoomInputRow(
+    input: String,
+    onInputChange: (String) -> Unit,
+    running: Boolean,
+    onStop: () -> Unit,
+    onSend: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = input,
+            onValueChange = onInputChange,
+            label = { Text(stringResource(R.string.sod_room_input_hint)) },
+            modifier = Modifier.weight(1f),
+            maxLines = 4,
+        )
+        if (running) {
+            OutlinedButton(onClick = onStop) {
+                Text(stringResource(R.string.sod_room_stop))
+            }
+        } else {
+            Button(
+                enabled = input.isNotBlank(),
+                onClick = onSend,
             ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    label = { Text(stringResource(R.string.sod_room_input_hint)) },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 4,
-                )
-                if (running) {
-                    OutlinedButton(onClick = { viewModel.stop(room.id) }) {
-                        Text(stringResource(R.string.sod_room_stop))
-                    }
-                } else {
-                    Button(
-                        enabled = input.isNotBlank(),
-                        onClick = {
-                            if (viewModel.submit(room.id, input.trim())) input = ""
-                        },
-                    ) {
-                        Text(stringResource(R.string.sod_room_send))
-                    }
-                }
+                Text(stringResource(R.string.sod_room_send))
             }
         }
     }
@@ -423,8 +486,9 @@ private fun MemberLine(
         listOfNotNull(member.providerId, member.modelId).joinToString("/")
             .ifBlank { stringResource(R.string.sod_room_model_default) }
     Text(
-        text = stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel) +
-            (profile?.let { " · $it" } ?: ""),
+        text =
+            stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel) +
+                (profile?.let { " · $it" } ?: ""),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

@@ -107,15 +107,20 @@ class RoomEngine(
                     }
                 parsed.unknownSlugs.isNotEmpty() ->
                     return@withLock outcome(
-                        RoomStopReason.UNKNOWN_MENTION, 0, 0,
+                        RoomStopReason.UNKNOWN_MENTION,
+                        0,
+                        0,
                         "No known member was mentioned; nothing ran.",
                     )
                 else -> {
-                    val leader = membersBySlug.values.firstOrNull { it.isLeader }
-                        ?: return@withLock outcome(
-                            RoomStopReason.NO_TARGET, 0, 0,
-                            "No mention and no leader; message kept as a note, nothing ran.",
-                        )
+                    val leader =
+                        membersBySlug.values.firstOrNull { it.isLeader }
+                            ?: return@withLock outcome(
+                                RoomStopReason.NO_TARGET,
+                                0,
+                                0,
+                                "No mention and no leader; message kept as a note, nothing ran.",
+                            )
                     queue += WorkItem(leader, HandoffKind.ASK, text, 0, readOnly = false, memberInitiated = false)
                 }
             }
@@ -123,163 +128,282 @@ class RoomEngine(
             process(queue)
         }
 
-    private suspend fun process(queue: ArrayDeque<WorkItem>): RoomRunOutcome {
+    /** Mutable counters for one [process] run, shared by its step helpers. */
+    private class RunState {
         var turns = 0
         var hops = 0
         var limitReason: RoomStopReason? = null
 
-        while (queue.isNotEmpty()) {
-            if (stopRequested) {
-                append(RoomAuthorKind.SYSTEM, null, "Stopped by user after $turns turn(s).", depth = 0)
-                return outcome(RoomStopReason.STOPPED_BY_USER, turns, hops, "Stopped by user; $turns turn(s) completed.")
-            }
-            if (turns >= policy.maxTurnsPerUserMessage) {
-                limitReason = RoomStopReason.TURN_LIMIT
-                break
-            }
-            val item = queue.removeFirst()
-            if (item.memberInitiated && !consumeDailyBudget()) {
-                limitReason = RoomStopReason.DAILY_BUDGET
-                break
-            }
+        /** True once a hard limit (turns / daily budget) ends the run. */
+        var halted = false
+    }
 
-            val delta = messages.filter { it.seq > (lastSeenSeq[item.member.id] ?: 0L) }
-            val packet =
-                RoomContextBuilder.build(
-                    member = item.member,
-                    roomSummary = roomSummary,
-                    delta = delta,
-                    membersById = membersById,
-                    taskText = item.taskText,
-                    kind = item.kind,
-                    charBudget = policy.contextCharBudget,
+    private suspend fun process(queue: ArrayDeque<WorkItem>): RoomRunOutcome {
+        val state = RunState()
+        var terminal: RoomRunOutcome? = null
+        while (queue.isNotEmpty() && terminal == null && !state.halted) {
+            terminal = processNext(queue, state)
+        }
+        return terminal ?: finishRun(state)
+    }
+
+    /**
+     * Runs a single queued turn. Returns the terminal outcome when the run
+     * must stop immediately (user stop, timeout, approval, circuit breaker),
+     * or null to keep going, or to finish through [finishRun] after a hard
+     * limit halted the run.
+     */
+    private suspend fun processNext(
+        queue: ArrayDeque<WorkItem>,
+        state: RunState,
+    ): RoomRunOutcome? {
+        if (stopRequested) {
+            append(RoomAuthorKind.SYSTEM, null, "Stopped by user after ${state.turns} turn(s).", depth = 0)
+            return outcome(
+                RoomStopReason.STOPPED_BY_USER,
+                state.turns,
+                state.hops,
+                "Stopped by user; ${state.turns} turn(s) completed.",
+            )
+        }
+        if (state.turns >= policy.maxTurnsPerUserMessage) {
+            state.limitReason = RoomStopReason.TURN_LIMIT
+            state.halted = true
+            return null
+        }
+        val item = queue.removeFirst()
+        if (item.memberInitiated && !consumeDailyBudget()) {
+            state.limitReason = RoomStopReason.DAILY_BUDGET
+            state.halted = true
+            return null
+        }
+
+        val packet = buildContextPacket(item)
+        state.turns++
+        val result = runTurn(item, packet)
+        return handleTurnResult(item, result, queue, state)
+    }
+
+    /** Builds the member's delta context packet and advances its cursor. */
+    private fun buildContextPacket(item: WorkItem): String {
+        val delta = messages.filter { it.seq > (lastSeenSeq[item.member.id] ?: 0L) }
+        val packet =
+            RoomContextBuilder.build(
+                member = item.member,
+                roomSummary = roomSummary,
+                delta = delta,
+                membersById = membersById,
+                taskText = item.taskText,
+                kind = item.kind,
+                charBudget = policy.contextCharBudget,
+            )
+        lastSeenSeq[item.member.id] = messages.lastOrNull()?.seq ?: 0L
+        return packet
+    }
+
+    /** Runs one gateway turn under the per-turn timeout; null means it timed out. */
+    private suspend fun runTurn(
+        item: WorkItem,
+        packet: String,
+    ): RoomTurnResult? {
+        return try {
+            withTimeoutOrNull(policy.turnTimeoutMillis) {
+                gateway.runTurn(
+                    RoomTurnRequest(
+                        member = item.member,
+                        contextPacket = packet,
+                        kind = item.kind,
+                        readOnly = item.readOnly || item.member.permission == MemberPermission.READ_ONLY,
+                    ),
                 )
-            lastSeenSeq[item.member.id] = messages.lastOrNull()?.seq ?: 0L
-            turns++
+            }
+        } catch (e: CancellationException) {
+            append(RoomAuthorKind.SYSTEM, null, "Stopped during @${item.member.mentionSlug}'s turn.", item.depth)
+            throw e
+        }
+    }
 
-            val result =
-                try {
-                    withTimeoutOrNull(policy.turnTimeoutMillis) {
-                        gateway.runTurn(
-                            RoomTurnRequest(
-                                member = item.member,
-                                contextPacket = packet,
-                                kind = item.kind,
-                                readOnly = item.readOnly || item.member.permission == MemberPermission.READ_ONLY,
-                            ),
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    append(RoomAuthorKind.SYSTEM, null, "Stopped during @${item.member.mentionSlug}'s turn.", item.depth)
-                    throw e
-                }
+    /** Applies one turn's result; a non-null return ends the run immediately. */
+    private fun handleTurnResult(
+        item: WorkItem,
+        result: RoomTurnResult?,
+        queue: ArrayDeque<WorkItem>,
+        state: RunState,
+    ): RoomRunOutcome? {
+        return when (result) {
+            null -> {
+                append(RoomAuthorKind.SYSTEM, null, "@${item.member.mentionSlug} timed out.", item.depth)
+                outcome(RoomStopReason.TIMEOUT, state.turns, state.hops, "@${item.member.mentionSlug} timed out.")
+            }
+            is RoomTurnResult.NeedsApproval -> {
+                // Member output never grants approval; the user decides outside
+                // the member channel (Phase 4 policy governs the action itself).
+                append(
+                    RoomAuthorKind.SYSTEM,
+                    null,
+                    "@${item.member.mentionSlug} needs your approval: ${SecretRedaction.redact(result.description)}",
+                    item.depth,
+                )
+                outcome(
+                    RoomStopReason.APPROVAL_REQUIRED,
+                    state.turns,
+                    state.hops,
+                    "Waiting for your approval for @${item.member.mentionSlug}.",
+                )
+            }
+            is RoomTurnResult.Failure -> handleFailure(item, result, state)
+            is RoomTurnResult.Reply -> {
+                handleReply(item, result, queue, state)
+                null
+            }
+        }
+    }
 
-            when (result) {
-                null -> {
-                    append(RoomAuthorKind.SYSTEM, null, "@${item.member.mentionSlug} timed out.", item.depth)
-                    return outcome(RoomStopReason.TIMEOUT, turns, hops, "@${item.member.mentionSlug} timed out.")
-                }
-                is RoomTurnResult.NeedsApproval -> {
-                    // Member output never grants approval; the user decides outside
-                    // the member channel (Phase 4 policy governs the action itself).
-                    append(
-                        RoomAuthorKind.SYSTEM, null,
-                        "@${item.member.mentionSlug} needs your approval: ${SecretRedaction.redact(result.description)}",
-                        item.depth,
-                    )
-                    return outcome(
-                        RoomStopReason.APPROVAL_REQUIRED, turns, hops,
-                        "Waiting for your approval for @${item.member.mentionSlug}.",
-                    )
-                }
-                is RoomTurnResult.Failure -> {
-                    consecutiveFailures++
-                    append(
-                        RoomAuthorKind.SYSTEM, null,
-                        "@${item.member.mentionSlug} failed: ${SecretRedaction.redact(result.message)}",
-                        item.depth,
-                    )
-                    if (consecutiveFailures >= policy.circuitBreakerFailures) {
-                        return outcome(
-                            RoomStopReason.CIRCUIT_BREAKER, turns, hops,
-                            "Stopped after $consecutiveFailures consecutive failures.",
-                        )
-                    }
-                }
-                is RoomTurnResult.Reply -> {
-                    consecutiveFailures = 0
-                    val reply = append(RoomAuthorKind.MEMBER, item.member.id, result.text, item.depth)
-                    lastSeenSeq[item.member.id] = reply.seq
+    /** Records a failed turn; returns the circuit-breaker outcome when it trips. */
+    private fun handleFailure(
+        item: WorkItem,
+        result: RoomTurnResult.Failure,
+        state: RunState,
+    ): RoomRunOutcome? {
+        consecutiveFailures++
+        append(
+            RoomAuthorKind.SYSTEM,
+            null,
+            "@${item.member.mentionSlug} failed: ${SecretRedaction.redact(result.message)}",
+            item.depth,
+        )
+        if (consecutiveFailures >= policy.circuitBreakerFailures) {
+            return outcome(
+                RoomStopReason.CIRCUIT_BREAKER,
+                state.turns,
+                state.hops,
+                "Stopped after $consecutiveFailures consecutive failures.",
+            )
+        }
+        return null
+    }
 
-                    if (MentionParser.isFinalReply(result.text)) continue
+    /** Records a reply and routes its mentions onward. */
+    private fun handleReply(
+        item: WorkItem,
+        result: RoomTurnResult.Reply,
+        queue: ArrayDeque<WorkItem>,
+        state: RunState,
+    ) {
+        consecutiveFailures = 0
+        val reply = append(RoomAuthorKind.MEMBER, item.member.id, result.text, item.depth)
+        lastSeenSeq[item.member.id] = reply.seq
 
-                    val parsed = MentionParser.parse(result.text, membersBySlug.keys)
-                    parsed.unknownSlugs.forEach { slug ->
-                        append(RoomAuthorKind.SYSTEM, null, "Unknown mention @$slug ignored.", item.depth)
-                    }
-                    var enqueued = false
-                    for (mention in parsed.mentions) {
-                        val targets =
-                            if (mention.isAll) {
-                                membersBySlug.values.filter { it.id != item.member.id }
-                            } else {
-                                listOfNotNull(membersBySlug[mention.slug])
-                            }
-                        for (target in targets) {
-                            if (target.id == item.member.id) {
-                                append(RoomAuthorKind.SYSTEM, null, "Self-mention by @${item.member.mentionSlug} ignored.", item.depth)
-                                continue
-                            }
-                            if (item.member.mayMention.isNotEmpty() &&
-                                target.mentionSlug !in item.member.mayMention
-                            ) {
-                                append(
-                                    RoomAuthorKind.SYSTEM, null,
-                                    "@${item.member.mentionSlug} may not mention @${target.mentionSlug}.",
-                                    item.depth,
-                                )
-                                continue
-                            }
-                            if (hops >= policy.maxHops) {
-                                limitReason = RoomStopReason.HOP_LIMIT
-                                continue
-                            }
-                            hops++
-                            enqueued = true
-                            queue +=
-                                WorkItem(
-                                    member = target,
-                                    kind = mention.kind,
-                                    taskText = result.text,
-                                    depth = item.depth + 1,
-                                    readOnly = mention.isAll,
-                                    memberInitiated = true,
-                                )
-                        }
-                    }
-                    // A delegate owns the task until [FINAL]: with no handoff and
-                    // no final marker, it continues on the next turn (bounded by
-                    // the turn limit above).
-                    if (!enqueued && item.kind == HandoffKind.DELEGATE && limitReason == null) {
-                        queue.addFirst(item.copy(taskText = "Continue your delegated task. Reply with ${MentionParser.FINAL_MARKER} when done."))
-                    }
+        if (MentionParser.isFinalReply(result.text)) return
+
+        val enqueued = routeMentions(item, result.text, queue, state)
+        // A delegate owns the task until [FINAL]: with no handoff and
+        // no final marker, it continues on the next turn (bounded by
+        // the turn limit in [processNext]).
+        if (!enqueued && item.kind == HandoffKind.DELEGATE && state.limitReason == null) {
+            queue.addFirst(
+                item.copy(
+                    taskText = "Continue your delegated task. Reply with ${MentionParser.FINAL_MARKER} when done.",
+                ),
+            )
+        }
+    }
+
+    /** Queues every routable mention in a reply; true when anything was queued. */
+    private fun routeMentions(
+        item: WorkItem,
+        replyText: String,
+        queue: ArrayDeque<WorkItem>,
+        state: RunState,
+    ): Boolean {
+        val parsed = MentionParser.parse(replyText, membersBySlug.keys)
+        parsed.unknownSlugs.forEach { slug ->
+            append(RoomAuthorKind.SYSTEM, null, "Unknown mention @$slug ignored.", item.depth)
+        }
+        var enqueued = false
+        for (mention in parsed.mentions) {
+            for (target in mentionTargets(mention, item.member)) {
+                if (routeToTarget(item, mention, target, replyText, queue, state)) {
+                    enqueued = true
                 }
             }
         }
+        return enqueued
+    }
 
-        val reason = limitReason ?: RoomStopReason.COMPLETED
+    /** Members a mention addresses: everyone but the author for `@all`. */
+    private fun mentionTargets(
+        mention: MentionParser.ParsedMention,
+        source: RoomMember,
+    ): List<RoomMember> {
+        return if (mention.isAll) {
+            membersBySlug.values.filter { it.id != source.id }
+        } else {
+            listOfNotNull(membersBySlug[mention.slug])
+        }
+    }
+
+    /**
+     * Queues one handoff unless a routing limit rejects it (self-mention,
+     * the author's mention allowlist, or the hop limit); true when queued.
+     */
+    private fun routeToTarget(
+        item: WorkItem,
+        mention: MentionParser.ParsedMention,
+        target: RoomMember,
+        replyText: String,
+        queue: ArrayDeque<WorkItem>,
+        state: RunState,
+    ): Boolean {
+        return when {
+            target.id == item.member.id -> {
+                append(RoomAuthorKind.SYSTEM, null, "Self-mention by @${item.member.mentionSlug} ignored.", item.depth)
+                false
+            }
+            item.member.mayMention.isNotEmpty() && target.mentionSlug !in item.member.mayMention -> {
+                append(
+                    RoomAuthorKind.SYSTEM,
+                    null,
+                    "@${item.member.mentionSlug} may not mention @${target.mentionSlug}.",
+                    item.depth,
+                )
+                false
+            }
+            state.hops >= policy.maxHops -> {
+                state.limitReason = RoomStopReason.HOP_LIMIT
+                false
+            }
+            else -> {
+                state.hops++
+                queue +=
+                    WorkItem(
+                        member = target,
+                        kind = mention.kind,
+                        taskText = replyText,
+                        depth = item.depth + 1,
+                        readOnly = mention.isAll,
+                        memberInitiated = true,
+                    )
+                true
+            }
+        }
+    }
+
+    /** Closes a run that drained its queue or hit a hard limit, with a summary. */
+    private fun finishRun(state: RunState): RoomRunOutcome {
+        val reason = state.limitReason ?: RoomStopReason.COMPLETED
         val summary =
             when (reason) {
-                RoomStopReason.COMPLETED -> "Completed in $turns turn(s), $hops handoff(s)."
-                RoomStopReason.HOP_LIMIT -> "Handoff limit (${policy.maxHops}) reached after $turns turn(s)."
+                RoomStopReason.COMPLETED -> "Completed in ${state.turns} turn(s), ${state.hops} handoff(s)."
+                RoomStopReason.HOP_LIMIT -> "Handoff limit (${policy.maxHops}) reached after ${state.turns} turn(s)."
                 RoomStopReason.TURN_LIMIT -> "Turn limit (${policy.maxTurnsPerUserMessage}) reached."
                 RoomStopReason.DAILY_BUDGET -> "Daily member-turn budget reached."
-                else -> "Stopped: $reason after $turns turn(s)."
+                else -> "Stopped: $reason after ${state.turns} turn(s)."
             }
         if (reason != RoomStopReason.COMPLETED) {
             append(RoomAuthorKind.SYSTEM, null, summary, depth = 0)
         }
-        return outcome(reason, turns, hops, summary)
+        return outcome(reason, state.turns, state.hops, summary)
     }
 
     private fun consumeDailyBudget(): Boolean {

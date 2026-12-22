@@ -6,8 +6,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
-@Dao
-interface RoomDao {
+/** Rooms themselves: listing, lookup, and upsert. */
+interface RoomsDao {
     @Query("SELECT * FROM rooms ORDER BY updatedAtMillis DESC")
     fun observeRooms(): Flow<List<RoomEntity>>
 
@@ -16,12 +16,18 @@ interface RoomDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRoom(room: RoomEntity)
+}
 
+/** Account profiles, room members, and their agent sessions. */
+interface RoomMembersDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAccountProfile(profile: AccountProfileEntity)
 
     @Query("SELECT * FROM account_profiles ORDER BY displayName ASC")
     fun observeAccountProfiles(): Flow<List<AccountProfileEntity>>
+
+    @Query("SELECT * FROM account_profiles WHERE id = :profileId")
+    suspend fun accountProfile(profileId: String): AccountProfileEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMember(member: MemberEntity)
@@ -32,18 +38,21 @@ interface RoomDao {
     @Query("SELECT * FROM room_members WHERE roomId = :roomId ORDER BY displayName ASC")
     suspend fun members(roomId: String): List<MemberEntity>
 
-    @Query("SELECT * FROM account_profiles WHERE id = :profileId")
-    suspend fun accountProfile(profileId: String): AccountProfileEntity?
-
     @Query("UPDATE room_members SET lastSeenSeq = :seq WHERE id = :memberId")
-    suspend fun updateLastSeenSeq(memberId: String, seq: Long)
+    suspend fun updateLastSeenSeq(
+        memberId: String,
+        seq: Long,
+    )
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMemberSession(session: MemberSessionEntity)
 
     @Query("SELECT * FROM member_sessions WHERE memberId = :memberId ORDER BY generation DESC LIMIT 1")
     suspend fun latestMemberSession(memberId: String): MemberSessionEntity?
+}
 
+/** Room messages and their per-room sequence numbers. */
+interface RoomMessagesDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertMessage(message: RoomMessageEntity)
 
@@ -57,8 +66,14 @@ interface RoomDao {
     suspend fun messages(roomId: String): List<RoomMessageEntity>
 
     @Query("SELECT * FROM room_messages WHERE roomId = :roomId AND seq > :afterSeq ORDER BY seq ASC")
-    suspend fun messagesAfter(roomId: String, afterSeq: Long): List<RoomMessageEntity>
+    suspend fun messagesAfter(
+        roomId: String,
+        afterSeq: Long,
+    ): List<RoomMessageEntity>
+}
 
+/** Tasks, agent runs, and approval records. */
+interface RoomRunsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTask(task: TaskEntity)
 
@@ -71,3 +86,14 @@ interface RoomDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertApprovalRecord(record: ApprovalRecordEntity)
 }
+
+/**
+ * The single DAO Room generates for the rooms database, aggregating the cohesive
+ * per-area interfaces above so existing callers keep one [RoomDao] type.
+ */
+@Dao
+interface RoomDao :
+    RoomsDao,
+    RoomMembersDao,
+    RoomMessagesDao,
+    RoomRunsDao

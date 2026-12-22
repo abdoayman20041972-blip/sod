@@ -51,19 +51,18 @@ object ApprovalPolicy {
         val text = searchableText(request)
         val lower = text.lowercase()
 
-        if (DANGEROUS_PATTERNS.any { it.containsMatchIn(lower) }) return RiskClass.DANGEROUS
-        if (permission.contains("android") && DEVICE_WORDS.any { permission.contains(it) }) {
-            return RiskClass.DEVICE_CONTROL
+        return when {
+            DANGEROUS_PATTERNS.any { it.containsMatchIn(lower) } -> RiskClass.DANGEROUS
+            permission.contains("android") && DEVICE_WORDS.any { permission.contains(it) } ->
+                RiskClass.DEVICE_CONTROL
+            DEVICE_WORDS.any { lower.contains(it) } && permission.contains("control") ->
+                RiskClass.DEVICE_CONTROL
+            SENSITIVE_PATHS.any { lower.contains(it) } -> RiskClass.SENSITIVE
+            NETWORK_PATTERNS.any { it.containsMatchIn(lower) } -> RiskClass.NETWORK
+            permission in SHELL_PERMISSIONS || lower.startsWith("bash:") || lower.startsWith("shell:") ->
+                RiskClass.SHELL
+            else -> RiskClass.STANDARD
         }
-        if (DEVICE_WORDS.any { lower.contains(it) } && permission.contains("control")) {
-            return RiskClass.DEVICE_CONTROL
-        }
-        if (SENSITIVE_PATHS.any { lower.contains(it) }) return RiskClass.SENSITIVE
-        if (NETWORK_PATTERNS.any { it.containsMatchIn(lower) }) return RiskClass.NETWORK
-        if (permission in SHELL_PERMISSIONS || lower.startsWith("bash:") || lower.startsWith("shell:")) {
-            return RiskClass.SHELL
-        }
-        return RiskClass.STANDARD
     }
 
     fun isDangerous(request: PermissionRequest): Boolean = classify(request) == RiskClass.DANGEROUS
@@ -84,8 +83,7 @@ object ApprovalPolicy {
      * sensitive, device-control and dangerous requests are approved once at a time only, so one
      * tap can never whitelist a class of risky actions for the future.
      */
-    fun mayAlwaysAllow(request: PermissionRequest): Boolean =
-        request.canAlwaysAllow && classify(request) == RiskClass.STANDARD
+    fun mayAlwaysAllow(request: PermissionRequest): Boolean = request.canAlwaysAllow && classify(request) == RiskClass.STANDARD
 
     /** The full action text shown to the user, with credential shapes scrubbed. */
     fun displayText(raw: String): String = SecretRedaction.redact(raw)
@@ -157,11 +155,17 @@ object ApprovalPolicy {
             Regex("""\b(bash|sh)\s+-c\s+.*\$\(\s*(curl|wget)\b"""),
             Regex("""\beval\s+.*\$\(\s*(curl|wget)\b"""),
             // Reading or exfiltrating credentials.
-            Regex("""\b(cat|cp|mv|tar|zip|curl|wget|nc|scp|base64|xxd|openssl)\b[^|;&]*(\.git-credentials|\.credentials\.json|auth\.json|antigravity-oauth-token|/\.claude/|/\.codex/|/\.gemini/)"""),
+            Regex(
+                """\b(cat|cp|mv|tar|zip|curl|wget|nc|scp|base64|xxd|openssl)\b[^|;&]*""" +
+                    """(\.git-credentials|\.credentials\.json|auth\.json|antigravity-oauth-token|/\.claude/|/\.codex/|/\.gemini/)""",
+            ),
             Regex("""\b(echo|printf|printenv|env)\b[^|;&]*\$\{?(gh_token|github_token|opencode_github_token)\b"""),
             Regex("""\$\{?(gh_token|github_token|opencode_github_token)\}?[^|;&]*\|\s*(curl|wget|nc|ncat)\b"""),
             // Device / system level.
-            Regex("""\b(adb\s+(install|uninstall|shell)|pm\s+install|settings\s+put\s+(secure|global)|svc\s+(wifi|data)|reboot|shutdown|poweroff)\b"""),
+            Regex(
+                """\b(adb\s+(install|uninstall|shell)|pm\s+install|settings\s+put\s+(secure|global)|""" +
+                    """svc\s+(wifi|data)|reboot|shutdown|poweroff)\b""",
+            ),
             Regex("""\bkill(all)?\s+-9\b"""),
         )
 }
