@@ -879,12 +879,14 @@ class CodexRuntime(
         // takes, needed because turn/start itself already returned before the actual work streamed
         // in via later notifications.
         settleServerGone(error)
-        // Reader EOF is not proof the process died: a survivor stays
+        // Reader EOF is not proof the process died: verify death, and
+        // only forget the server once it is dead. A survivor stays
         // registered so the strict stop (account switch, or the next
-        // ensureServerProcess) verifies its death instead of launching
-        // a new account's server beside it.
-        if (!process.isAlive) {
-            scope.launch {
+        // ensureServerProcess) retries instead of launching a new
+        // account's server beside it.
+        scope.launch(Dispatchers.IO) {
+            runCatching { ensureProcessDead(process, "Codex") }
+            if (!process.isAlive) {
                 serverLock.withLock {
                     if (server?.process === process && !process.isAlive) server = null
                 }

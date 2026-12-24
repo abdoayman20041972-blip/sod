@@ -647,10 +647,12 @@ class ClaudeCodeRuntime(
                     }.exceptionOrNull()
                         .takeUnless { it is CancellationException }
                 messageStore.flush()
-                // Reader EOF is not proof the process died: a survivor
+                // Reader EOF is not proof the process died: verify
+                // death, and only unregister once it is dead. A survivor
                 // stays registered so stopAllAwait (account switch)
-                // verifies its death instead of forgetting it alive
-                // under the previous account's HOME.
+                // retries instead of forgetting it alive under the
+                // previous account's HOME.
+                runCatching { ensureProcessDead(process, "Claude Code") }
                 if (!process.isAlive) unregisterSession(sessionId, onlyProcess = process)
                 // stop() cancels this job; the abort path owns the state transitions, and an idle
                 // emitted here would announce the killed run as completed.
