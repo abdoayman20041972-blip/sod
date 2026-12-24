@@ -210,4 +210,5 @@
     <string name="sod_room_manual_packet_hide">اخفِ الحزمة</string>
     <string name="sod_room_manual_redacted">نُقّي %1$d سر من هذه الحزمة (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">النسخ يوسم الحزمة حساسة في الحافظة.</string>
+    <string name="sod_room_redaction_limit">التنقية مطابقة أنماط بأفضل جهد، لا جدار: سر مُجزأ أو مُعاد ترميزه أو مُصوّر أو مُعاد صياغته قد يمر. راجع الحزم والتصديرات قبل مشاركتها.</string>
 </resources>

@@ -84,6 +84,7 @@ import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.UrlLauncher
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.data.browser.GuestBrowserLastUrl
 import com.yugahashimoto.andcode.data.repository.RuntimeSessionRef
@@ -851,7 +852,7 @@ fun AndCodeApp(
                                 runCatching { importer.importAll(uri) }
                                     .onFailure { error ->
                                         failed++
-                                        android.util.Log.w("AndCodeApp", "Failed to attach file", error)
+                                        android.util.Log.w("AndCodeApp", SecretRedaction.logMessage("Failed to attach file", error))
                                     }.getOrDefault(emptyList())
                             }
                         imported.forEach { attachment ->
@@ -921,7 +922,7 @@ fun AndCodeApp(
                         ).show()
                     }
                 }.onFailure { error ->
-                    android.util.Log.w("AndCodeApp", "Failed to attach file", error)
+                    android.util.Log.w("AndCodeApp", SecretRedaction.logMessage("Failed to attach file", error))
                     android.widget.Toast.makeText(
                         context,
                         context.getString(R.string.attachment_load_failed),
@@ -1447,7 +1448,10 @@ fun AndCodeApp(
                                             } catch (cancellation: CancellationException) {
                                                 throw cancellation
                                             } catch (exception: Exception) {
-                                                android.util.Log.w("AndCodeApp", "Failed to rename a chat", exception)
+                                                android.util.Log.w(
+                                                    "AndCodeApp",
+                                                    SecretRedaction.logMessage("Failed to rename a chat", exception),
+                                                )
                                                 false
                                             }
                                         }
@@ -1530,7 +1534,7 @@ fun AndCodeApp(
                                                 throw cancellation
                                             } catch (error: Exception) {
                                                 // A transcript folder the scan can't read must not take the app down.
-                                                Log.w("AndCodeApp", "Importing terminal sessions failed", error)
+                                                Log.w("AndCodeApp", SecretRedaction.logMessage("Importing terminal sessions failed", error))
                                                 snackbarHostState.showSnackbar(
                                                     context.getString(
                                                         R.string.operation_failed_generic,
@@ -2723,7 +2727,9 @@ private fun CrashReportDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                clipboard.setText(AnnotatedString(report))
+                // Phase 6: re-scrub at the copy boundary (CrashLog already
+                // redacts on write and read).
+                clipboard.setText(AnnotatedString(SecretRedaction.redact(report)))
                 onCopied()
             }) {
                 Text(stringResource(R.string.crash_report_copy))

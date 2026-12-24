@@ -84,10 +84,22 @@ class RuntimeRoomAgentGateway(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : RoomAgentGateway {
     override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult {
-        if (RoomTools.isManual(request.member.toolId)) return runManualTurn(request)
-        return when (val preparation = prepareTurn(request)) {
-            is Preparation.Rejected -> preparation.failure
-            is Preparation.Ready -> runPreparedTurn(request, preparation.value)
+        // Phase 6 boundary: whatever a member (official or manual) returns is
+        // secret-redacted here, before the engine stores it or hands it to the
+        // next member - the engine/repository scrub again at rest.
+        val result =
+            if (RoomTools.isManual(request.member.toolId)) {
+                runManualTurn(request)
+            } else {
+                when (val preparation = prepareTurn(request)) {
+                    is Preparation.Rejected -> preparation.failure
+                    is Preparation.Ready -> runPreparedTurn(request, preparation.value)
+                }
+            }
+        return when (result) {
+            is RoomTurnResult.Reply -> result.copy(text = SecretRedaction.redact(result.text))
+            is RoomTurnResult.Failure -> result.copy(message = SecretRedaction.redact(result.message))
+            else -> result
         }
     }
 
@@ -518,10 +530,23 @@ class RuntimeRoomAgentGateway(
                     }
                 }
             try {
+                // Phase 6 boundary: the packet is re-scrubbed at the send itself
+                // (the manual path already did this), so no caller can hand an
+                // official member an unredacted packet. Count/kinds are audited.
+                val packetReport = SecretRedaction.redactWithReport(request.contextPacket)
+                if (packetReport.hasSecrets) {
+                    audit(
+                        RoomAuditType.REDACTION_APPLIED,
+                        member,
+                        actorKind = "SYSTEM",
+                        redaction = packetReport,
+                        detail = "official-packet",
+                    )
+                }
                 target.sendMessage(
                     sessionId,
                     PromptRequest(
-                        text = request.contextPacket,
+                        text = packetReport.text,
                         providerId = member.providerId,
                         modelId = member.modelId,
                         // Read-only OpenCode turns also run under its built-in plan

@@ -17,6 +17,7 @@ import com.yugahashimoto.andcode.AndCodeApplication
 import com.yugahashimoto.andcode.MainActivity
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import kotlinx.coroutines.CoroutineScope
@@ -211,7 +212,7 @@ class LocalRuntimeService : Service() {
 
     private fun enterForeground(): Boolean =
         runCatching { startForeground(NOTIFICATION_ID, notification(manager.state.value)) }
-            .onFailure { error -> Log.w(TAG, "Could not enter the foreground", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not enter the foreground", error)) }
             .isSuccess
 
     override fun onDestroy() {
@@ -238,7 +239,7 @@ class LocalRuntimeService : Service() {
                 ?.apply { setReferenceCounted(false) }
                 ?.also { wakeLock = it }
         runCatching { lock?.acquire(WAKELOCK_TIMEOUT_MILLIS) }
-            .onFailure { error -> Log.w(TAG, "Could not hold the CPU awake", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not hold the CPU awake", error)) }
         val lockType =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 WifiManager.WIFI_MODE_FULL_LOW_LATENCY
@@ -251,7 +252,7 @@ class LocalRuntimeService : Service() {
                 ?.apply { setReferenceCounted(false) }
                 ?.also { wifiLock = it }
         runCatching { wifi?.acquire() }
-            .onFailure { error -> Log.w(TAG, "Could not hold Wi-Fi awake", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not hold Wi-Fi awake", error)) }
     }
 
     @Synchronized
@@ -259,13 +260,13 @@ class LocalRuntimeService : Service() {
         wakeLock?.let { lock ->
             if (lock.isHeld) {
                 runCatching { lock.release() }
-                    .onFailure { error -> Log.w(TAG, "Could not let the CPU sleep", error) }
+                    .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not let the CPU sleep", error)) }
             }
         }
         wifiLock?.let { lock ->
             if (lock.isHeld) {
                 runCatching { lock.release() }
-                    .onFailure { error -> Log.w(TAG, "Could not release the Wi-Fi lock", error) }
+                    .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not release the Wi-Fi lock", error)) }
             }
         }
     }
@@ -383,7 +384,7 @@ class LocalRuntimeService : Service() {
             if (agents.isNotEmpty()) intent.putExtra(EXTRA_AGENTS, agents.map(LocalAgent::id).toTypedArray())
             if (installFullDevelopmentTools) intent.putExtra(EXTRA_FULL_DEVELOPMENT_TOOLS, true)
             return runCatching { ContextCompat.startForegroundService(context, intent) }
-                .onFailure { error -> Log.w(TAG, "Foreground start refused for $action", error) }
+                .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Foreground start refused for $action", error)) }
                 .isSuccess
         }
     }

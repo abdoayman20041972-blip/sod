@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.feature.terminal.AnsiTerminalEmulator
 import com.yugahashimoto.andcode.feature.terminal.DevServer
 import com.yugahashimoto.andcode.feature.terminal.DevServerDetector
@@ -233,7 +234,7 @@ class TerminalViewModel(
                 fail(TerminalFailure.NOT_INSTALLED, detail = null)
                 return
             } catch (e: Exception) {
-                Log.w(TAG, "Terminal session failed to start", e)
+                Log.w(TAG, SecretRedaction.logMessage("Terminal session failed to start", e))
                 fail(TerminalFailure.START_FAILED, e.message)
                 return
             }
@@ -309,7 +310,7 @@ class TerminalViewModel(
                         terminal.snapshot()
                     } catch (e: RuntimeException) {
                         // The stream is untrusted bytes; whatever it does, it must not take the app down.
-                        Log.w(TAG, "Terminal output could not be interpreted", e)
+                        Log.w(TAG, SecretRedaction.logMessage("Terminal output could not be interpreted", e))
                         return
                     }
                 replies = terminal.takeReplies()
@@ -336,7 +337,7 @@ class TerminalViewModel(
             if (mentioned.isNotEmpty()) tracker = tracker.observe(mentioned)
         } catch (e: RuntimeException) {
             // Finding servers is a convenience on top of untrusted output; if it breaks, the screen goes on.
-            Log.w(TAG, "Terminal output could not be searched for servers", e)
+            Log.w(TAG, SecretRedaction.logMessage("Terminal output could not be searched for servers", e))
         }
         if (probing || closed || tracker.ports.isEmpty()) return null
         probing = true
@@ -395,7 +396,7 @@ class TerminalViewModel(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.w(TAG, "Could not probe port $port", e)
+            Log.w(TAG, SecretRedaction.logMessage("Could not probe port $port", e))
             false
         }
 

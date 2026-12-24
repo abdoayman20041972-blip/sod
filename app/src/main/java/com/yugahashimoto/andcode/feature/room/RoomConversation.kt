@@ -620,6 +620,8 @@ internal fun formatRoomTime(millis: Long): String {
  * Copies [text] marked sensitive (Android 13+ hides it from the clipboard
  * preview and other apps' clipboard access is restricted). Used for manual
  * packets and audit exports, which the owner carries out by hand (5f).
+ * Phase 6: the copy itself is the last boundary, so the text is re-scrubbed
+ * here even though packet/export builders already redacted it.
  */
 internal fun copySensitiveText(
     context: Context,
@@ -627,7 +629,7 @@ internal fun copySensitiveText(
     text: String,
 ) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    val clip = ClipData.newPlainText(label, text)
+    val clip = ClipData.newPlainText(label, SecretRedaction.redact(text))
     clip.description.extras =
         PersistableBundle().apply {
             putBoolean("android.content.extra.IS_SENSITIVE", true)
@@ -727,13 +729,20 @@ internal fun RoomInputRow(
             onDismissRequest = { secretReport = null },
             title = { Text(stringResource(R.string.sod_room_secret_warning_title)) },
             text = {
-                Text(
-                    stringResource(
-                        R.string.sod_room_secret_warning_body,
-                        report.totalCount,
-                        report.kindsSummary(),
-                    ),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.sod_room_secret_warning_body,
+                            report.totalCount,
+                            report.kindsSummary(),
+                        ),
+                    )
+                    Text(
+                        text = stringResource(R.string.sod_room_redaction_limit),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             },
             confirmButton = {
                 Button(
@@ -975,6 +984,11 @@ internal fun ManualTaskCard(
             }
             Text(
                 text = stringResource(R.string.sod_room_manual_copy_sensitive_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.sod_room_redaction_limit),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -22,6 +22,7 @@ import com.yugahashimoto.andcode.AndCodeApplication
 import com.yugahashimoto.andcode.MainActivity
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,7 +88,7 @@ class FloatingTodoOverlayService : Service() {
         // The whole body is guarded, view construction included: nothing the overlay does may
         // take the running session down, whatever the window manager decides today.
         runCatching { renderInternal(state, force) }
-            .onFailure { error -> Log.w(TAG, "Floating todo overlay render failed", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Floating todo overlay render failed", error)) }
     }
 
     private fun renderInternal(
@@ -115,7 +116,7 @@ class FloatingTodoOverlayService : Service() {
         removeOverlay()
         val added =
             runCatching { manager.addView(view, layoutParams()) }
-                .onFailure { error -> Log.w(TAG, "Floating todo overlay was not added", error) }
+                .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Floating todo overlay was not added", error)) }
                 .isSuccess
         overlayView = if (added) view else null
         if (added) {
@@ -342,7 +343,7 @@ class FloatingTodoOverlayService : Service() {
                 }
             }
         runCatching { startActivity(intent) }
-            .onFailure { error -> Log.w(TAG, "Floating todo overlay could not open the chat", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Floating todo overlay could not open the chat", error)) }
     }
 
     private fun layoutParams(): WindowManager.LayoutParams {

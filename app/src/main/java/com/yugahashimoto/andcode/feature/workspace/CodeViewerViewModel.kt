@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.feature.workspace
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.runtime.FileEditException
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
@@ -184,7 +185,7 @@ class CodeViewerViewModel(
 
     /** The user only gets the reason; the cause (an IOException for a failed write, say) goes to the log. */
     private fun failureMessage(error: Throwable): String {
-        Log.w(TAG, "File edit failed", error)
+        Log.w(TAG, SecretRedaction.logMessage("File edit failed", error))
         return (error as? FileEditException)?.let { messages.editFailure(it.failure) } ?: messages.editFailed
     }
 

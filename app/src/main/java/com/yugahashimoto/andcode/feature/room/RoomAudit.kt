@@ -79,10 +79,16 @@ object RoomAuditExport {
         events: List<RoomAuditEventEntity>,
         exportedAtMillis: Long,
     ): String =
-        when (format) {
-            RoomAuditExportFormat.MARKDOWN -> toMarkdown(roomTitle, events, exportedAtMillis)
-            RoomAuditExportFormat.JSON -> toJson(roomTitle, events, exportedAtMillis)
-        }
+        // Phase 6: one final whole-text pass over the assembled export, on top
+        // of the per-field scrub, so nothing assembled from fields can carry a
+        // secret shape out. The limit line inside the export says plainly that
+        // redaction is best-effort, not a guarantee.
+        SecretRedaction.redact(
+            when (format) {
+                RoomAuditExportFormat.MARKDOWN -> toMarkdown(roomTitle, events, exportedAtMillis)
+                RoomAuditExportFormat.JSON -> toJson(roomTitle, events, exportedAtMillis)
+            },
+        )
 
     fun toMarkdown(
         roomTitle: String,
@@ -93,6 +99,7 @@ object RoomAuditExport {
             appendLine("# Room audit — ${clean(roomTitle)}")
             appendLine()
             appendLine("Exported: ${timestamp(exportedAtMillis)} · ${events.size} event(s)")
+            appendLine("Secret redaction is best-effort pattern matching, not a guarantee; review before sharing.")
             appendLine()
             appendLine("| Time | Event | Actor | Member | Tool | Decision | Risk | Redacted | Detail |")
             appendLine("|---|---|---|---|---|---|---|---|---|")
@@ -121,6 +128,10 @@ object RoomAuditExport {
             appendLine("{")
             appendLine("  \"room\": ${jsonString(clean(roomTitle))},")
             appendLine("  \"exportedAt\": ${jsonString(timestamp(exportedAtMillis))},")
+            appendLine(
+                "  \"redactionLimit\": " +
+                    "\"best-effort pattern matching, not a guarantee; review before sharing\",",
+            )
             appendLine("  \"events\": [")
             events.forEachIndexed { index, event ->
                 appendLine("    {")

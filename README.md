@@ -420,6 +420,36 @@ new-messages button otherwise), `@mention` completion, a pre-send secret
 warning, an approval countdown, and a folded manual packet copied with the
 clipboard sensitive flag.
 
+
+Phase 6 (`feat/phase6-secret-redaction`, stacked on the group room) widens
+secret redaction from the room to every crossing. A literal known-secret
+layer scrubs values the app already holds in encrypted settings (GitHub
+token, provider/TTS keys) wherever they appear, read at check time only —
+the room still stores no token and no API key, and members still run on
+their ordinary accounts, never on API keys or subscriptions as a
+foundation. New shapes cover credential headers (`x-api-key` and friends),
+more provider tokens, Stripe/SendGrid keys, Discord/Slack webhook URLs, CLI
+flags (`--api-key value`), quoted/multi-word assignments, connection
+strings for any scheme (`postgres://user:pass@host`), OAuth URL fragments,
+labelled seed phrases, PGP private-key blocks, and a conservative
+high-entropy pass that leaves git SHAs, UUIDs, and long identifiers alone.
+Boundaries now enforced at the crossing itself: official and manual room
+packets and every member reply/failure, session handoff between agents
+(redacted and framed as untrusted context), the manual-packet and
+audit-export clipboard copy, audit export (per-field plus a final
+whole-text pass), diagnostics copy/share and the crash-report copy,
+notifications (titles, questions, errors, room approvals), agent-invoked
+clipboard read/write, share, notification post/reply in device control, and
+dynamic log lines (throwables are logged as a redacted class+message, never
+verbatim). Explicit limit, also stated in the room UI and inside exports:
+redaction is best-effort pattern matching, not a wall — a split,
+re-encoded, photographed, or paraphrased secret can still pass, and an
+agent that can read a credential from disk can leak it in a shape no
+pattern sees. What it stops is the accidental plain-text leak, and it makes
+a deliberate one visible in the audit trail. Owner-initiated copies of
+their own chat/code and workspace-file shares are not rewritten; review
+packets and exports before sharing them.
+
 ## Handoff (Runtime Switching Mid-Conversation)
 
 Open the model & runtime picker in a chat and choose another agent — the screen stays on the same conversation, and the next message carries the transcript context to the new agent. The same switch is offered from rate-limit, region-locked, and authentication error cards, so a chat can continue on another provider or device without retyping everything (e.g., start on-device while commuting, continue on your PC at home). The carried transcript is also kept when the new session is reopened from the drawer.

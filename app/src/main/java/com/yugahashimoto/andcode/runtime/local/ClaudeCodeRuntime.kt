@@ -10,6 +10,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.QuestionRequest
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.core.util.pollWhileActive
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
@@ -1028,7 +1029,7 @@ class ClaudeCodeRuntime(
                     }
                     .start()
             }.onFailure { error ->
-                Log.w(TAG, "Could not start Claude Code to list models", error)
+                Log.w(TAG, SecretRedaction.logMessage("Could not start Claude Code to list models", error))
             }.getOrNull() ?: return null
 
         var timedOut = false
@@ -1050,7 +1051,7 @@ class ClaudeCodeRuntime(
                     flush()
                 }
             }.onFailure { error ->
-                Log.w(TAG, "Could not send initialize request to Claude Code", error)
+                Log.w(TAG, SecretRedaction.logMessage("Could not send initialize request to Claude Code", error))
                 return null
             }
             val reader = process.inputStream.bufferedReader()
@@ -1087,13 +1088,13 @@ class ClaudeCodeRuntime(
                 val note = outcome.note
                 when {
                     note == null -> Unit
-                    timedOut -> Log.w(TAG, "Timed out after ${MODEL_LIST_TIMEOUT_MILLIS}ms: $note")
-                    else -> Log.w(TAG, note)
+                    timedOut -> Log.w(TAG, SecretRedaction.logMessage("Timed out after ${MODEL_LIST_TIMEOUT_MILLIS}ms: $note"))
+                    else -> Log.w(TAG, SecretRedaction.logMessage(note))
                 }
                 outcome.models
             }
             is ClaudeModelListExchange.Outcome.Failed -> {
-                Log.w(TAG, "Claude Code model list failed: ${outcome.reason}")
+                Log.w(TAG, SecretRedaction.logMessage("Claude Code model list failed: ${outcome.reason}"))
                 null
             }
             ClaudeModelListExchange.Outcome.Ended -> {

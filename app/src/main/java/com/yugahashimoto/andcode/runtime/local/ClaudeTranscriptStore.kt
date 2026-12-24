@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.runtime.local
 
 import android.util.Log
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -84,7 +85,9 @@ internal class ClaudeTranscriptStore(
                     if (isRecentlyModified(file, now)) return@mapNotNull null
                     val discovered =
                         runCatching { readMetadata(file, fallbackDir, now) }
-                            .onFailure { error -> Log.w(TAG, "Could not inspect Claude transcript ${file.name}", error) }
+                            .onFailure { error ->
+                                Log.w(TAG, SecretRedaction.logMessage("Could not inspect Claude transcript ${file.name}", error))
+                            }
                             .getOrNull() ?: return@mapNotNull null
                     if (discovered.sessionId in knownIds ||
                         discovered.sessionId in forgottenIds ||
@@ -128,7 +131,7 @@ internal class ClaudeTranscriptStore(
         if (!file.isFile) return emptyList()
         if (sessionId in activeSessionIds() || isRecentlyModified(file, clock())) return emptyList()
         return runCatching { parseTranscriptFile(sessionId, file) }
-            .onFailure { error -> Log.w(TAG, "Could not parse Claude transcript for $sessionId", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not parse Claude transcript for $sessionId", error)) }
             .getOrDefault(emptyList())
     }
 
@@ -153,7 +156,7 @@ internal class ClaudeTranscriptStore(
                     .filter { it.string("type") == "user" }
                     .toList()
             }
-        }.onFailure { error -> Log.w(TAG, "Could not read task notifications for $sessionId", error) }
+        }.onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not read task notifications for $sessionId", error)) }
             .getOrDefault(emptyList())
     }
 
@@ -219,14 +222,18 @@ internal class ClaudeTranscriptStore(
             recordToolUseResultAgentIds(entry, agentIdByToolUseId)
             val timestamp = parseIsoTimestamp(entry.string("timestamp"))
             runCatching { parser.parseTranscriptLine(entry, timestamp) }
-                .onFailure { error -> Log.w(TAG, "Skipping unexpected Claude transcript entry for $sessionId", error) }
+                .onFailure { error ->
+                    Log.w(TAG, SecretRedaction.logMessage("Skipping unexpected Claude transcript entry for $sessionId", error))
+                }
         }
         // Inline sidechain entries (older or synthetic transcripts) carry `parent_tool_use_id`
         // directly in the main JSONL; feed them after the main chain so parent tool_use ids exist.
         for (entry in inlineSidechainEntries) {
             val timestamp = parseIsoTimestamp(entry.string("timestamp"))
             runCatching { parser.parseTranscriptLine(entry, timestamp) }
-                .onFailure { error -> Log.w(TAG, "Skipping unexpected Claude sidechain entry for $sessionId", error) }
+                .onFailure { error ->
+                    Log.w(TAG, SecretRedaction.logMessage("Skipping unexpected Claude sidechain entry for $sessionId", error))
+                }
         }
         // Claude Code 2.1.x writes subagent transcripts under `<sessionId>/subagents/agent-<id>.jsonl`
         // (alongside `agent-<id>.meta.json` carrying `toolUseId`). Attach them to their parent
@@ -295,7 +302,7 @@ internal class ClaudeTranscriptStore(
                     parser.parseSubagentTranscriptLine(toolUseId, entry)
                 }
             }.onFailure { error ->
-                Log.w(TAG, "Could not parse Claude subagent transcript ${subagentFile.name}", error)
+                Log.w(TAG, SecretRedaction.logMessage("Could not parse Claude subagent transcript ${subagentFile.name}", error))
             }
         }
     }

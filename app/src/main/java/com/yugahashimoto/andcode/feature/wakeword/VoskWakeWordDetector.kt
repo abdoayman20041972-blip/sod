@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.wakeword
 
 import android.util.Log
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
@@ -37,7 +38,7 @@ internal class VoskWakeWordDetector(
             recogniser.setWords(true)
             model = loaded
             recognizer = recogniser
-            Log.i(TAG, "Initialized for \"${WakeWordGrammar.normalize(phrase)}\"")
+            Log.i(TAG, "Initialized for a wake phrase (${WakeWordGrammar.normalize(phrase).length} chars)")
             true
         } catch (e: LinkageError) {
             // The native library is unusable: missing for this ABI, or failed to bind to the Java
@@ -49,11 +50,11 @@ internal class VoskWakeWordDetector(
             //
             // Nothing here is retryable, and the caller switches the wake word back off rather than
             // looping on a service that can never listen.
-            Log.e(TAG, "Vosk native library is unavailable on this device", e)
+            Log.e(TAG, SecretRedaction.logMessage("Vosk native library is unavailable on this device", e))
             release()
             false
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to load the model at ${modelDirectory.absolutePath}", e)
+            Log.e(TAG, SecretRedaction.logMessage("Failed to load the model at ${modelDirectory.absolutePath}", e))
             release()
             false
         }
@@ -69,7 +70,7 @@ internal class VoskWakeWordDetector(
             } catch (e: RuntimeException) {
                 // Vosk throws straight out of native code on a malformed buffer. Treating it as
                 // "no detection" keeps the capture loop's own error handling in charge.
-                Log.w(TAG, "Discarding an audio frame Vosk rejected", e)
+                Log.w(TAG, SecretRedaction.logMessage("Discarding an audio frame Vosk rejected", e))
                 return null
             }
         if (!complete) return null

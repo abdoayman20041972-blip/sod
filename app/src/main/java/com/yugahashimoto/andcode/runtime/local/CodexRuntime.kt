@@ -10,6 +10,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.QuestionRequest
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import kotlinx.coroutines.CancellationException
@@ -627,7 +628,7 @@ class CodexRuntime(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            Log.w(TAG, "Could not backfill Codex history before sending for $sessionId", error)
+            Log.w(TAG, SecretRedaction.logMessage("Could not backfill Codex history before sending for $sessionId", error))
         }
     }
 
@@ -660,7 +661,7 @@ class CodexRuntime(
             true
         }.getOrElse { error ->
             if (error is CancellationException) throw error
-            Log.w(TAG, "Codex rejected turn/interrupt for $sessionId (turn $turnId)", error)
+            Log.w(TAG, SecretRedaction.logMessage("Codex rejected turn/interrupt for $sessionId (turn $turnId)", error))
             false
         }
     }

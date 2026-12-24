@@ -848,6 +848,14 @@ class AndCodeApplication : Application() {
                     .addMigrations(SodRoomDatabase.MIGRATION_1_2, SodRoomDatabase.MIGRATION_2_3)
                     .build()
                     .roomDao(),
+                // Phase 6 known-secret layer: values the app already holds in
+                // encrypted settings, read at check time only. The room stores
+                // no token and no API key; these are scrub targets, never sent.
+                knownSecrets = {
+                    listOfNotNull(settings.githubToken) +
+                        settings.providerApiKeys.values +
+                        listOf(settings.ttsOpenAiApiKey, settings.ttsElevenLabsApiKey)
+                },
             )
         roomCoordinator =
             RoomCoordinator(
