@@ -415,7 +415,7 @@ class AndCodeVoiceSession(context: Context) :
             runCatching {
                 val targetSessionId =
                     sessionId ?: activeBackend.createSession(
-                        title = "Voice: ${text.take(48)}",
+                        title = "${context.getString(R.string.voice)}: ${text.take(48)}",
                         directory = preferredWorkspace,
                     ).id
                 sessionId = targetSessionId

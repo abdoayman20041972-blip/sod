@@ -385,7 +385,7 @@ fun SettingsScreenV2(
                 SettingsDivider()
                 SettingsRow(
                     icon = Icons.Default.Code,
-                    title = "GitHub / Git Operations",
+                    title = stringResource(R.string.github_screen_title),
                     onClick = onOpenGitHubSettings,
                 )
                 SettingsDivider()

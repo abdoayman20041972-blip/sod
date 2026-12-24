@@ -123,6 +123,8 @@ fun ProviderSettingsScreen(
                             provider.id.contains(searchQuery, ignoreCase = true)
                     }
 
+            val apiKeyLabel = stringResource(R.string.provider_auth_api_key)
+            val noKeyNeededLabel = stringResource(R.string.provider_auth_no_key_needed)
             if (filtered.isEmpty()) {
                 Text(
                     stringResource(R.string.setup_provider_no_results),
@@ -139,7 +141,13 @@ fun ProviderSettingsScreen(
                         providerName = provider.name,
                         methodSummary =
                             if (methods.isNotEmpty()) {
-                                methods.joinToString(" · ") { it.label }
+                                methods.joinToString(" · ") { method ->
+                                    when (method.label) {
+                                        "API key" -> apiKeyLabel
+                                        "No key needed" -> noKeyNeededLabel
+                                        else -> method.label
+                                    }
+                                }
                             } else {
                                 stringResource(R.string.setup_provider_api_key_only)
                             },

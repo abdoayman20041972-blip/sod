@@ -1719,4 +1719,6 @@
     <string name="scoped_folders_all_files_needs_grant">Turned on here, but Android has not granted all-files access yet, so nothing extra is bound.</string>
     <string name="scoped_folders_all_files_grant">Grant in system settings</string>
     <string name="scoped_folders_all_files_unavailable">Not available in this build: it does not declare all-files access. Scoped folders above are the only route to device files.</string>
+    <string name="provider_auth_api_key">API key</string>
+    <string name="provider_auth_no_key_needed">No key needed</string>
 </resources>
