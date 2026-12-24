@@ -91,6 +91,7 @@ import com.yugahashimoto.andcode.ui.theme.Spacing
 import com.yugahashimoto.andcode.ui.theme.supportsDynamicColor
 
 /** Compact settings landing screen backed only by real destinations and state. */
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod") // Hoisted settings state and destinations.
 @Composable
 fun SettingsScreenV2(
     assistantConfigured: Boolean,

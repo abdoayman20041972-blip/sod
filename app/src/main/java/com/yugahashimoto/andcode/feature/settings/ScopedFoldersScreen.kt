@@ -45,6 +45,7 @@ import com.yugahashimoto.andcode.core.storage.ScopedFolderStore
  * a separately labelled opt-in at the bottom, off by default, and needs the system grant too.
  * Changes apply to new sessions; running processes keep the mounts they started with.
  */
+@Suppress("LongMethod") // One management screen: folder list, write warning, all-files opt-in.
 @Composable
 fun ScopedFoldersScreen(onBack: () -> Unit) {
     val context = LocalContext.current

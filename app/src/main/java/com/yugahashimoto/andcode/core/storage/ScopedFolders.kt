@@ -90,12 +90,14 @@ object ScopedFolders {
         hostPath: String?,
         probe: (File) -> Pair<Boolean, Boolean> = { it.isDirectory && it.canRead() to it.canWrite() },
     ): ScopedFolderStatus {
-        if (hostPath == null) return ScopedFolderStatus.NO_REAL_PATH
-        if (isWholeVolumePath(hostPath)) return ScopedFolderStatus.WHOLE_VOLUME
-        val (readable, writable) = probe(File(hostPath))
-        if (!readable) return ScopedFolderStatus.NO_RAW_ACCESS
-        if (!folder.readOnly && !writable) return ScopedFolderStatus.NOT_WRITABLE
-        return ScopedFolderStatus.AVAILABLE
+        val (readable, writable) = hostPath?.let { probe(File(it)) } ?: (false to false)
+        return when {
+            hostPath == null -> ScopedFolderStatus.NO_REAL_PATH
+            isWholeVolumePath(hostPath) -> ScopedFolderStatus.WHOLE_VOLUME
+            !readable -> ScopedFolderStatus.NO_RAW_ACCESS
+            !folder.readOnly && !writable -> ScopedFolderStatus.NOT_WRITABLE
+            else -> ScopedFolderStatus.AVAILABLE
+        }
     }
 
     /** A safe, unique `/mnt/<name>` segment derived from the picked folder's display name. */

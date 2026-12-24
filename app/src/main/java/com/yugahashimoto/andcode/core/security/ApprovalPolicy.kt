@@ -104,18 +104,20 @@ object ApprovalPolicy {
         lower: String,
     ): Boolean {
         val mounts = runCatching { readOnlyGuestPathsProvider() }.getOrDefault(emptyList())
-        if (mounts.none { lower.contains(it.lowercase()) }) return false
-        if (WRITE_PERMISSIONS.any { permission.contains(it) }) return true
+        val touchesMount = mounts.any { lower.contains(it.lowercase()) }
         val isShell =
             permission in SHELL_PERMISSIONS || lower.startsWith("bash:") || lower.startsWith("shell:")
-        if (!isShell) return false
         // Shell: read-only inspection stays ordinary; anything else touching the mount is a
         // potential write (redirection, mv/cp/rm, editors, git mutations, unknown verbs).
         val command = lower.substringAfter(':', lower).trim()
-        if (READ_ONLY_COMMANDS.any { command == it || command.startsWith("$it ") }) {
-            return WRITE_SHELL_MARKERS.any { it.containsMatchIn(command) }
+        val readOnlyCommand = READ_ONLY_COMMANDS.any { command == it || command.startsWith("$it ") }
+        return when {
+            !touchesMount -> false
+            WRITE_PERMISSIONS.any { permission.contains(it) } -> true
+            !isShell -> false
+            readOnlyCommand -> WRITE_SHELL_MARKERS.any { it.containsMatchIn(command) }
+            else -> true
         }
-        return true
     }
 
     private val WRITE_PERMISSIONS =
@@ -123,9 +125,28 @@ object ApprovalPolicy {
 
     private val READ_ONLY_COMMANDS =
         listOf(
-            "ls", "cat", "head", "tail", "grep", "rg", "find", "stat", "file", "wc", "du",
-            "pwd", "echo", "printf", "test", "diff", "md5sum", "sha256sum", "git status",
-            "git log", "git diff", "git show",
+            "ls",
+            "cat",
+            "head",
+            "tail",
+            "grep",
+            "rg",
+            "find",
+            "stat",
+            "file",
+            "wc",
+            "du",
+            "pwd",
+            "echo",
+            "printf",
+            "test",
+            "diff",
+            "md5sum",
+            "sha256sum",
+            "git status",
+            "git log",
+            "git diff",
+            "git show",
         )
 
     private val WRITE_SHELL_MARKERS =
@@ -207,7 +228,8 @@ object ApprovalPolicy {
             // Reading or exfiltrating credentials.
             Regex(
                 """\b(cat|cp|mv|tar|zip|curl|wget|nc|scp|base64|xxd|openssl)\b[^|;&]*""" +
-                    """(\.git-credentials|\.credentials\.json|auth\.json|antigravity-oauth-token|/\.claude/|/\.codex/|/\.gemini/|/root/agents/)""",
+                    """(\.git-credentials|\.credentials\.json|auth\.json|antigravity-oauth-token|""" +
+                    """/\.claude/|/\.codex/|/\.gemini/|/root/agents/)""",
             ),
             Regex("""\b(echo|printf|printenv|env)\b[^|;&]*\$\{?(gh_token|github_token|opencode_github_token)\b"""),
             Regex("""\$\{?(gh_token|github_token|opencode_github_token)\}?[^|;&]*\|\s*(curl|wget|nc|ncat)\b"""),

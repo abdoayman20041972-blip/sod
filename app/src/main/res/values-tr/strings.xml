@@ -1693,9 +1693,7 @@
     <string name="remove_chat_quote">Alıntıyı kaldır</string>
     <string name="picker_continue_caption">Ajanı değiştirmek bu sohbeti açık tutar ve konuşmayı yeni ajana taşır.</string>
     <string name="chat_error_switch_agent">Ajanı değiştir</string>
-    <string name="remote_url_placeholder">192.168.1.10:4096</string>
     <string name="analytics_row">Anonim kullanım analitiği ve çökme raporları</string>
-    <string name="chat_workspace_attachment_note">[Ekli dosya çalışma alanında kullanılabilir: %1$s]</string>
     <string name="scoped_folders_row">Ajanlar için cihaz klasörleri</string>
     <string name="scoped_folders_title">Cihaz klasörleri</string>
     <string name="scoped_folders_intro">Varsayılan olarak ajanlar kendi çalışma alanları dışında bu cihazdaki hiçbir dosyayı göremez. Buraya tek tek klasör ekleyin; her biri yeni ajan oturumlarına /mnt/&lt;name&gt; altında canlı sunulur. Yazmaya izin vermedikçe klasörler salt okunurdur. Değişiklikler yeni oturumlarda geçerlidir; çalışan ajanlar başladıklarıyla kalır.</string>

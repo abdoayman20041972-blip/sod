@@ -1708,9 +1708,7 @@
     <string name="remove_chat_quote">Убрать цитату</string>
     <string name="picker_continue_caption">При смене агента этот чат остаётся открытым, а контекст беседы передаётся новому агенту.</string>
     <string name="chat_error_switch_agent">Сменить агента</string>
-    <string name="remote_url_placeholder">192.168.1.10:4096</string>
     <string name="analytics_row">Анонимная аналитика использования и отчёты о сбоях</string>
-    <string name="chat_workspace_attachment_note">[Вложенный файл доступен в рабочей области: %1$s]</string>
     <string name="scoped_folders_row">Папки устройства для агентов</string>
     <string name="scoped_folders_title">Папки устройства</string>
     <string name="scoped_folders_intro">По умолчанию агенты не видят никаких файлов на этом устройстве вне своей рабочей области. Добавьте здесь отдельные папки, и каждая будет доступна новым сессиям агентов вживую в /mnt/&lt;name&gt;. Папки только для чтения, если вы не разрешите запись. Изменения действуют для новых сессий; работающие агенты сохраняют то, с чем начали.</string>

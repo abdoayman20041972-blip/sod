@@ -1687,9 +1687,7 @@
     <string name="remove_chat_quote">Quitar cita</string>
     <string name="picker_continue_caption">Al cambiar de agente, este chat sigue abierto y la conversación se traslada al nuevo agente.</string>
     <string name="chat_error_switch_agent">Cambiar de agente</string>
-    <string name="remote_url_placeholder">192.168.1.10:4096</string>
     <string name="analytics_row">Analíticas de uso anónimas e informes de fallos</string>
-    <string name="chat_workspace_attachment_note">[Archivo adjunto disponible en el espacio de trabajo: %1$s]</string>
     <string name="scoped_folders_row">Carpetas del dispositivo para agentes</string>
     <string name="scoped_folders_title">Carpetas del dispositivo</string>
     <string name="scoped_folders_intro">Por defecto, los agentes no pueden ver ningún archivo de este dispositivo fuera de su propio espacio de trabajo. Añade carpetas individuales aquí y cada una estará disponible en vivo para las nuevas sesiones en /mnt/&lt;name&gt;. Las carpetas son de solo lectura salvo que permitas escribir. Los cambios se aplican a las sesiones nuevas; los agentes en curso conservan lo que tenían al empezar.</string>

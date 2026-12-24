@@ -1746,9 +1746,7 @@
     <string name="remove_chat_quote">إزالة الاقتباس</string>
     <string name="picker_continue_caption">يُبقي تبديل الوكيل هذه المحادثة مفتوحة وينقل سياقها إلى الوكيل الجديد.</string>
     <string name="chat_error_switch_agent">تبديل الوكيل</string>
-    <string name="remote_url_placeholder">192.168.1.10:4096</string>
     <string name="analytics_row">تحليلات استخدام مجهولة وتقارير أعطال</string>
-    <string name="chat_workspace_attachment_note">[الملف المرفق متاح في مساحة العمل: %1$s]</string>
     <string name="scoped_folders_row">مجلدات الجهاز للوكلاء</string>
     <string name="scoped_folders_title">مجلدات الجهاز</string>
     <string name="scoped_folders_intro">افتراضياً لا يستطيع الوكلاء رؤية أي ملفات على هذا الجهاز خارج مساحة عملهم. أضف مجلدات منفردة هنا وسيتاح كل منها مباشرة لجلسات الوكلاء الجديدة في /mnt/&lt;name&gt;. المجلدات للقراءة فقط ما لم تسمح بالكتابة. تسري التغييرات على الجلسات الجديدة؛ والوكلاء العاملون يحتفظون بما بدأوا به.</string>
