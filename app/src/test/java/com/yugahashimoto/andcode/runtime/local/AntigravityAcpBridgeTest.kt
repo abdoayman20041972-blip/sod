@@ -163,12 +163,14 @@ class AntigravityAcpBridgeTest {
     @Test
     fun `strict close rejects a transport that will not die and only succeeds after its death`() =
         runBlocking {
-            val first = startFakeServer("acp-stuck") { _, out, _ ->
-                out.println(textChunkFrame("acp-stuck", "Hi"))
-            }
-            val second = startFakeServer("acp-next") { _, out, _ ->
-                out.println(textChunkFrame("acp-next", "Next"))
-            }
+            val first =
+                startFakeServer("acp-stuck") { _, out, _ ->
+                    out.println(textChunkFrame("acp-stuck", "Hi"))
+                }
+            val second =
+                startFakeServer("acp-next") { _, out, _ ->
+                    out.println(textChunkFrame("acp-next", "Next"))
+                }
             var alive = true
             var launches = 0
             val stuckTransport =
