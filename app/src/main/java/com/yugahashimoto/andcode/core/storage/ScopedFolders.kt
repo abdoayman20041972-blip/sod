@@ -88,7 +88,7 @@ object ScopedFolders {
     fun statusOf(
         folder: ScopedFolder,
         hostPath: String?,
-        probe: (File) -> Pair<Boolean, Boolean> = { it.isDirectory && it.canRead() to it.canWrite() },
+        probe: (File) -> Pair<Boolean, Boolean> = { (it.isDirectory && it.canRead()) to it.canWrite() },
     ): ScopedFolderStatus {
         val (readable, writable) = hostPath?.let { probe(File(it)) } ?: (false to false)
         return when {
