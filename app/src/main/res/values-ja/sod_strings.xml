@@ -191,6 +191,7 @@
     <string name="sod_room_audit_type_member_added">Member added</string>
     <string name="sod_room_audit_type_member_updated">Member updated</string>
     <string name="sod_room_audit_type_member_deleted">Member deleted</string>
+    <string name="sod_room_audit_type_account_switched">アカウントを切り替えました</string>
     <string name="sod_room_audit_type_message_submitted">Message submitted</string>
     <string name="sod_room_audit_type_turn_delivered">Turn delivered</string>
     <string name="sod_room_audit_type_run_stopped">Run stopped</string>

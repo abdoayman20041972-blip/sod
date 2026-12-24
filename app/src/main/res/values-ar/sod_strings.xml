@@ -188,6 +188,7 @@
     <string name="sod_room_audit_type_member_added">أُضيف عضو</string>
     <string name="sod_room_audit_type_member_updated">حُدّث عضو</string>
     <string name="sod_room_audit_type_member_deleted">حُذف عضو</string>
+    <string name="sod_room_audit_type_account_switched">بُدّل الحساب</string>
     <string name="sod_room_audit_type_message_submitted">أُرسلت رسالة</string>
     <string name="sod_room_audit_type_turn_delivered">سُلّم دور</string>
     <string name="sod_room_audit_type_run_stopped">أُوقف التشغيل</string>
