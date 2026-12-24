@@ -8,6 +8,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 /** Phase 8: isolated HOME per (tool, account), manual switching, migration. */
 class AgentHomeIsolationTest {
@@ -83,6 +84,8 @@ class AgentHomeIsolationTest {
         assertTrue(AgentPaths.isCredentialPath("/root/.claude/.credentials.json"))
         assertTrue(AgentPaths.isCredentialPath("/data/rootfs/root/.local/share/opencode/auth.json"))
         assertTrue(AgentPaths.isCredentialPath("/root/.git-credentials"))
+        assertTrue(AgentPaths.isCredentialPath("/root/.migration-backup-codex-9/.codex/auth.json"))
+        assertTrue(AgentPaths.isCredentialPath("/root/agents/codex/default/.migration-staging-.codex/auth.json"))
         assertFalse(AgentPaths.isCredentialPath("/workspace/project/.codex-backup/notes.md"))
         assertFalse(AgentPaths.isCredentialPath("/root/agents-notes/todo.md"))
         assertFalse(AgentPaths.isCredentialPath("/workspace/app/src/Main.kt"))
@@ -103,6 +106,27 @@ class AgentHomeIsolationTest {
             AgentAccountStore.resetForTest()
             AgentAccountStore.init(file)
             assertEquals("acct-2", AgentAccountStore.activeAccount("codex"))
+        } finally {
+            AgentAccountStore.resetForTest()
+        }
+    }
+
+    @Test
+    fun `malformed persisted account pick fails explicitly instead of substituting`() {
+        AgentAccountStore.resetForTest()
+        try {
+            val file = File(temporaryFolder.newFolder("store-bad"), "agent-accounts.txt")
+            file.writeText("codex=../escape\nclaude-code=acct-2")
+            AgentAccountStore.init(file)
+            // "../escape" must not sanitize into the "escape" account, and
+            // the default must not be substituted silently either.
+            val failure = runCatching { AgentAccountStore.activeAccount("codex") }
+            assertTrue(failure.isFailure)
+            assertEquals("acct-2", AgentAccountStore.activeAccount("claude-code"))
+            // A fresh explicit pick clears the failure.
+            assertTrue(AgentAccountStore.setActive("codex", "acct-9"))
+            assertEquals("acct-9", AgentAccountStore.activeAccount("codex"))
+            assertTrue(runCatching { AgentAccountStore.setActive("codex", "a b") }.isFailure)
         } finally {
             AgentAccountStore.resetForTest()
         }
@@ -212,23 +236,120 @@ class AgentHomeIsolationTest {
     }
 
     @Test
-    fun `migration keeps a disagreeing backup when destination cannot be verified`() {
+    fun `migration never installs a backup over an unjournalled destination`() {
         val rootfs = temporaryFolder.newFolder("rootfs-backup-disagrees")
+        // Destination may be newer than the backup: without a journal
+        // proving it is our partial install, it must not be replaced.
         File(rootfs, "root/agents/codex/default/.codex").mkdirs()
-        File(rootfs, "root/agents/codex/default/.codex/auth.json").writeText("partial")
+        File(rootfs, "root/agents/codex/default/.codex/auth.json").writeText("current")
         File(rootfs, "root/.migration-backup-codex-9/.codex").mkdirs()
-        File(rootfs, "root/.migration-backup-codex-9/.codex/auth.json").writeText("complete")
+        File(rootfs, "root/.migration-backup-codex-9/.codex/auth.json").writeText("older")
         File(rootfs, "root/.migration-backup-codex-9/.codex/extra").writeText("x")
 
         val report = AgentHomeMigration.migrate(rootfs, "codex")
 
-        assertTrue(report.isClean)
-        // The complete backup wins over the partial destination.
+        assertFalse(report.isClean)
+        assertEquals(listOf("root/.codex"), report.conflicts)
         assertEquals(
-            "complete",
+            "current",
             File(rootfs, "root/agents/codex/default/.codex/auth.json").readText(),
         )
-        assertEquals("x", File(rootfs, "root/agents/codex/default/.codex/extra").readText())
+        // Both copies kept for the owner to resolve.
+        assertEquals(
+            "older",
+            File(rootfs, "root/.migration-backup-codex-9/.codex/auth.json").readText(),
+        )
+    }
+
+    @Test
+    fun `migration reports disagreeing backups instead of guessing which is newest`() {
+        val rootfs = temporaryFolder.newFolder("rootfs-backups-disagree")
+        File(rootfs, "root/.migration-backup-codex-1/.codex").mkdirs()
+        File(rootfs, "root/.migration-backup-codex-1/.codex/auth.json").writeText("one")
+        File(rootfs, "root/.migration-backup-codex-2/.codex").mkdirs()
+        File(rootfs, "root/.migration-backup-codex-2/.codex/auth.json").writeText("two")
+
+        val report = AgentHomeMigration.migrate(rootfs, "codex")
+
+        assertFalse(report.isClean)
+        assertEquals(listOf("root/.codex"), report.conflicts)
+        assertFalse(File(rootfs, "root/agents/codex/default/.codex").exists())
+        assertTrue(File(rootfs, "root/.migration-backup-codex-1/.codex/auth.json").exists())
+        assertTrue(File(rootfs, "root/.migration-backup-codex-2/.codex/auth.json").exists())
+    }
+
+    @Test
+    fun `migration does not reinstall a partially deleted source over the complete destination`() {
+        val rootfs = temporaryFolder.newFolder("rootfs-partial-delete")
+        // Crash while deleting the legacy source after a verified install:
+        // destination complete, legacy a subset remainder, journal plain.
+        File(rootfs, "root/agents/codex/default/.codex").mkdirs()
+        File(rootfs, "root/agents/codex/default/.codex/auth.json").writeText("complete-login")
+        File(rootfs, "root/agents/codex/default/.codex/config.toml").writeText("cfg")
+        File(rootfs, "root/.codex").mkdirs()
+        File(rootfs, "root/.codex/auth.json").writeText("complete-login")
+        File(rootfs, "root/agents/codex/default/.migration-journal-codex").writeText(".codex")
+
+        val report = AgentHomeMigration.migrate(rootfs, "codex")
+
+        assertTrue(report.isClean)
+        assertEquals(
+            "cfg",
+            File(rootfs, "root/agents/codex/default/.codex/config.toml").readText(),
+        )
+        assertFalse(File(rootfs, "root/.codex").exists())
+        assertFalse(File(rootfs, "root/agents/codex/default/.migration-journal-codex").exists())
+    }
+
+    @Test
+    fun `migration finishes an installed journal by cleaning the source remainder`() {
+        val rootfs = temporaryFolder.newFolder("rootfs-installed")
+        File(rootfs, "root/agents/codex/default/.codex").mkdirs()
+        File(rootfs, "root/agents/codex/default/.codex/auth.json").writeText("complete-login")
+        File(rootfs, "root/.codex").mkdirs()
+        File(rootfs, "root/.codex/auth.json").writeText("stale-partial")
+        File(rootfs, "root/agents/codex/default/.migration-journal-codex")
+            .writeText("installed:.codex")
+
+        val report = AgentHomeMigration.migrate(rootfs, "codex")
+
+        assertTrue(report.isClean)
+        assertEquals(
+            "complete-login",
+            File(rootfs, "root/agents/codex/default/.codex/auth.json").readText(),
+        )
+        assertFalse(File(rootfs, "root/.codex").exists())
+    }
+
+    @Test
+    fun `migration copies symlinks as links and never deletes through them`() {
+        val rootfs = temporaryFolder.newFolder("rootfs-symlink")
+        val outside = File(rootfs, "outside.txt")
+        outside.writeText("outside")
+        File(rootfs, "root/.codex").mkdirs()
+        File(rootfs, "root/.codex/auth.json").writeText("login")
+        Files.createSymbolicLink(
+            File(rootfs, "root/.codex/linked").toPath(),
+            outside.toPath(),
+        )
+        // A planted staging symlink must delete as a link, not wipe its target.
+        val victim = File(rootfs, "victim")
+        victim.mkdirs()
+        File(victim, "keep.txt").writeText("keep")
+        File(rootfs, "root/agents/codex/default").mkdirs()
+        Files.createSymbolicLink(
+            File(rootfs, "root/agents/codex/default/.migration-staging-.codex").toPath(),
+            victim.toPath(),
+        )
+
+        val report = AgentHomeMigration.migrate(rootfs, "codex")
+
+        assertTrue(report.isClean)
+        assertEquals("keep", File(victim, "keep.txt").readText())
+        assertEquals("outside", outside.readText())
+        val installed = File(rootfs, "root/agents/codex/default/.codex/linked")
+        assertTrue(Files.isSymbolicLink(installed.toPath()))
+        assertEquals(outside.toPath(), Files.readSymbolicLink(installed.toPath()))
     }
 
     @Test

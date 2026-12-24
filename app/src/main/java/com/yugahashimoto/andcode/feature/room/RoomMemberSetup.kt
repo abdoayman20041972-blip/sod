@@ -238,8 +238,10 @@ fun configDirRefFor(
  */
 fun isProfileIsolated(profile: AccountProfileEntity): Boolean =
     AgentPaths.isIsolatedRef(profile.toolId, profile.configDirRef) &&
-        AgentPaths.accountIdOf(profile.toolId, profile.configDirRef) ==
-        AgentPaths.sanitizeAccountId(profile.id)
+        // The id itself must already be the sanitized form: two ids that
+        // only collide after sanitizing would share one account home.
+        profile.id == AgentPaths.sanitizeAccountId(profile.id) &&
+        AgentPaths.accountIdOf(profile.toolId, profile.configDirRef) == profile.id
 
 /**
  * Other saved descriptors that claim to be a different account of [toolId]

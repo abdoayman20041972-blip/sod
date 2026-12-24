@@ -382,8 +382,8 @@ class AndCodeApplication : Application() {
             reports.filter { !it.isClean }.forEach { report ->
                 Log.e(
                     "AgentHomeMigration",
-                    "home migration failed for ${report.toolId}: ${report.failed}; " +
-                        "legacy copies kept for recovery",
+                    "home migration failed for ${report.toolId}: failed=${report.failed} " +
+                        "conflicts=${report.conflicts}; legacy copies kept for recovery",
                 )
             }
         }.onFailure { error ->

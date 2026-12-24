@@ -233,6 +233,13 @@ object AgentPaths {
         val normalized = path.replace('\\', '/').trimEnd('/')
         val segments = normalized.split('/').filter { it.isNotEmpty() && it != "." }
         if (segments.any { it == ".." }) return true
+        // Migration leftovers hold credential copies too, wherever they sit.
+        if (segments.any {
+                it.startsWith(".migration-backup-") || it.startsWith(".migration-staging-")
+            }
+        ) {
+            return true
+        }
         // Any isolated home: .../root/agents/<tool>/<account>/...
         val agentsIndex = segments.windowed(2).indexOfFirst { it == listOf("root", "agents") }
         if (agentsIndex >= 0 && segments.size > agentsIndex + 2) return true

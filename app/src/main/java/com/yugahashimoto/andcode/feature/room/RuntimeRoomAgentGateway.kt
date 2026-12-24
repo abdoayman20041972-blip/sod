@@ -404,8 +404,13 @@ class RuntimeRoomAgentGateway(
                     val expected =
                         if (profile.configDirRef == "current") {
                             AgentPaths.DEFAULT_ACCOUNT
+                        } else if (profile.id == AgentPaths.sanitizeAccountId(profile.id)) {
+                            // Strict: an id that only matches after
+                            // sanitizing could collide with another
+                            // profile's home and run that account.
+                            profile.id
                         } else {
-                            AgentPaths.sanitizeAccountId(profile.id)
+                            null
                         }
                     resolved == expected
                 }
@@ -416,8 +421,19 @@ class RuntimeRoomAgentGateway(
                         else -> "its account profile names no isolated ${member.toolId} home of its own"
                     },
                 )
-        if (AgentAccountStore.setActive(member.toolId, accountId)) {
-            target.disconnect()
+        val switching = AgentAccountStore.activeAccount(member.toolId) != accountId
+        if (switching) {
+            // Stop the previous account's process and wait for it: an
+            // async disconnect could let connect() reuse the old server
+            // (and its HOME) for this member's turn.
+            val stopped = runCatching { target.disconnectAwait() }
+            if (stopped.isFailure) {
+                return reject("the previous ${member.toolId} account process could not be stopped")
+            }
+            val recorded = runCatching { AgentAccountStore.setActive(member.toolId, accountId) }
+            if (recorded.isFailure) {
+                return reject("the account switch could not be recorded")
+            }
             audit(
                 RoomAuditType.ACCOUNT_SWITCHED,
                 member,
