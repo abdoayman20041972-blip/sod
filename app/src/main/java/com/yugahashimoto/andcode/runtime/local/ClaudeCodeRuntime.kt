@@ -69,7 +69,7 @@ class ClaudeCodeRuntime(
     private val messageStore = ClaudeMessageStore(File(runtimeDirectory, "claude-messages.json"), json)
     internal var transcriptStore =
         ClaudeTranscriptStore(
-            claudeHomeDir = File(runtimeDirectory, "$ACTIVE_ROOTFS/root/.claude"),
+            claudeHomeDir = File(runtimeDirectory, "$ACTIVE_ROOTFS/" + AgentPaths.activeRelative("claude-code", ".claude")),
             json = json,
         )
     internal val permissionBridge =
@@ -166,7 +166,7 @@ class ClaudeCodeRuntime(
         val workspaceRoot = File(runtimeDirectory, "workspace")
         val project = directory.removePrefix("/workspace").trim('/')
         return listOfNotNull(
-            File(rootfs, "root/.claude"),
+            File(rootfs, AgentPaths.activeRelative("claude-code", ".claude")),
             File(if (project.isEmpty()) workspaceRoot else File(workspaceRoot, project), ".claude"),
         ).filter(File::isDirectory)
     }
@@ -187,7 +187,12 @@ class ClaudeCodeRuntime(
      * Claude Code's login inside the guest home. Its last-modified time identifies the credentials
      * a cached model list was fetched under, so a sign-in from the terminal also invalidates it.
      */
-    private val credentialsFile = File(runtimeDirectory, "$ACTIVE_ROOTFS/root/.claude/.credentials.json")
+    private val credentialsFile: File
+        get() =
+            File(
+                runtimeDirectory,
+                "$ACTIVE_ROOTFS/" + AgentPaths.activeRelative("claude-code", ".claude/.credentials.json"),
+            )
     private val modelCatalog =
         ClaudeModelCatalog(
             file = File(runtimeDirectory, "claude-models.json"),
@@ -435,6 +440,17 @@ class ClaudeCodeRuntime(
     fun stopAll() {
         sessions.keys.toList().forEach(::stop)
         auth.cancel()
+        // Phase 8: an account switch disconnects the target; re-point transcript
+        // discovery at the newly active account home for the next connect.
+        transcriptStore =
+            ClaudeTranscriptStore(
+                claudeHomeDir =
+                    File(
+                        runtimeDirectory,
+                        "$ACTIVE_ROOTFS/" + AgentPaths.activeRelative("claude-code", ".claude"),
+                    ),
+                json = json,
+            )
     }
 
     /**

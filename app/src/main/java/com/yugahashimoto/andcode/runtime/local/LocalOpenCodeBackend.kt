@@ -124,10 +124,11 @@ class LocalOpenCodeBackend(
 
     override suspend fun pathInfo(directory: String?): OpenCodePathInfo {
         val worktree = LocalOpenCodeAcpRuntime.normalizeGuestCwd(directory)
+        val home = AgentPaths.guestHome("opencode", AgentAccountStore.activeAccount("opencode"))
         return OpenCodePathInfo(
-            home = "/root",
-            state = "/root/.local/state",
-            config = "/root/.config/opencode",
+            home = home,
+            state = "$home/.local/state",
+            config = "$home/.config/opencode",
             worktree = worktree,
             directory = worktree,
         )

@@ -167,6 +167,7 @@ class ProjectActionRunner(
             suiteEnvironment = runtime.commandSuite.environment(),
             prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
             githubToken = githubToken(),
+            toolId = "shell",
         ) + mapOf("LANG" to "C.UTF-8")
 
     companion object {

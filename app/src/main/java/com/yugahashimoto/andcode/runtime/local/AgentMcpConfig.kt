@@ -308,11 +308,13 @@ class AgentMcpConfig(
         val BUILT_IN = setOf("and-code-android", "and-code-browser", "and-code-schedule", "and-code-settings")
 
         private val NAME_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
-        private val CONFIG_PATH =
-            mapOf(
-                OPENCODE to "root/.config/opencode/opencode.json",
-                CLAUDE to "root/.claude.json",
-                ANTIGRAVITY to "root/.gemini/config/mcp_config.json",
-            )
+        // Phase 8: each tool's MCP config lives in its active account home.
+        private val CONFIG_PATH: Map<String, String>
+            get() =
+                mapOf(
+                    OPENCODE to AgentPaths.activeRelative("opencode", ".config/opencode/opencode.json"),
+                    CLAUDE to AgentPaths.activeRelative("claude-code", ".claude.json"),
+                    ANTIGRAVITY to AgentPaths.activeRelative("antigravity", ".gemini/config/mcp_config.json"),
+                )
     }
 }

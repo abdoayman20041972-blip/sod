@@ -8,14 +8,16 @@ import java.security.MessageDigest
 
 internal const val AND_CODE_AGENT_CONTEXT_ASSET = "and-code-agent-context.md"
 
-private const val RUNTIME_CONTEXT_PATH = "root/.config/and-code/agent-context.md"
+private val RUNTIME_CONTEXT_PATH: String
+    get() = AgentPaths.activeRelative("shell", ".config/and-code/agent-context.md")
 
 /**
  * Records the hash of what AndCode itself last wrote to each path in [AGENT_CONTEXT_PATHS], so a
  * later run can tell "still what we wrote" apart from "the user edited this since". One line per
  * entry, `<relativePath>\t<sha256>`.
  */
-private const val WRITTEN_HASHES_PATH = "root/.config/and-code/agent-context-written.tsv"
+private val WRITTEN_HASHES_PATH: String
+    get() = AgentPaths.activeRelative("shell", ".config/and-code/agent-context-written.tsv")
 
 /**
  * Size past which the sidecar is ignored rather than read. A legitimate one holds a line per
@@ -25,14 +27,17 @@ private const val WRITTEN_HASHES_PATH = "root/.config/and-code/agent-context-wri
  */
 private const val MAX_WRITTEN_HASHES_BYTES = 64L * 1024
 
-private val AGENT_CONTEXT_PATHS =
-    listOf(
-        "root/.config/opencode/and-code-context.md",
-        "root/.claude/CLAUDE.md",
-        "root/.gemini/GEMINI.md",
-        // Codex reads AGENTS.md from its home (CODEX_HOME, /root/.codex here) as global guidance.
-        "root/.codex/AGENTS.md",
-    )
+// Phase 8: context files go into each tool's active account home, and name
+// no credential locations.
+private val AGENT_CONTEXT_PATHS: List<String>
+    get() =
+        listOf(
+            AgentPaths.activeRelative("opencode", ".config/opencode/and-code-context.md"),
+            AgentPaths.activeRelative("claude-code", ".claude/CLAUDE.md"),
+            AgentPaths.activeRelative("antigravity", ".gemini/GEMINI.md"),
+            // Codex reads AGENTS.md from CODEX_HOME as global guidance.
+            AgentPaths.activeRelative("codex", ".codex/AGENTS.md"),
+        )
 
 internal fun ensureAndCodeAgentContext(
     rootfs: File,

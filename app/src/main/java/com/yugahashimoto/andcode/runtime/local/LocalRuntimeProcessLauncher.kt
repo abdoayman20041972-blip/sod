@@ -322,23 +322,25 @@ internal fun localRuntimeEnvironment(
     prootTmp: File,
     githubToken: String? = null,
     meteredNetwork: Boolean = false,
+    toolId: String = "opencode",
+    accountId: String? = null,
 ): Map<String, String> =
     buildMap {
-        putAll(suiteEnvironment)
+        // Phase 8: API keys never ride into a member environment by default;
+        // the ordinary account sign-in in the isolated HOME is the auth route.
+        putAll(AgentPaths.stripApiKeys(suiteEnvironment))
         put("PROOT_TMP_DIR", prootTmp.absolutePath)
-        put("HOME", "/root")
+        // Phase 8: isolated HOME per (tool, account) - see AgentPaths for the
+        // honest limit (partial isolation, one Android UID, not a boundary).
+        putAll(AgentPaths.environment(toolId, accountId ?: AgentAccountStore.activeAccount(toolId)))
         put("USER", "root")
         put("LOGNAME", "root")
         put("SHELL", "/bin/bash")
         put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin")
         put("JAVA_HOME", "/usr/lib/jvm/java-17-openjdk")
         put("TMPDIR", "/tmp")
-        put("XDG_CONFIG_HOME", "/root/.config")
-        put("XDG_CACHE_HOME", "/root/.cache")
-        put("XDG_DATA_HOME", "/root/.local/share")
-        put("XDG_STATE_HOME", "/root/.local/state")
-        put("OPENCODE_CONFIG_DIR", "/root/.config/opencode")
-        put("OPENCODE_CONFIG_CONTENT", AND_CODE_OPENCODE_CONFIG_CONTENT)
+        put("GIT_CONFIG_GLOBAL", AgentPaths.guestHome("shell") + "/.gitconfig")
+        put("OPENCODE_CONFIG_CONTENT", openCodeConfigContent(accountId))
         put("OPENCODE_DISABLE_AUTOUPDATE", "true")
         // OpenCode 2.x ships its todowrite tool behind an opt-in flag; 1.x had it on and the chat's
         // todo panel is built on it. 1.x ignores the variable.
@@ -358,6 +360,9 @@ internal fun localRuntimeEnvironment(
  * The instruction files OpenCode is launched with: the AndCode environment blurb, and the
  * system-prompt preset the user selected (see [applyOpenCodeSystemPrompt]).
  */
-private const val AND_CODE_OPENCODE_CONFIG_CONTENT =
-    "{\"instructions\":[\"/root/.config/opencode/and-code-context.md\"," +
-        "\"/root/.config/opencode/and-code-system-prompt.md\"]}"
+private fun openCodeConfigContent(accountId: String?): String {
+    val configDir = AgentPaths.guestHome("opencode", accountId ?: AgentAccountStore.activeAccount("opencode")) +
+        "/.config/opencode"
+    return "{\"instructions\":[\"$configDir/and-code-context.md\"," +
+        "\"$configDir/and-code-system-prompt.md\"]}"
+}

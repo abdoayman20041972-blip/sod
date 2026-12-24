@@ -1197,9 +1197,9 @@ class LocalOpenCodeAcpRuntime(
         val roots =
             buildList {
                 installedRuntimeProvider()?.rootfs?.let { rootfs ->
-                    add(File(rootfs, "root/.config/opencode"))
+                    add(File(rootfs, AgentPaths.activeRelative("opencode", ".config/opencode")))
                     add(File(rootfs, "root/.agents"))
-                    add(File(rootfs, "root/.claude"))
+                    add(File(rootfs, AgentPaths.activeRelative("claude-code", ".claude")))
                 }
                 val workspaceHost = File(runtimeDirectory, "workspace")
                 add(File(workspaceHost, ".opencode"))
@@ -2082,8 +2082,10 @@ class LocalOpenCodeAcpRuntime(
         const val WORKSPACE_ROOT = "/workspace"
         private const val MAX_SESSION_PAGES = 20
         private const val ABORT_SETTLE_TIMEOUT_MS = 1_500L
-        private const val OPENCODE_CONFIG_PATH = "root/.config/opencode/opencode.json"
-        private const val OPENCODE_AUTH_PATH = "root/.local/share/opencode/auth.json"
+        private val OPENCODE_CONFIG_PATH: String
+            get() = AgentPaths.activeRelative("opencode", ".config/opencode/opencode.json")
+        private val OPENCODE_AUTH_PATH: String
+            get() = AgentPaths.activeRelative("opencode", ".local/share/opencode/auth.json")
         private const val KEY_TYPE = "type"
         private const val KEY_TEXT = "text"
         private const val KEY_MODEL = "model"

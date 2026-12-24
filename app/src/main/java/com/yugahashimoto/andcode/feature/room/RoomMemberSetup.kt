@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.feature.room
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
+import com.yugahashimoto.andcode.runtime.local.AgentPaths
 
 /*
  * Phase 5e member setup: the pure decisions behind the member wizard, kept free
@@ -213,17 +214,29 @@ const val CONFIG_DIR_CURRENT = "current"
 /** Config reference of a manual member: no sign-in inside the app at all. */
 const val CONFIG_DIR_MANUAL = "manual"
 
-/** The config reference a new profile for [toolId] is saved with. */
-fun configDirRefFor(toolId: String): String = if (RoomTools.isManual(toolId)) CONFIG_DIR_MANUAL else CONFIG_DIR_CURRENT
+/**
+ * The config reference a new profile for [toolId] is saved with. Phase 8:
+ * every new official profile gets its own isolated HOME keyed by the profile
+ * id, so two accounts of the same tool are two sign-ins the owner switches
+ * between manually — never an automatic rotation.
+ */
+fun configDirRefFor(
+    toolId: String,
+    profileId: String,
+): String =
+    if (RoomTools.isManual(toolId)) {
+        CONFIG_DIR_MANUAL
+    } else {
+        AgentPaths.configDirRef(toolId, profileId)
+    }
 
 /**
- * True only when the profile names its own isolated config directory. Until
- * HOME isolation lands every official profile is [CONFIG_DIR_CURRENT] — the
- * tool's one current sign-in slot — and the UI must label it not isolated
- * rather than imply separate accounts.
+ * True only when the profile names its own isolated HOME (Phase 8). A legacy
+ * [CONFIG_DIR_CURRENT] profile names the migrated default-account home: it is
+ * isolated from other tools, but every legacy profile of the same tool is
+ * still the same sign-in, and the UI must say so.
  */
-fun isProfileIsolated(profile: AccountProfileEntity): Boolean =
-    profile.configDirRef != CONFIG_DIR_CURRENT && profile.configDirRef != CONFIG_DIR_MANUAL
+fun isProfileIsolated(profile: AccountProfileEntity): Boolean = AgentPaths.isIsolatedRef(profile.configDirRef)
 
 /**
  * Other saved descriptors that claim to be a different account of [toolId]

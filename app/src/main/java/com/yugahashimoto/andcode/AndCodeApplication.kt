@@ -71,6 +71,8 @@ import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
+import com.yugahashimoto.andcode.runtime.local.AgentHomeMigration
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
 import com.yugahashimoto.andcode.runtime.local.AndroidClaudeMessages
 import com.yugahashimoto.andcode.runtime.local.AndroidCodexMessages
@@ -362,6 +364,18 @@ class AndCodeApplication : Application() {
         // The registry is read when a search runs, by which time it is set.
         messageSearch = MessageSearchRepository(targets = { runtimeRegistry.targets.value })
         val runtimeDirectory = File(filesDir, "runtime")
+        // Phase 8: restore the owner's manual per-tool account picks, then move
+        // any pre-phase-8 sign-in out of the shared /root home into each tool's
+        // isolated default-account home. Synchronous and before any agent
+        // process or provisioning touches those paths; idempotent after the
+        // first run. Partial isolation only (one Android UID) - see AgentPaths.
+        AgentAccountStore.init(File(filesDir, "agent-accounts.txt"))
+        runCatching {
+            val sharedRootfs = File(runtimeDirectory, "environment/rootfs")
+            if (sharedRootfs.isDirectory) AgentHomeMigration.migrateSharedRootfs(sharedRootfs)
+            val antigravityRootfs = File(runtimeDirectory, "environment/antigravity-rootfs")
+            if (antigravityRootfs.isDirectory) AgentHomeMigration.migrate(antigravityRootfs, "antigravity")
+        }
         val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
         val accessCoordinator = LocalRuntimeAccessCoordinator()
         val installer =

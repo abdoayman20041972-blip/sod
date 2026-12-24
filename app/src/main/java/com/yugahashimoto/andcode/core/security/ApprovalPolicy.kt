@@ -173,6 +173,8 @@ object ApprovalPolicy {
             "/.claude/",
             "/.codex/",
             "/.gemini/",
+            // Phase 8 isolated agent homes: touching any account home is sensitive.
+            "/root/agents/",
             "gh_token",
             "github_token",
             "opencode_github_token",
@@ -205,7 +207,7 @@ object ApprovalPolicy {
             // Reading or exfiltrating credentials.
             Regex(
                 """\b(cat|cp|mv|tar|zip|curl|wget|nc|scp|base64|xxd|openssl)\b[^|;&]*""" +
-                    """(\.git-credentials|\.credentials\.json|auth\.json|antigravity-oauth-token|/\.claude/|/\.codex/|/\.gemini/)""",
+                    """(\.git-credentials|\.credentials\.json|auth\.json|antigravity-oauth-token|/\.claude/|/\.codex/|/\.gemini/|/root/agents/)""",
             ),
             Regex("""\b(echo|printf|printenv|env)\b[^|;&]*\$\{?(gh_token|github_token|opencode_github_token)\b"""),
             Regex("""\$\{?(gh_token|github_token|opencode_github_token)\}?[^|;&]*\|\s*(curl|wget|nc|ncat)\b"""),

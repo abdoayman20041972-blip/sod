@@ -18,6 +18,8 @@ import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
+import com.yugahashimoto.andcode.runtime.local.AgentPaths
 import com.yugahashimoto.andcode.runtime.local.AntigravityPermissionMode
 import com.yugahashimoto.andcode.runtime.local.AntigravityTarget
 import com.yugahashimoto.andcode.runtime.local.ClaudeCodeTarget
@@ -50,9 +52,13 @@ import java.util.UUID
  * - The target must be the member tool's LOCAL runtime. A remote server is never
  *   substituted: the member's account and workspace live on this device.
  * - No token is ever read or held here. Provider auth stays inside each tool's own
- *   store, in the account's own sign-in. The room passes no API key; note the shared
- *   tool processes mean per-member environment stripping is not possible yet — that
- *   needs the isolated-HOME phase, and the UI must not claim otherwise.
+ *   store, in the account's own sign-in. The room passes no API key. Phase 8:
+ *   each member's account profile names an isolated HOME; before a turn the
+ *   gateway activates that account manually (the owner's pick, recorded in
+ *   the audit log) and restarts the tool process when the pick changed, so
+ *   the turn runs under that account's HOME with API keys stripped. Nothing
+ *   rotates automatically on quota or failure. Isolation is partial — one
+ *   Android UID — and the UI states that limit.
  * - A fixed-provider tool (Codex/Antigravity/Claude Code) only ever receives its own
  *   provider id, so the model the room shows is the model that runs; a mismatched
  *   provider is rejected before sending, never silently ignored by the tool.
@@ -361,6 +367,32 @@ class RuntimeRoomAgentGateway(
         return Preparation.Ready(member.copy(providerId = pick.first, modelId = pick.second))
     }
 
+    /**
+     * Phase 8 manual account switch: activates the account home [member]'s
+     * profile names before the tool connects. The room is sequential
+     * (single writer), so switching the tool's active account between turns
+     * cannot race another member of the same tool. A changed pick restarts
+     * the tool process — a live process keeps the HOME it launched with.
+     * The switch is the owner's recorded pick, never an automatic rotation:
+     * quota exhaustion or failure never triggers it.
+     */
+    private suspend fun activateMemberAccount(
+        member: RoomMember,
+        target: RuntimeTarget,
+    ) {
+        val profile = repository.accountProfile(member.accountProfileId) ?: return
+        val accountId = AgentPaths.accountIdOf(member.toolId, profile.configDirRef) ?: return
+        if (AgentAccountStore.setActive(member.toolId, accountId)) {
+            target.disconnect()
+            audit(
+                RoomAuditType.ACCOUNT_SWITCHED,
+                member,
+                actorKind = "USER",
+                detail = "account:$accountId",
+            )
+        }
+    }
+
     /** The connected local target for [member]'s tool, or why it cannot reach it. */
     private suspend fun connectLocalTarget(member: RoomMember): Preparation<RuntimeTarget> {
         val agent = LocalAgent.fromId(member.toolId)
@@ -375,6 +407,7 @@ class RuntimeRoomAgentGateway(
         ensureLocalRuntime()?.let { reason ->
             return Preparation.Rejected(RoomTurnResult.Failure("Local runtime is not ready: $reason"))
         }
+        activateMemberAccount(member, target)
         target.connect().onFailure { error ->
             return Preparation.Rejected(
                 RoomTurnResult.Failure(

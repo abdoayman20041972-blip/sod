@@ -89,7 +89,7 @@ class CustomProviderStore(
      */
     @Synchronized
     fun syncToRuntime(rootfs: File): File {
-        val configFile = File(rootfs, "root/.config/opencode/opencode.json")
+        val configFile = File(rootfs, AgentPaths.activeRelative("opencode", ".config/opencode/opencode.json"))
         val existingRoot = readExistingPayload(configFile)
         val providers = (existingRoot["provider"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
 

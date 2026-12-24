@@ -474,7 +474,8 @@ class AntigravityAuthCoordinator(
         const val NOT_LOGGED_IN = "not logged into Antigravity"
 
         /** Where the official CLI keeps its token inside the guest `$HOME`. */
-        const val GUEST_TOKEN_PATH = "root/.gemini/antigravity-cli/antigravity-oauth-token"
+        val GUEST_TOKEN_PATH: String
+            get() = AgentPaths.activeRelative("antigravity", ".gemini/antigravity-cli/antigravity-oauth-token")
     }
 }
 

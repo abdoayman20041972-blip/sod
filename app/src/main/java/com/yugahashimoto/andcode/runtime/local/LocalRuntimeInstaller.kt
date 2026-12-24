@@ -685,17 +685,17 @@ class LocalRuntimeInstaller(
         bin: String,
         timeoutMillis: Int,
     ) {
-        mergeJsonConfig(File(rootfs, "root/.config/opencode/opencode.json")) { root ->
+        mergeJsonConfig(File(rootfs, AgentPaths.activeRelative("opencode", ".config/opencode/opencode.json"))) { root ->
             val mcp = root.optJSONObject("mcp") ?: JSONObject()
             mcp.put(name, builtInMcpEntry("opencode", bin, timeoutMillis))
             root.put("mcp", mcp)
         }
-        mergeJsonConfig(File(rootfs, "root/.claude.json")) { root ->
+        mergeJsonConfig(File(rootfs, AgentPaths.activeRelative("claude-code", ".claude.json"))) { root ->
             val servers = root.optJSONObject("mcpServers") ?: JSONObject()
             servers.put(name, builtInMcpEntry("claude", bin, timeoutMillis))
             root.put("mcpServers", servers)
         }
-        mergeJsonConfig(File(rootfs, "root/.gemini/config/mcp_config.json")) { root ->
+        mergeJsonConfig(File(rootfs, AgentPaths.activeRelative("antigravity", ".gemini/config/mcp_config.json"))) { root ->
             val servers = root.optJSONObject("mcpServers") ?: JSONObject()
             servers.put(name, builtInMcpEntry("antigravity", bin, timeoutMillis))
             root.put("mcpServers", servers)
@@ -877,13 +877,13 @@ internal fun configureBaseRootfsLayout(
     File(rootfs, "etc/profile.d/android-code.sh").apply {
         parentFile?.mkdirs()
         writeText(
-            "export HOME=/root\n" +
+            "export HOME=" + AgentPaths.guestHome("shell") + "\n" +
                 "export TMPDIR=/tmp\n" +
                 "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin\n" +
                 "export JAVA_HOME=/usr/lib/jvm/java-17-openjdk\n" +
-                "export OPENCODE_CONFIG_DIR=/root/.config/opencode\n",
+                "export OPENCODE_CONFIG_DIR=" + AgentPaths.guestHome("opencode") + "/.config/opencode\n",
         )
     }
-    File(rootfs, "root/.config/opencode").mkdirs()
-    File(rootfs, "root/.local/share/opencode").mkdirs()
+    File(rootfs, AgentPaths.relativeCredentialPath("opencode", null, ".config/opencode")).mkdirs()
+    File(rootfs, AgentPaths.relativeCredentialPath("opencode", null, ".local/share/opencode")).mkdirs()
 }
