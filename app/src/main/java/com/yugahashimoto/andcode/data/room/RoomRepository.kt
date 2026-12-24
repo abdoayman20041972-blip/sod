@@ -28,9 +28,9 @@ class RoomRepository(
     /** Append-only audit trail and approval-record reads (5f). */
     val audit: RoomAuditStore = RoomAuditStore(dao, clock, knownSecrets)
 
-    private fun report(text: String) = report(text, knownSecrets())
+    private fun report(text: String) = SecretRedaction.redactWithReport(text, knownSecrets())
 
-    private fun scrub(text: String): String = scrub(text, knownSecrets())
+    private fun scrub(text: String): String = SecretRedaction.redact(text, knownSecrets())
 
     fun observeRooms(): Flow<List<RoomEntity>> = dao.observeRooms()
 
