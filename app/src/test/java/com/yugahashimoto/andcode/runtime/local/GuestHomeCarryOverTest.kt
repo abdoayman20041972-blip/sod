@@ -175,13 +175,16 @@ class GuestHomeCarryOverTest {
         val oldRootfs = newRootfs("old-linked-destination")
         val newRootfs = newRootfs("new-linked-destination")
         val outside = temporaryFolder.newFolder("outside-home")
-        createSymlink(newRootfs.resolve("root/.gemini"), outside.toPath())
+        // The token lives under the isolated antigravity home now, so the link a carry could write
+        // through is the token's own directory, not the pre-isolation `~/.gemini`.
+        val linkedDirectory = AntigravityAuthCoordinator.GUEST_TOKEN_PATH.substringBeforeLast('/')
+        createSymlink(newRootfs.resolve(linkedDirectory), outside.toPath())
         writeGuestBytes(oldRootfs, AntigravityAuthCoordinator.GUEST_TOKEN_PATH, "token".toByteArray())
         writeGuestText(oldRootfs, "root/.config/keep.txt", "keep")
 
         val failures = carryOverGuestHome(oldRootfs, newRootfs)
 
-        assertTrue(failures.contains("root/.gemini"))
+        assertTrue(failures.contains(linkedDirectory))
         assertTrue(outside.listFiles().orEmpty().isEmpty())
         assertFalse(newRootfs.resolve(AntigravityAuthCoordinator.GUEST_TOKEN_PATH).exists())
         assertEquals("keep", newRootfs.resolve("root/.config/keep.txt").readText())
