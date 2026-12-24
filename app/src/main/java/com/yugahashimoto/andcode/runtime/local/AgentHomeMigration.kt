@@ -119,8 +119,8 @@ object AgentHomeMigration {
             val marker = File(home, MARKER_NAME)
             if (Files.isSymbolicLink(marker.toPath())) marker.delete()
             marker.writeText(toolId)
-            syncFile(marker)
-            syncDir(home)
+            MigrationTree.syncFile(marker)
+            MigrationTree.syncDir(home)
         }
     }
 
@@ -153,22 +153,22 @@ object AgentHomeMigration {
         val entry = Entry(legacy, destination, staging, journal, homeRelative, backups)
         return runCatching {
             when {
-                legacy.lexists() && destination.lexists() && installed ->
+                MigrationTree.lexists(legacy) && MigrationTree.lexists(destination) && installed ->
                     finishInstalled(entry)
-                legacy.lexists() && destination.lexists() && journalled &&
-                    isSubset(legacy, destination) ->
+                MigrationTree.lexists(legacy) && MigrationTree.lexists(destination) && journalled &&
+                    MigrationTree.isSubset(legacy, destination) ->
                     // Crash while deleting the source after a verified
                     // install: the destination is complete, the source is
                     // the partial remainder. Clean up, never reinstall.
                     finishInstalled(entry)
-                legacy.lexists() && destination.lexists() && !journalled ->
+                MigrationTree.lexists(legacy) && MigrationTree.lexists(destination) && !journalled ->
                     // A real pre-existing isolated home wins.
                     EntryResult(Outcome.SKIPPED, cleanupBackups(entry))
-                legacy.lexists() -> installFrom(entry, legacy)
-                destination.lexists() -> recoverDestination(entry, journalled, installed)
+                MigrationTree.lexists(legacy) -> installFrom(entry, legacy)
+                MigrationTree.lexists(destination) -> recoverDestination(entry, journalled, installed)
                 backups.isNotEmpty() -> installFromBackups(entry)
                 else -> {
-                    deleteTree(staging)
+                    MigrationTree.deleteTree(staging)
                     if (journalled || installed) clearJournal(journal)
                     EntryResult(Outcome.NONE)
                 }
@@ -187,9 +187,9 @@ object AgentHomeMigration {
 
     /** Destination already verified complete: remove the source remainder. */
     private fun finishInstalled(entry: Entry): EntryResult {
-        check(deleteTree(entry.legacy)) { "could not remove migrated source remainder" }
-        entry.legacy.parentFile?.let(::syncDir)
-        deleteTree(entry.staging)
+        check(MigrationTree.deleteTree(entry.legacy)) { "could not remove migrated source remainder" }
+        entry.legacy.parentFile?.let(MigrationTree::syncDir)
+        MigrationTree.deleteTree(entry.staging)
         clearJournal(entry.journal)
         return EntryResult(Outcome.MOVED, cleanupBackups(entry))
     }
@@ -205,7 +205,7 @@ object AgentHomeMigration {
     /** No legacy, no destination: backups are the only copies left. */
     private fun installFromBackups(entry: Entry): EntryResult {
         val first = entry.backups.first()
-        if (entry.backups.any { !sameContent(it, first) }) {
+        if (entry.backups.any { !MigrationTree.sameContent(it, first) }) {
             // Backups disagree and nothing proves which is newest: keep
             // every copy and report the conflict instead of guessing.
             return EntryResult(Outcome.NONE, conflict = true)
@@ -224,16 +224,16 @@ object AgentHomeMigration {
         journalled: Boolean,
         installed: Boolean,
     ): EntryResult {
-        val disagreeing = entry.backups.filter { !sameContent(it, entry.destination) }
+        val disagreeing = entry.backups.filter { !MigrationTree.sameContent(it, entry.destination) }
         val result =
             when {
                 disagreeing.isEmpty() -> EntryResult(Outcome.NONE, cleanupBackups(entry))
                 !journalled -> EntryResult(Outcome.NONE, conflict = true)
-                disagreeing.any { !sameContent(it, disagreeing.first()) } ->
+                disagreeing.any { !MigrationTree.sameContent(it, disagreeing.first()) } ->
                     EntryResult(Outcome.NONE, conflict = true)
                 else -> installFrom(entry, disagreeing.first())
             }
-        deleteTree(entry.staging)
+        MigrationTree.deleteTree(entry.staging)
         if (journalled || installed) clearJournal(entry.journal)
         return result
     }
@@ -255,32 +255,32 @@ object AgentHomeMigration {
         journal: File,
         homeRelative: String,
     ) {
-        check(deleteTree(staging)) { "could not clear staging" }
+        check(MigrationTree.deleteTree(staging)) { "could not clear staging" }
         staging.parentFile?.mkdirs()
-        copyEntry(source, staging)
-        check(sameContent(source, staging)) { "staging copy differs from source" }
-        syncTree(staging)
+        MigrationTree.copyEntry(source, staging)
+        check(MigrationTree.sameContent(source, staging)) { "staging copy differs from source" }
+        MigrationTree.syncTree(staging)
         writeJournal(journal, homeRelative)
         destination.parentFile?.mkdirs()
-        if (destination.lexists()) {
+        if (MigrationTree.lexists(destination)) {
             // Journalled partial from a crashed install: the verified
             // staging tree and the intact source make replacing it safe.
-            check(deleteTree(destination)) { "could not clear partial destination" }
+            check(MigrationTree.deleteTree(destination)) { "could not clear partial destination" }
         }
         if (!staging.renameTo(destination)) {
-            copyEntry(staging, destination)
-            check(sameContent(source, destination)) { "installed copy differs from source" }
-            syncTree(destination)
-            check(deleteTree(staging)) { "could not clear staging after copy" }
+            MigrationTree.copyEntry(staging, destination)
+            check(MigrationTree.sameContent(source, destination)) { "installed copy differs from source" }
+            MigrationTree.syncTree(destination)
+            check(MigrationTree.deleteTree(staging)) { "could not clear staging after copy" }
         }
-        check(sameContent(source, destination)) { "destination differs from source after install" }
-        destination.parentFile?.let(::syncDir)
+        check(MigrationTree.sameContent(source, destination)) { "destination differs from source after install" }
+        destination.parentFile?.let(MigrationTree::syncDir)
         // Destination verified complete and durable: record that before
         // deleting the source, so a crash mid-deletion cannot reinstall
         // a partial source over it.
         writeJournal(journal, "installed:$homeRelative")
-        check(deleteTree(source)) { "could not remove source after verified install" }
-        source.parentFile?.let(::syncDir)
+        check(MigrationTree.deleteTree(source)) { "could not remove source after verified install" }
+        source.parentFile?.let(MigrationTree::syncDir)
         clearJournal(journal)
     }
 
@@ -301,13 +301,13 @@ object AgentHomeMigration {
         if (Files.isSymbolicLink(journal.toPath())) journal.delete()
         journal.parentFile?.mkdirs()
         journal.writeText(state)
-        syncFile(journal)
-        journal.parentFile?.let(::syncDir)
+        MigrationTree.syncFile(journal)
+        journal.parentFile?.let(MigrationTree::syncDir)
     }
 
     private fun clearJournal(journal: File) {
-        if (journal.lexists()) journal.delete()
-        journal.parentFile?.let(::syncDir)
+        if (MigrationTree.lexists(journal)) journal.delete()
+        journal.parentFile?.let(MigrationTree::syncDir)
     }
 
     /** Backup entries left by a crashed run of this or the previous scheme. */
@@ -324,7 +324,7 @@ object AgentHomeMigration {
                     prefixes.any { dir.name.startsWith(it) }
             }
             .map { File(it, homeRelative) }
-            .filter { it.lexists() && !hasSymlinkedParent(it.parentFile?.parentFile ?: root, it) }
+            .filter { MigrationTree.lexists(it) && !hasSymlinkedParent(it.parentFile?.parentFile ?: root, it) }
             .sortedBy { it.path }
     }
 
@@ -335,25 +335,27 @@ object AgentHomeMigration {
      */
     private fun cleanupBackups(entry: Entry): Boolean {
         entry.backups.forEach { backup ->
-            if (!backup.lexists() ||
-                (entry.destination.lexists() && sameContent(backup, entry.destination))
+            if (!MigrationTree.lexists(backup) ||
+                (MigrationTree.lexists(entry.destination) && MigrationTree.sameContent(backup, entry.destination))
             ) {
-                deleteTree(backup)
+                MigrationTree.deleteTree(backup)
                 removeEmptyBackupParents(backup)
             }
         }
-        return entry.backups.any { it.lexists() }
+        return entry.backups.any { MigrationTree.lexists(it) }
     }
 
     /** Removes now-empty `.migration-backup-*` ancestors of [backup]. */
     private fun removeEmptyBackupParents(backup: File) {
         var parent = backup.parentFile
-        while (parent != null && parent.name.startsWith(".migration-backup-") &&
-            !Files.isSymbolicLink(parent.toPath()) && parent.delete()
-        ) {
+        while (parent != null && isRemovableBackupParent(parent)) {
             parent = parent.parentFile
         }
     }
+
+    private fun isRemovableBackupParent(parent: File): Boolean =
+        parent.name.startsWith(".migration-backup-") &&
+            !Files.isSymbolicLink(parent.toPath()) && parent.delete()
 
     /** True when a component between [base] and [file] (exclusive) is a link. */
     private fun hasSymlinkedParent(
@@ -368,13 +370,16 @@ object AgentHomeMigration {
         }
         return false
     }
+}
 
-    private fun File.lexists(): Boolean = Files.exists(toPath(), LinkOption.NOFOLLOW_LINKS)
+/** Tree copy/compare/delete/fsync helpers that never follow symlinks. */
+private object MigrationTree {
+    fun lexists(file: File): Boolean = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
 
     /** Deletes a tree without following symlinks: a link deletes as a link. */
-    private fun deleteTree(file: File): Boolean =
+    fun deleteTree(file: File): Boolean =
         when {
-            !file.lexists() -> true
+            !lexists(file) -> true
             Files.isSymbolicLink(file.toPath()) || !file.isDirectory -> file.delete()
             else -> {
                 val childrenGone = file.listFiles().orEmpty().all { deleteTree(it) }
@@ -383,7 +388,7 @@ object AgentHomeMigration {
         }
 
     /** True when every part of [a] is present identically in [b]. */
-    private fun isSubset(
+    fun isSubset(
         a: File,
         b: File,
     ): Boolean =
@@ -398,12 +403,12 @@ object AgentHomeMigration {
         }
 
     /** True when both trees hold the same relative paths with identical bytes. */
-    private fun sameContent(
+    fun sameContent(
         a: File,
         b: File,
     ): Boolean =
         when {
-            !a.lexists() || !b.lexists() -> false
+            !lexists(a) || !lexists(b) -> false
             Files.isSymbolicLink(a.toPath()) || Files.isSymbolicLink(b.toPath()) ->
                 Files.isSymbolicLink(a.toPath()) && Files.isSymbolicLink(b.toPath()) &&
                     Files.readSymbolicLink(a.toPath()) == Files.readSymbolicLink(b.toPath())
@@ -430,7 +435,7 @@ object AgentHomeMigration {
         return md.digest()
     }
 
-    private fun copyEntry(
+    fun copyEntry(
         source: File,
         destination: File,
     ) {
@@ -471,7 +476,7 @@ object AgentHomeMigration {
     }
 
     /** Fsyncs every file and directory so a power loss cannot unwrite it. */
-    private fun syncTree(file: File) {
+    fun syncTree(file: File) {
         when {
             Files.isSymbolicLink(file.toPath()) -> Unit
             file.isDirectory -> {
@@ -482,11 +487,11 @@ object AgentHomeMigration {
         }
     }
 
-    private fun syncFile(file: File) {
+    fun syncFile(file: File) {
         FileChannel.open(file.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
     }
 
-    private fun syncDir(dir: File) {
+    fun syncDir(dir: File) {
         FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
     }
 }

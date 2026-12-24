@@ -232,18 +232,19 @@ object AgentPaths {
     fun isCredentialPath(path: String): Boolean {
         val normalized = path.replace('\\', '/').trimEnd('/')
         val segments = normalized.split('/').filter { it.isNotEmpty() && it != "." }
-        if (segments.any { it == ".." }) return true
-        // Migration leftovers hold credential copies too, wherever they sit.
-        if (segments.any {
-                it.startsWith(".migration-backup-") || it.startsWith(".migration-staging-")
+        // Traversal, and migration leftovers holding credential copies.
+        val suspiciousSegment =
+            segments.any {
+                it == ".." || it.startsWith(".migration-backup-") ||
+                    it.startsWith(".migration-staging-")
             }
-        ) {
-            return true
-        }
+        if (suspiciousSegment) return true
         // Any isolated home: .../root/agents/<tool>/<account>/...
         val agentsIndex = segments.windowed(2).indexOfFirst { it == listOf("root", "agents") }
-        if (agentsIndex >= 0 && segments.size > agentsIndex + 2) return true
-        if (normalized == AGENTS_GUEST_ROOT || normalized == AGENTS_RELATIVE_ROOT) return true
+        val isolatedHome =
+            (agentsIndex >= 0 && segments.size > agentsIndex + 2) ||
+                normalized == AGENTS_GUEST_ROOT || normalized == AGENTS_RELATIVE_ROOT
+        if (isolatedHome) return true
         // Legacy locations directly under the shared /root home.
         val legacyTails =
             OFFICIAL_TOOLS.flatMap { credentialEntries(it).map { (legacy, _) -> legacy } } +
