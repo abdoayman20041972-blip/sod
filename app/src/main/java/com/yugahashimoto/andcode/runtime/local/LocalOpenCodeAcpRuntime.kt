@@ -284,7 +284,21 @@ class LocalOpenCodeAcpRuntime(
         refreshForegroundNeed()
         runCatching { current.client.close() }
         runCatching { current.readerJob.cancel() }
-        runCatching { current.handle.destroy() }
+        // P0: a swallowed destroy exception or a process still alive
+        // after destroy would let the next connect run beside (or
+        // reuse) the previous account's server. Verify death, restore
+        // the handle for a retry, and throw so the switch is rejected.
+        val destroyFailure = runCatching { current.handle.destroy() }.exceptionOrNull()
+        if (destroyFailure != null || current.handle.isAlive) {
+            synchronized(processStateLock) {
+                if (activeProcess == null) activeProcess = current
+            }
+            throw IllegalStateException(
+                "the previous OpenCode process is still alive after destroy; " +
+                    "refusing to run under a substituted account",
+                destroyFailure,
+            )
+        }
         runCatching { ephemeralHttp.resetAuthSession() }
         startedAtMillis = null
     }

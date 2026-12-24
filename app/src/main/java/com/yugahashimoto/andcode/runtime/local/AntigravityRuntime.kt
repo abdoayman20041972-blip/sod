@@ -607,13 +607,28 @@ class AntigravityRuntime(
     }
 
     fun abortAll() {
-        acpBridge.close()
-        processes.keys.toList().forEach { sessionId ->
-            processes.remove(sessionId)?.let { process ->
-                abortTracker.markIntentional(sessionId)
-                if (process.isAlive) terminate(process)
-            }
+        // Synchronous best-effort form; disconnectAwait uses the strict
+        // form below.
+        runCatching { abortAllAwait() }
+    }
+
+    /**
+     * Strict stop for account switching: the ACP bridge process, every
+     * session process, and any sign-in process must be verified dead
+     * (!isAlive), or this throws and the switch is rejected. Processes
+     * that survive stay registered so a retry can stop them.
+     */
+    fun abortAllAwait() {
+        val failures = mutableListOf<Throwable>()
+        runCatching { acpBridge.close() }.onFailure { failures += it }
+        processes.entries.toList().forEach { (sessionId, process) ->
+            abortTracker.markIntentional(sessionId)
+            runCatching { terminate(process) }
+                .onSuccess { processes.remove(sessionId, process) }
+                .onFailure { failures += it }
         }
+        runCatching { authCoordinator.cancelAwait() }.onFailure { failures += it }
+        failures.firstOrNull()?.let { throw it }
     }
 
     suspend fun respond(
@@ -703,7 +718,9 @@ class AntigravityRuntime(
     /** See [killProcessTree] for why a plain `destroy()`/`destroyForcibly()` is not enough. */
     private fun terminate(process: Process) {
         killProcessTree(process)
-        if (process.isAlive) process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+        // P0: waiting 3s and ignoring the result left a live
+        // previous-account process behind. Verify death and throw.
+        ensureProcessDead(process, "Antigravity")
     }
 
     private fun startSubagentTail(part: OpenCodePart) {

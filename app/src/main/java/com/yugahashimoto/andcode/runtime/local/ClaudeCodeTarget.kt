@@ -328,6 +328,11 @@ class ClaudeCodeTarget(
         mutableState.value = RuntimeState.Disconnected
     }
 
+    override suspend fun disconnectAwait() {
+        withContext(Dispatchers.IO) { runtime.stopAllAwait() }
+        mutableState.value = RuntimeState.Disconnected
+    }
+
     override suspend fun health(): OpenCodeHealth =
         withContext(Dispatchers.IO) {
             val version = runtime.version()

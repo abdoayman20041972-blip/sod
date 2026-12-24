@@ -421,7 +421,13 @@ class RuntimeRoomAgentGateway(
                         else -> "its account profile names no isolated ${member.toolId} home of its own"
                     },
                 )
-        val switching = AgentAccountStore.activeAccount(member.toolId) != accountId
+        // A malformed persisted pick throws in activeAccount; that must
+        // not brick the room. The member's own explicit profile is the
+        // fresh pick that recovers it: treat it as a switch, disconnect
+        // whatever may be running, and record this account explicitly.
+        val switching =
+            runCatching { AgentAccountStore.activeAccount(member.toolId) }
+                .getOrNull() != accountId
         if (switching) {
             // Stop the previous account's process and wait for it: an
             // async disconnect could let connect() reuse the old server
