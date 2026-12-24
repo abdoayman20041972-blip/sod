@@ -312,10 +312,10 @@ class GuestHomeCarryOverTest {
         installAndCodeAgentContext(oldRootfs, "old blurb".toByteArray())
 
         assertTrue(carryOverGuestHome(oldRootfs, newRootfs).isEmpty())
-        assertEquals("old blurb", newRootfs.resolve("root/.gemini/GEMINI.md").readText())
+        assertEquals("old blurb", newRootfs.resolve("root/agents/antigravity/default/.gemini/GEMINI.md").readText())
         installAndCodeAgentContext(newRootfs, "new blurb".toByteArray())
 
-        assertEquals("new blurb", newRootfs.resolve("root/.gemini/GEMINI.md").readText())
+        assertEquals("new blurb", newRootfs.resolve("root/agents/antigravity/default/.gemini/GEMINI.md").readText())
     }
 
     @Test
@@ -323,12 +323,12 @@ class GuestHomeCarryOverTest {
         val oldRootfs = newRootfs("old-edited-context")
         val newRootfs = newRootfs("new-edited-context")
         installAndCodeAgentContext(oldRootfs, "old blurb".toByteArray())
-        oldRootfs.resolve("root/.gemini/GEMINI.md").writeText("user edited")
+        oldRootfs.resolve("root/agents/antigravity/default/.gemini/GEMINI.md").writeText("user edited")
 
         assertTrue(carryOverGuestHome(oldRootfs, newRootfs).isEmpty())
         installAndCodeAgentContext(newRootfs, "new blurb".toByteArray())
 
-        assertEquals("user edited", newRootfs.resolve("root/.gemini/GEMINI.md").readText())
+        assertEquals("user edited", newRootfs.resolve("root/agents/antigravity/default/.gemini/GEMINI.md").readText())
     }
 
     @Test
