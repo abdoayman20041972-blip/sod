@@ -61,61 +61,85 @@ object AgentHomeMigration {
         val journal = File(home, ".migration-journal-$toolId")
 
         for ((legacyRelative, homeRelative) in AgentPaths.credentialEntries(toolId)) {
-            val legacy = File(rootfs, legacyRelative)
-            val destination = File(home, homeRelative)
-            val staging = File(destination.parentFile, ".migration-staging-${destination.name}")
-            val journalled = journal.isFile && journal.readText().trim() == homeRelative
-            val backups = leftoverBackups(rootfs, toolId, homeRelative)
-            val result =
-                runCatching {
-                    when {
-                        legacy.exists() && destination.exists() && !journalled -> {
-                            // A real pre-existing isolated home wins.
-                            skipped += legacyRelative
-                            cleanupVerifiedBackups(backups, destination)
-                        }
-                        legacy.exists() -> {
-                            installVerified(legacy, staging, destination, journal, homeRelative)
-                            moved += legacyRelative
-                            cleanupVerifiedBackups(backups, destination)
-                        }
-                        destination.exists() -> {
-                            // Legacy already gone: the destination was verified
-                            // before the legacy copy was deleted. Recover only
-                            // if a leftover backup disagrees with it.
-                            val disagreeing = backups.firstOrNull { !sameContent(it, destination) }
-                            if (disagreeing != null) {
-                                installVerified(disagreeing, staging, destination, journal, homeRelative)
-                                moved += legacyRelative
-                            }
-                            cleanupVerifiedBackups(backups, destination)
-                            staging.deleteRecursively()
-                            if (journalled) journal.delete()
-                        }
-                        backups.isNotEmpty() -> {
-                            // Crash after the legacy entry vanished but before
-                            // the destination landed: the backup is the only
-                            // copy, install and verify it before removing it.
-                            installVerified(backups.first(), staging, destination, journal, homeRelative)
-                            moved += legacyRelative
-                            cleanupVerifiedBackups(backups, destination)
-                        }
-                        else -> {
-                            staging.deleteRecursively()
-                            if (journalled) journal.delete()
-                        }
-                    }
-                }
-            if (result.isFailure) {
-                // Visible failure; legacy/backup copies are left in place so
-                // the next run can recover instead of losing the sign-in.
-                failed += legacyRelative
+            when (migrateEntry(rootfs, toolId, home, journal, legacyRelative, homeRelative)) {
+                Outcome.MOVED -> moved += legacyRelative
+                Outcome.SKIPPED -> skipped += legacyRelative
+                Outcome.FAILED -> failed += legacyRelative
+                Outcome.NONE -> Unit
             }
         }
         if (failed.isEmpty()) {
             runCatching { File(home, MARKER_NAME).writeText(toolId) }
         }
         return Report(toolId, moved, skipped, failed)
+    }
+
+    private enum class Outcome { MOVED, SKIPPED, FAILED, NONE }
+
+    /** One credential entry; failures keep legacy/backup copies for recovery. */
+    private fun migrateEntry(
+        rootfs: File,
+        toolId: String,
+        home: File,
+        journal: File,
+        legacyRelative: String,
+        homeRelative: String,
+    ): Outcome {
+        val legacy = File(rootfs, legacyRelative)
+        val destination = File(home, homeRelative)
+        val staging = File(destination.parentFile, ".migration-staging-${destination.name}")
+        val journalled = journal.isFile && journal.readText().trim() == homeRelative
+        val backups = leftoverBackups(rootfs, toolId, homeRelative)
+        return runCatching {
+            when {
+                legacy.exists() && destination.exists() && !journalled -> {
+                    // A real pre-existing isolated home wins.
+                    cleanupVerifiedBackups(backups, destination)
+                    Outcome.SKIPPED
+                }
+                legacy.exists() -> {
+                    installVerified(legacy, staging, destination, journal, homeRelative)
+                    cleanupVerifiedBackups(backups, destination)
+                    Outcome.MOVED
+                }
+                destination.exists() -> recoverDestination(backups, staging, destination, journal, homeRelative, journalled)
+                backups.isNotEmpty() -> {
+                    // Crash after the legacy entry vanished but before the
+                    // destination landed: the backup is the only copy.
+                    installVerified(backups.first(), staging, destination, journal, homeRelative)
+                    cleanupVerifiedBackups(backups, destination)
+                    Outcome.MOVED
+                }
+                else -> {
+                    staging.deleteRecursively()
+                    if (journalled) journal.delete()
+                    Outcome.NONE
+                }
+            }
+        }.getOrElse { Outcome.FAILED }
+    }
+
+    /** Legacy gone, destination present: recover only on backup disagreement. */
+    private fun recoverDestination(
+        backups: List<File>,
+        staging: File,
+        destination: File,
+        journal: File,
+        homeRelative: String,
+        journalled: Boolean,
+    ): Outcome {
+        val disagreeing = backups.firstOrNull { !sameContent(it, destination) }
+        val outcome =
+            if (disagreeing != null) {
+                installVerified(disagreeing, staging, destination, journal, homeRelative)
+                Outcome.MOVED
+            } else {
+                Outcome.NONE
+            }
+        cleanupVerifiedBackups(backups, destination)
+        staging.deleteRecursively()
+        if (journalled) journal.delete()
+        return outcome
     }
 
     /** Migrates every official tool sharing [rootfs] (all but Antigravity's own). */
