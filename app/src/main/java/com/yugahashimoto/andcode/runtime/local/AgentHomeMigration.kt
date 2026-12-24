@@ -57,7 +57,11 @@ object AgentHomeMigration {
         val failed: List<String>,
         val conflicts: List<String> = emptyList(),
     ) {
-        val isClean: Boolean get() = failed.isEmpty() && conflicts.isEmpty()
+        // skippedExisting is not clean: a legacy copy left beside an
+        // existing destination is an unresolved duplicate credential, so
+        // no completion marker is written and the next run re-reports it
+        // instead of blessing it silently.
+        val isClean: Boolean get() = failed.isEmpty() && conflicts.isEmpty() && skippedExisting.isEmpty()
     }
 
     /**

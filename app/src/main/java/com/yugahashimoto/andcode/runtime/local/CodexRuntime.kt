@@ -743,7 +743,9 @@ class CodexRuntime(
     }
 
     fun stopAll() {
-        scope.launch { stopServer() }
+        // Fire-and-forget form for synchronous disconnect; the awaited
+        // form below is the strict one account switching uses.
+        scope.launch { runCatching { stopServer() } }
     }
 
     /** Stops the app-server and waits: account switches must not race it. */
@@ -768,9 +770,14 @@ class CodexRuntime(
 
     /** Assumes [serverLock] is already held - [ensureServer] calls this directly to avoid deadlocking on its own lock. */
     private fun stopServerLocked() {
-        server?.let { current ->
+        val current = server ?: return
+        run {
             current.readerJob.cancel()
-            if (current.process.isAlive) current.process.destroyForcibly()
+            // P0: destroyForcibly alone does not prove death. Verify
+            // !isAlive; if it survives, settle pending calls below and
+            // then throw, keeping [server] set so a retry can stop it
+            // and no new account launches beside it.
+            val deathFailure = runCatching { ensureProcessDead(current.process, "Codex") }.exceptionOrNull()
             // Unlike onServerEnded's crash path, a deliberate stop skips launchCodexReaderLoop's
             // onEnded entirely (see its own doc comment), so nothing else fails a call left
             // suspended in CodexJsonRpcClient.pending - without this, a coroutine awaiting a reply
@@ -782,6 +789,7 @@ class CodexRuntime(
             // or sign-in it cut short kept needsForeground true, and CodexKeepAliveService and its
             // notification stayed up until the process died.
             settleServerGone(messages.stopped)
+            if (deathFailure != null) throw deathFailure
         }
         server = null
     }

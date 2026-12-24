@@ -133,6 +133,25 @@ class AgentHomeIsolationTest {
     }
 
     @Test
+    fun `a pick that cannot be persisted leaves memory on the previous account`() {
+        AgentAccountStore.resetForTest()
+        try {
+            // Parent is a regular file, so the tmp write must fail.
+            val blocker = File(temporaryFolder.newFolder("store-blocked"), "blocker")
+            blocker.writeText("not a directory")
+            AgentAccountStore.init(File(blocker, "agent-accounts.txt"))
+            assertEquals("default", AgentAccountStore.activeAccount("codex"))
+            val failure = runCatching { AgentAccountStore.setActive("codex", "acct-2") }
+            assertTrue(failure.isFailure)
+            // Memory must not have moved: the next turn cannot connect
+            // under acct-2 while a restart would revert to default.
+            assertEquals("default", AgentAccountStore.activeAccount("codex"))
+        } finally {
+            AgentAccountStore.resetForTest()
+        }
+    }
+
+    @Test
     fun `migration moves legacy sign-ins into the default account home`() {
         val rootfs = temporaryFolder.newFolder("rootfs")
         File(rootfs, "root/.codex").mkdirs()
@@ -184,6 +203,12 @@ class AgentHomeIsolationTest {
         val report = AgentHomeMigration.migrate(rootfs, "codex")
 
         assertEquals(listOf("root/.codex"), report.skippedExisting)
+        // A skipped duplicate credential is not clean: no completion
+        // marker may bless it, and the next run must re-report it.
+        assertFalse(report.isClean)
+        assertFalse(
+            File(rootfs, "root/agents/codex/default/${AgentHomeMigration.MARKER_NAME}").exists(),
+        )
         assertEquals(
             "current",
             File(rootfs, "root/agents/codex/default/.codex/auth.json").readText(),

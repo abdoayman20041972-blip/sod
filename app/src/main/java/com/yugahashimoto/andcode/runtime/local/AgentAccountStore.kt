@@ -94,18 +94,28 @@ object AgentAccountStore {
         require(isStrictAccountId(accountId)) { "malformed account id for $toolId" }
         synchronized(lock) {
             val changed = toolId in invalid || active[toolId] != accountId
-            active[toolId] = accountId
-            invalid -= toolId
-            if (changed) persistLocked()
+            if (changed) {
+                // Persist first, mutate memory only on success: if the
+                // write fails the turn is rejected AND memory still names
+                // the previous account, so the next turn cannot connect
+                // under the new account while a restart would revert to
+                // the old one.
+                val next = active.toMutableMap()
+                next[toolId] = accountId
+                persistLocked(next)
+                active.clear()
+                active.putAll(next)
+                invalid -= toolId
+            }
             return changed
         }
     }
 
-    private fun persistLocked() {
+    private fun persistLocked(picks: Map<String, String> = active) {
         val file = storeFile ?: return
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(active.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}=${it.value}" })
+        tmp.writeText(picks.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}=${it.value}" })
         FileChannel.open(tmp.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
         check(tmp.renameTo(file)) { "could not persist account pick" }
         file.parentFile?.let { dir ->

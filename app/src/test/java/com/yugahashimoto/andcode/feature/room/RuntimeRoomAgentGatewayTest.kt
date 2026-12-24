@@ -37,6 +37,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -53,6 +54,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
+@Suppress("LargeClass") // One gateway surface, fakes included; split by phase if it grows further.
 class RuntimeRoomAgentGatewayTest {
     private class FakeDao : RoomDao {
         val runs = mutableListOf<RunEntity>()
@@ -947,6 +949,32 @@ class RuntimeRoomAgentGatewayTest {
                 // Nothing was sent and no session opened on the active account.
                 assertTrue("$name sent a prompt", target.sentPrompts.isEmpty())
                 assertEquals("$name opened a session", 0, target.createdSessions)
+            }
+        }
+
+    @Test
+    fun `a malformed persisted pick recovers through the member explicit profile`() =
+        runTest {
+            AgentAccountStore.resetForTest()
+            try {
+                val dir = Files.createTempDirectory("sod-store").toFile()
+                val file = File(dir, "agent-accounts.txt")
+                file.writeText("opencode=../escape")
+                AgentAccountStore.init(file)
+                // The persisted pick alone fails explicitly...
+                assertTrue(runCatching { AgentAccountStore.activeAccount("opencode") }.isFailure)
+                // ...but the room is not bricked: the member's own valid
+                // profile is the fresh explicit pick that recovers it.
+                val target = FakeTarget()
+                target.onSend = { sessionId ->
+                    reply(sessionId, "a-1", "recovered [FINAL]")
+                    eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+                }
+                val result = gateway(target).runTurn(request())
+                assertEquals(RoomTurnResult.Reply("recovered [FINAL]"), result)
+                assertEquals("acct-opencode", AgentAccountStore.activeAccount("opencode"))
+            } finally {
+                AgentAccountStore.resetForTest()
             }
         }
 }

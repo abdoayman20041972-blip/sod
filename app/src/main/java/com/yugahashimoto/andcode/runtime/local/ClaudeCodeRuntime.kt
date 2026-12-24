@@ -67,11 +67,30 @@ class ClaudeCodeRuntime(
     private val events = MutableSharedFlow<OpenCodeEvent>(extraBufferCapacity = 256)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val messageStore = ClaudeMessageStore(File(runtimeDirectory, "claude-messages.json"), json)
-    internal var transcriptStore =
-        ClaudeTranscriptStore(
-            claudeHomeDir = File(runtimeDirectory, "$ACTIVE_ROOTFS/" + AgentPaths.activeRelative("claude-code", ".claude")),
-            json = json,
-        )
+    private var transcriptStoreOverride: ClaudeTranscriptStore? = null
+
+    /**
+     * Bound to the account active *at access time*, never re-pointed by
+     * stopAll: disconnect runs before setActive during a switch, so a
+     * store captured then would keep reading the previous account's
+     * transcripts after the switch. Computing it per access makes the
+     * previous account unreachable once the new pick is recorded, and a
+     * malformed pick throws here instead of reading a substituted home.
+     * Tests may still assign an explicit store.
+     */
+    internal var transcriptStore: ClaudeTranscriptStore
+        get() =
+            transcriptStoreOverride ?: ClaudeTranscriptStore(
+                claudeHomeDir =
+                    File(
+                        runtimeDirectory,
+                        "$ACTIVE_ROOTFS/" + AgentPaths.activeRelative("claude-code", ".claude"),
+                    ),
+                json = json,
+            )
+        set(value) {
+            transcriptStoreOverride = value
+        }
     internal val permissionBridge =
         ClaudePermissionBridge(File(runtimeDirectory, ClaudePermissionBridge.HOST_DIR_NAME))
     private var bridgeWatchJob: Job? = null
@@ -438,19 +457,31 @@ class ClaudeCodeRuntime(
 
     @Synchronized
     fun stopAll() {
-        sessions.keys.toList().forEach(::stop)
-        auth.cancel()
-        // Phase 8: an account switch disconnects the target; re-point transcript
-        // discovery at the newly active account home for the next connect.
-        transcriptStore =
-            ClaudeTranscriptStore(
-                claudeHomeDir =
-                    File(
-                        runtimeDirectory,
-                        "$ACTIVE_ROOTFS/" + AgentPaths.activeRelative("claude-code", ".claude"),
-                    ),
-                json = json,
-            )
+        // Synchronous best-effort form; disconnectAwait uses the strict
+        // form. Deliberately no transcriptStore re-pointing here: it is
+        // bound to the active account at access time (see its getter),
+        // and stopAll runs before setActive during a switch.
+        runCatching { stopAllAwait() }
+    }
+
+    /**
+     * Strict stop for account switching: every Claude process must be
+     * verified dead (!isAlive), or this throws and the switch is
+     * rejected. Sessions whose process survives stay registered so a
+     * retry can stop them; none is silently forgotten while alive.
+     */
+    @Synchronized
+    fun stopAllAwait() {
+        val failures = mutableListOf<Throwable>()
+        sessions.entries.toList().forEach { (sessionId, session) ->
+            session.readerJob.cancel()
+            runCatching { ensureProcessDead(session.process, "Claude Code") }
+                .onSuccess { unregisterSession(sessionId) }
+                .onFailure { failures += it }
+        }
+        runCatching { auth.cancelAwait() }.onFailure { failures += it }
+        messageStore.flush()
+        failures.firstOrNull()?.let { throw it }
     }
 
     /**
