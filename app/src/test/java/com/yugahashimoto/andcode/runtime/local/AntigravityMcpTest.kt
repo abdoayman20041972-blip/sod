@@ -13,7 +13,7 @@ import java.io.File
 class AntigravityMcpTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private fun configFile(rootfs: File) = File(rootfs, "root/.gemini/config/mcp_config.json")
+    private fun configFile(rootfs: File) = File(rootfs, "root/agents/antigravity/default/.gemini/config/mcp_config.json")
 
     /** Captured verbatim from a real `~/.gemini/config/mcp_config.json` on a working install. */
     private val realConfig =

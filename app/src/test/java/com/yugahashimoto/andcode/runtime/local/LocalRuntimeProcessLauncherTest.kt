@@ -277,7 +277,7 @@ class LocalRuntimeProcessLauncherTest {
         // Simulate an agent replacing the staged source path with a directory. The blurb hash is
         // computed from the in-memory bytes, and targets are written from those bytes directly,
         // so installing the instruction files must not depend on the staging copy at all.
-        val source = File(rootfs, "root/.config/and-code/agent-context.md")
+        val source = File(rootfs, "root/agents/shell/default/.config/and-code/agent-context.md")
         source.mkdirs()
 
         installAndCodeAgentContext(rootfs, AGENT_CONTEXT_FIXTURE.toByteArray())
@@ -300,7 +300,7 @@ class LocalRuntimeProcessLauncherTest {
         val originalContent = "do not touch"
         outsideTarget.writeText(originalContent)
 
-        val source = File(rootfs, "root/.config/and-code/agent-context.md")
+        val source = File(rootfs, "root/agents/shell/default/.config/and-code/agent-context.md")
         source.parentFile.mkdirs()
         java.nio.file.Files.createSymbolicLink(source.toPath(), outsideTarget.toPath())
 
@@ -327,7 +327,7 @@ class LocalRuntimeProcessLauncherTest {
         // succeeds lexically), but mkdirs() on the parent then fails and writeBytes() throws
         // FileSystemException (an IOException) because ".claude" is not a directory. That must
         // skip only this target, not the other agents' instruction files.
-        val claudeDir = File(rootfs, "root/.claude")
+        val claudeDir = File(rootfs, "root/agents/claude-code/default/.claude")
         claudeDir.parentFile.mkdirs()
         claudeDir.writeText("not a directory")
 

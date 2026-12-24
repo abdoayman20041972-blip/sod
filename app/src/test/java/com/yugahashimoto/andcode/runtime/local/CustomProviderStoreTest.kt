@@ -134,7 +134,7 @@ class CustomProviderStoreTest {
     fun `sync preserves hand-written provider entries it does not own`() {
         val rootfs = temp.newFolder("preserve-rootfs")
         val configFile =
-            File(rootfs, "root/.config/opencode/opencode.json").apply {
+            File(rootfs, "root/agents/opencode/default/.config/opencode/opencode.json").apply {
                 parentFile.mkdirs()
                 writeText("""{"provider":{"handwritten":{"npm":"@ai-sdk/openai-compatible","name":"Hand"}}}""")
             }
@@ -167,7 +167,7 @@ class CustomProviderStoreTest {
     fun `malformed existing config is preserved and sync fails`() {
         val rootfs = temp.newFolder("malformed-rootfs")
         val configFile =
-            File(rootfs, "root/.config/opencode/opencode.json").apply {
+            File(rootfs, "root/agents/opencode/default/.config/opencode/opencode.json").apply {
                 parentFile.mkdirs()
                 writeText("not-json")
             }
@@ -185,7 +185,7 @@ class CustomProviderStoreTest {
     fun `sync preserves existing model ids and metadata while adding missing stored models`() {
         val rootfs = temp.newFolder("models-rootfs")
         val configFile =
-            File(rootfs, "root/.config/opencode/opencode.json").apply {
+            File(rootfs, "root/agents/opencode/default/.config/opencode/opencode.json").apply {
                 parentFile.mkdirs()
                 writeText(
                     """
@@ -225,7 +225,7 @@ class CustomProviderStoreTest {
     fun `sync removes models previously written by this store when an edit drops them while keeping manual models`() {
         val rootfs = temp.newFolder("prune-models-rootfs")
         val configFile =
-            File(rootfs, "root/.config/opencode/opencode.json").apply {
+            File(rootfs, "root/agents/opencode/default/.config/opencode/opencode.json").apply {
                 parentFile.mkdirs()
                 writeText(
                     """
