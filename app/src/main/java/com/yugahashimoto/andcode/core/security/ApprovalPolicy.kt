@@ -109,7 +109,7 @@ object ApprovalPolicy {
             permission in SHELL_PERMISSIONS || lower.startsWith("bash:") || lower.startsWith("shell:")
         // Shell: read-only inspection stays ordinary; anything else touching the mount is a
         // potential write (redirection, mv/cp/rm, editors, git mutations, unknown verbs).
-        val command = lower.substringAfter(':', lower).trim()
+        val command = lower.removePrefix(permission).trim().removePrefix(":").trim()
         val readOnlyCommand = READ_ONLY_COMMANDS.any { command == it || command.startsWith("$it ") }
         return when {
             !touchesMount -> false
