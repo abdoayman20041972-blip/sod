@@ -746,6 +746,11 @@ class CodexRuntime(
         scope.launch { stopServer() }
     }
 
+    /** Stops the app-server and waits: account switches must not race it. */
+    suspend fun stopAllAwait() {
+        stopServer()
+    }
+
     /**
      * Stops the app-server, then runs [removal], which deletes the binaries it runs from (#602). The
      * cached version is dropped either way, so the next read asks the sandbox again.

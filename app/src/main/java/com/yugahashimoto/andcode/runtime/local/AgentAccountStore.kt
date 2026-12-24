@@ -1,6 +1,8 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 
 /**
  * Phase 8: which account of each official tool is currently active.
@@ -15,10 +17,18 @@ import java.io.File
  * to a small plain file in app-private storage so a process restart keeps
  * the owner's last manual pick; before [init] (unit tests, early startup)
  * every tool answers [AgentPaths.DEFAULT_ACCOUNT].
+ *
+ * P0: a persisted pick that is not already a strict sanitized id is never
+ * sanitized into some other account's home, and never silently replaced by
+ * the default either — [activeAccount] fails explicitly for that tool until
+ * the owner makes a fresh pick with [setActive]. A pick that cannot be
+ * persisted durably also fails explicitly instead of reverting to the
+ * previous account after a restart.
  */
 object AgentAccountStore {
     private val lock = Any()
     private val active = mutableMapOf<String, String>()
+    private val invalid = mutableSetOf<String>()
     private var storeFile: File? = null
 
     /** Loads persisted picks from [file] (app-private). Safe to call once at startup. */
@@ -26,37 +36,66 @@ object AgentAccountStore {
         synchronized(lock) {
             storeFile = file
             active.clear()
+            invalid.clear()
             runCatching {
                 if (file.isFile) {
                     file.readLines().forEach { line ->
                         val parts = line.split("=", limit = 2)
                         if (parts.size == 2 && AgentPaths.isOfficialTool(parts[0].trim())) {
-                            active[parts[0].trim()] = AgentPaths.sanitizeAccountId(parts[1])
+                            val toolId = parts[0].trim()
+                            val accountId = parts[1].trim()
+                            if (isStrictAccountId(accountId)) {
+                                active[toolId] = accountId
+                                invalid -= toolId
+                            } else {
+                                active -= toolId
+                                invalid += toolId
+                            }
                         }
                     }
                 }
+            }.onFailure {
+                // An unreadable store must not silently revert every tool
+                // to the default account.
+                if (file.isFile) invalid += AgentPaths.OFFICIAL_TOOLS
             }
         }
     }
 
-    /** The account id [toolId] processes must launch with right now. */
-    fun activeAccount(toolId: String): String = synchronized(lock) { active[toolId] ?: AgentPaths.DEFAULT_ACCOUNT }
+    private fun isStrictAccountId(accountId: String): Boolean =
+        accountId.isNotBlank() && accountId == AgentPaths.sanitizeAccountId(accountId)
+
+    /**
+     * The account id [toolId] processes must launch with right now. Throws
+     * when the persisted pick was malformed: launching under a substituted
+     * account would consume that account's sign-in and quota silently.
+     */
+    fun activeAccount(toolId: String): String =
+        synchronized(lock) {
+            check(toolId !in invalid) {
+                "persisted account pick for $toolId is malformed; pick an account again"
+            }
+            active[toolId] ?: AgentPaths.DEFAULT_ACCOUNT
+        }
 
     /**
      * Records the owner's manual pick for [toolId]. Returns true when the
      * pick changed, which is the caller's signal that the tool's running
      * process must restart before its next turn — a live process keeps the
-     * HOME it was launched with.
+     * HOME it was launched with. Throws on a malformed id or when the pick
+     * cannot be persisted, so no caller proceeds on a switch that a restart
+     * would silently undo.
      */
     fun setActive(
         toolId: String,
         accountId: String,
     ): Boolean {
-        if (!AgentPaths.isOfficialTool(toolId)) return false
-        val sanitized = AgentPaths.sanitizeAccountId(accountId)
+        require(AgentPaths.isOfficialTool(toolId)) { "not an official tool: $toolId" }
+        require(isStrictAccountId(accountId)) { "malformed account id for $toolId" }
         synchronized(lock) {
-            val changed = activeAccount(toolId) != sanitized
-            active[toolId] = sanitized
+            val changed = toolId in invalid || active[toolId] != accountId
+            active[toolId] = accountId
+            invalid -= toolId
             if (changed) persistLocked()
             return changed
         }
@@ -64,14 +103,13 @@ object AgentAccountStore {
 
     private fun persistLocked() {
         val file = storeFile ?: return
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(active.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}=${it.value}" })
-            if (!tmp.renameTo(file)) {
-                file.writeText(tmp.readText())
-                tmp.delete()
-            }
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(active.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}=${it.value}" })
+        FileChannel.open(tmp.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
+        check(tmp.renameTo(file)) { "could not persist account pick" }
+        file.parentFile?.let { dir ->
+            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
         }
     }
 
@@ -79,6 +117,7 @@ object AgentAccountStore {
     internal fun resetForTest() {
         synchronized(lock) {
             active.clear()
+            invalid.clear()
             storeFile = null
         }
     }
