@@ -105,8 +105,7 @@ object AgentPaths {
         }
 
     /** True when [configDirRef] names an isolated per-account home. */
-    fun isIsolatedRef(configDirRef: String?): Boolean =
-        configDirRef != null && configDirRef.startsWith("home:")
+    fun isIsolatedRef(configDirRef: String?): Boolean = configDirRef != null && configDirRef.startsWith("home:")
 
     /**
      * Environment that points [toolId]'s official CLI at [accountId]'s home.
