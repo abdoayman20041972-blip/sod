@@ -257,7 +257,7 @@ object SecretRedaction {
             Pattern(
                 SecretKind.PROSE_CREDENTIAL,
                 Regex(
-                    "(?i)\\b(password|passwd|passphrase|api[ _-]?key|access token|auth token|" +
+                    "(?i)(?<![-\\w])(password|passwd|passphrase|api[ _-]?key|access token|auth token|" +
                         "secret key|private key|verification code|one[- ]time code|otp|token|secret)" +
                         "(\\s+(?:for|of)\\s+\\S+)?\\s*(?:is|:|=|—|-)\\s*[\"']?" +
                         "(?!(?:<redacted>|expired|invalid|missing|required|wrong|incorrect|empty|" +
