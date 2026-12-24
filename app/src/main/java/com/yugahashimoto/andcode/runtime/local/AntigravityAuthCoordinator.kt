@@ -19,6 +19,7 @@ data class AntigravityAuthStart(val process: Process, val url: String? = null)
  * opening the printed URL and pasting the code back. The process and its token store remain inside
  * the Debian rootfs; only the URL and the user-entered code cross the Android boundary.
  */
+@Suppress("TooManyFunctions") // Sign-in lifecycle plus the strict account-switch cancel.
 class AntigravityAuthCoordinator(
     private val runtimeDirectory: File,
     private val installedRuntimeProvider: () -> LocalRuntimeInstaller.InstalledRuntime?,

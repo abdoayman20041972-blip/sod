@@ -63,6 +63,7 @@ data class AntigravitySessionRecord(
     val archivedAt: Long? = null,
 )
 
+@Suppress("LargeClass") // One runtime surface; splitting is phase-7+ debt, not a P0 fix.
 class AntigravityRuntime(
     internal val runtimeDirectory: File,
     private val installedRuntimeProvider: () -> LocalRuntimeInstaller.InstalledRuntime?,
