@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import androidx.room.Room
 import androidx.startup.AppInitializer
 import com.yugahashimoto.andcode.core.api.GitHubApiClient
@@ -370,11 +371,23 @@ class AndCodeApplication : Application() {
         // process or provisioning touches those paths; idempotent after the
         // first run. Partial isolation only (one Android UID) - see AgentPaths.
         AgentAccountStore.init(File(filesDir, "agent-accounts.txt"))
+        // Migration failures are surfaced in the log, never swallowed: a
+        // failed entry keeps its legacy/backup copy for the next run.
         runCatching {
+            val reports = mutableListOf<AgentHomeMigration.Report>()
             val sharedRootfs = File(runtimeDirectory, "environment/rootfs")
-            if (sharedRootfs.isDirectory) AgentHomeMigration.migrateSharedRootfs(sharedRootfs)
+            if (sharedRootfs.isDirectory) reports += AgentHomeMigration.migrateSharedRootfs(sharedRootfs)
             val antigravityRootfs = File(runtimeDirectory, "environment/antigravity-rootfs")
-            if (antigravityRootfs.isDirectory) AgentHomeMigration.migrate(antigravityRootfs, "antigravity")
+            if (antigravityRootfs.isDirectory) reports += AgentHomeMigration.migrate(antigravityRootfs, "antigravity")
+            reports.filter { !it.isClean }.forEach { report ->
+                Log.e(
+                    "AgentHomeMigration",
+                    "home migration failed for ${report.toolId}: ${report.failed}; " +
+                        "legacy copies kept for recovery",
+                )
+            }
+        }.onFailure { error ->
+            Log.e("AgentHomeMigration", "home migration crashed; legacy copies kept", error)
         }
         val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
         val accessCoordinator = LocalRuntimeAccessCoordinator()

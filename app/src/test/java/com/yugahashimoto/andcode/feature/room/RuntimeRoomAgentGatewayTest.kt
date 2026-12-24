@@ -60,6 +60,9 @@ class RuntimeRoomAgentGatewayTest {
         val approvals = mutableListOf<ApprovalRecordEntity>()
         val auditEvents = mutableListOf<RoomAuditEventEntity>()
 
+        /** Explicit profiles by id; a null value means the profile is deleted. */
+        val profiles = mutableMapOf<String, AccountProfileEntity?>()
+
         override fun observeRooms(): Flow<List<RoomEntity>> = flowOf(emptyList())
 
         override suspend fun room(roomId: String): RoomEntity? = null
@@ -76,7 +79,20 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun members(roomId: String): List<MemberEntity> = emptyList()
 
-        override suspend fun accountProfile(profileId: String): AccountProfileEntity? = null
+        override suspend fun accountProfile(profileId: String): AccountProfileEntity? {
+            if (profiles.containsKey(profileId)) return profiles[profileId]
+            // Default: a valid isolated profile whose id encodes its tool,
+            // e.g. "acct-codex" -> home:codex:acct-codex.
+            val toolId = profileId.removePrefix("acct-")
+            return AccountProfileEntity(
+                id = profileId,
+                displayName = profileId,
+                toolId = toolId,
+                providerId = null,
+                configDirRef = "home:$toolId:$profileId",
+                sourceLabel = "test",
+            )
+        }
 
         override suspend fun updateLastSeenSeq(
             memberId: String,
@@ -282,7 +298,7 @@ class RuntimeRoomAgentGatewayTest {
         displayName = slug,
         mentionSlug = slug,
         role = "implementer",
-        accountProfileId = "acct-1",
+        accountProfileId = "acct-$toolId",
         toolId = toolId,
         providerId = providerId,
         modelId = modelId,
@@ -872,5 +888,65 @@ class RuntimeRoomAgentGatewayTest {
                 RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
                 dao.runs.single().state,
             )
+        }
+
+    @Test
+    fun `deleted or corrupt account profile fails explicitly and never runs the active account`() =
+        runTest {
+            val cases: List<Pair<String, AccountProfileEntity?>> =
+                listOf(
+                    // Deleted profile.
+                    "deleted" to null,
+                    // Profile of another tool.
+                    "other-tool" to
+                        AccountProfileEntity(
+                            id = "acct-opencode",
+                            displayName = "x",
+                            toolId = "codex",
+                            configDirRef = "home:codex:acct-opencode",
+                            sourceLabel = "test",
+                        ),
+                    // Manual ref on an official member.
+                    "manual-ref" to
+                        AccountProfileEntity(
+                            id = "acct-opencode",
+                            displayName = "x",
+                            toolId = "opencode",
+                            configDirRef = "manual",
+                            sourceLabel = "test",
+                        ),
+                    // Corrupt ref.
+                    "corrupt-ref" to
+                        AccountProfileEntity(
+                            id = "acct-opencode",
+                            displayName = "x",
+                            toolId = "opencode",
+                            configDirRef = "home:opencode:../escape",
+                            sourceLabel = "test",
+                        ),
+                    // Ref naming another profile's home.
+                    "other-home" to
+                        AccountProfileEntity(
+                            id = "acct-opencode",
+                            displayName = "x",
+                            toolId = "opencode",
+                            configDirRef = "home:opencode:someone-else",
+                            sourceLabel = "test",
+                        ),
+                )
+            for ((name, profile) in cases) {
+                val dao = FakeDao()
+                dao.profiles["acct-opencode"] = profile
+                val target = FakeTarget()
+                val result = gateway(target, dao).runTurn(request())
+                assertTrue("$name must fail explicitly", result is RoomTurnResult.Failure)
+                assertTrue(
+                    "$name must say no account was substituted",
+                    (result as RoomTurnResult.Failure).message.contains("No account was substituted"),
+                )
+                // Nothing was sent and no session opened on the active account.
+                assertTrue("$name sent a prompt", target.sentPrompts.isEmpty())
+                assertEquals("$name opened a session", 0, target.createdSessions)
+            }
         }
 }

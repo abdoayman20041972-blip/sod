@@ -96,16 +96,32 @@ object AgentPaths {
             configDirRef == "current" -> DEFAULT_ACCOUNT
             else -> {
                 val parts = configDirRef.split(":")
-                if (parts.size == 3 && parts[0] == "home" && parts[1] == toolId) {
-                    sanitizeAccountId(parts[2])
+                // Strict: the account segment must already be the sanitized
+                // id. A crafted segment ("../x", "a b", "") that only becomes
+                // valid after sanitizing could collide with another account's
+                // home, so it names no account at all.
+                if (
+                    parts.size == 3 && parts[0] == "home" && parts[1] == toolId &&
+                    parts[2].isNotBlank() && parts[2] == sanitizeAccountId(parts[2])
+                ) {
+                    parts[2]
                 } else {
                     null
                 }
             }
         }
 
-    /** True when [configDirRef] names an isolated per-account home. */
-    fun isIsolatedRef(configDirRef: String?): Boolean = configDirRef != null && configDirRef.startsWith("home:")
+    /**
+     * True only when [configDirRef] names an isolated per-account home of
+     * [toolId] itself. A `home:` ref for another tool, or a malformed one,
+     * is not isolation for this tool.
+     */
+    fun isIsolatedRef(
+        toolId: String,
+        configDirRef: String?,
+    ): Boolean =
+        configDirRef != null && configDirRef != "current" &&
+            accountIdOf(toolId, configDirRef) != null
 
     /**
      * Environment that points [toolId]'s official CLI at [accountId]'s home.
