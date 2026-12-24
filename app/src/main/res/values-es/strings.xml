@@ -1687,4 +1687,26 @@
     <string name="remove_chat_quote">Quitar cita</string>
     <string name="picker_continue_caption">Al cambiar de agente, este chat sigue abierto y la conversación se traslada al nuevo agente.</string>
     <string name="chat_error_switch_agent">Cambiar de agente</string>
+    <string name="scoped_folders_row">Carpetas del dispositivo para agentes</string>
+    <string name="scoped_folders_title">Carpetas del dispositivo</string>
+    <string name="scoped_folders_intro">Por defecto, los agentes no pueden ver ningún archivo de este dispositivo fuera de su propio espacio de trabajo. Añade carpetas individuales aquí y cada una estará disponible en vivo para las nuevas sesiones en /mnt/&lt;name&gt;. Las carpetas son de solo lectura salvo que permitas escribir. Los cambios se aplican a las sesiones nuevas; los agentes en curso conservan lo que tenían al empezar.</string>
+    <string name="scoped_folders_add">Añadir una carpeta</string>
+    <string name="scoped_folders_empty">Sin carpetas añadidas. Los agentes no tienen acceso al almacenamiento del dispositivo.</string>
+    <string name="scoped_folders_allow_write">Permitir escritura</string>
+    <string name="scoped_folders_remove">Quitar</string>
+    <string name="scoped_folders_status_available">Disponible para las nuevas sesiones de agente.</string>
+    <string name="scoped_folders_status_no_path">Sin vincular: no se pudo obtener una ruta real de carpeta de esta selección, así que los agentes no pueden usarla en vivo. Impórtala copiándola como espacio de trabajo.</string>
+    <string name="scoped_folders_status_no_access">Sin vincular: Android no deja que esta app abra esta carpeta directamente (almacenamiento con ámbito o permiso revocado). Elegir la carpeta no basta en Android 11+; usa la opción de todos los archivos de abajo o impórtala copiándola como espacio de trabajo.</string>
+    <string name="scoped_folders_status_not_writable">Sin vincular: la escritura está permitida para esta carpeta, pero la carpeta no es escribible.</string>
+    <string name="scoped_folders_status_whole_volume">Rechazado: esto es todo el volumen de almacenamiento, no una carpeta. Usa la opción de todos los archivos de abajo si es realmente lo que quieres.</string>
+    <string name="scoped_folders_readonly_limit">La puerta de aprobación impone el solo lectura: los intentos de escritura en una carpeta de solo lectura siempre preguntan y nunca se aprueban ni recuerdan automáticamente. El sandbox no puede montar una carpeta de solo lectura, así que un comando de shell que apruebes por otro motivo aún podría escribir en ella.</string>
+    <string name="scoped_folders_write_warning_title">¿Permitir que los agentes escriban aquí?</string>
+    <string name="scoped_folders_write_warning_body">Los agentes podrán crear, cambiar y borrar archivos reales en «%1$s» (%2$s), incluido lo que un prompt o servidor MCP les convenza de hacer. Permítelo solo en carpetas que puedas perder o restaurar.</string>
+    <string name="scoped_folders_write_warning_confirm">Lo entiendo, permitir</string>
+    <string name="scoped_folders_all_files_title">Todos los archivos del dispositivo (opcional)</string>
+    <string name="scoped_folders_all_files_body">Desactivado por defecto. Activarlo permite a los agentes llegar a todo el almacenamiento compartido en /sdcard y /storage, no solo a las carpetas de arriba. También necesita el permiso del sistema para todos los archivos. Déjalo desactivado salvo que lo necesites.</string>
+    <string name="scoped_folders_all_files_toggle">Permitir todos los archivos del dispositivo</string>
+    <string name="scoped_folders_all_files_needs_grant">Activado aquí, pero Android aún no ha concedido el acceso a todos los archivos, así que no hay nada extra vinculado.</string>
+    <string name="scoped_folders_all_files_grant">Conceder en ajustes del sistema</string>
+    <string name="scoped_folders_all_files_unavailable">No disponible en esta compilación: no declara acceso a todos los archivos. Las carpetas con ámbito de arriba son la única vía a los archivos del dispositivo.</string>
 </resources>

@@ -1687,4 +1687,26 @@
     <string name="remove_chat_quote">Remover citação</string>
     <string name="picker_continue_caption">Trocar de agente mantém esta conversa aberta e leva o contexto para o novo agente.</string>
     <string name="chat_error_switch_agent">Trocar de agente</string>
+    <string name="scoped_folders_row">Pastas do dispositivo para agentes</string>
+    <string name="scoped_folders_title">Pastas do dispositivo</string>
+    <string name="scoped_folders_intro">Por padrão, os agentes não veem nenhum arquivo deste dispositivo fora do próprio espaço de trabalho. Adicione pastas individuais aqui e cada uma fica disponível ao vivo para novas sessões em /mnt/&lt;name&gt;. As pastas são somente leitura, salvo se você permitir escrita. As mudanças valem para sessões novas; agentes em execução mantêm o que tinham ao começar.</string>
+    <string name="scoped_folders_add">Adicionar uma pasta</string>
+    <string name="scoped_folders_empty">Nenhuma pasta adicionada. Os agentes não têm acesso ao armazenamento do dispositivo.</string>
+    <string name="scoped_folders_allow_write">Permitir escrita</string>
+    <string name="scoped_folders_remove">Remover</string>
+    <string name="scoped_folders_status_available">Disponível para novas sessões de agente.</string>
+    <string name="scoped_folders_status_no_path">Não vinculado: não foi possível obter um caminho real de pasta desta escolha, então os agentes não podem usá-la ao vivo. Importe-a copiando como espaço de trabalho.</string>
+    <string name="scoped_folders_status_no_access">Não vinculado: o Android não deixa este app abrir esta pasta diretamente (armazenamento com escopo, ou permissão revogada). Escolher a pasta não basta no Android 11+; use a opção de todos os arquivos abaixo ou importe-a copiando como espaço de trabalho.</string>
+    <string name="scoped_folders_status_not_writable">Não vinculado: a escrita está permitida para esta pasta, mas a pasta não é gravável.</string>
+    <string name="scoped_folders_status_whole_volume">Recusado: isto é todo o volume de armazenamento, não uma pasta. Use a opção de todos os arquivos abaixo se for realmente o que você quer.</string>
+    <string name="scoped_folders_readonly_limit">O somente leitura é imposto pelo portão de aprovação: tentativas de escrita em pasta somente leitura sempre perguntam e nunca são aprovadas nem lembradas automaticamente. A sandbox não consegue montar uma pasta somente leitura, então um comando de shell aprovado por outro motivo ainda poderia escrever nela.</string>
+    <string name="scoped_folders_write_warning_title">Permitir que agentes escrevam aqui?</string>
+    <string name="scoped_folders_write_warning_body">Os agentes poderão criar, alterar e excluir arquivos reais em “%1$s” (%2$s), incluindo o que um prompt ou servidor MCP os convencer a fazer. Permita apenas em pastas que você pode perder ou restaurar.</string>
+    <string name="scoped_folders_write_warning_confirm">Entendo, permitir</string>
+    <string name="scoped_folders_all_files_title">Todos os arquivos do dispositivo (opcional)</string>
+    <string name="scoped_folders_all_files_body">Desativado por padrão. Ativar permite aos agentes alcançar todo o armazenamento compartilhado em /sdcard e /storage, não só as pastas acima. Também precisa da permissão do sistema para todos os arquivos. Deixe desativado, salvo necessidade específica.</string>
+    <string name="scoped_folders_all_files_toggle">Permitir todos os arquivos do dispositivo</string>
+    <string name="scoped_folders_all_files_needs_grant">Ativado aqui, mas o Android ainda não concedeu acesso a todos os arquivos, então nada extra está vinculado.</string>
+    <string name="scoped_folders_all_files_grant">Conceder nas configurações do sistema</string>
+    <string name="scoped_folders_all_files_unavailable">Indisponível nesta compilação: ela não declara acesso a todos os arquivos. As pastas com escopo acima são a única via para arquivos do dispositivo.</string>
 </resources>

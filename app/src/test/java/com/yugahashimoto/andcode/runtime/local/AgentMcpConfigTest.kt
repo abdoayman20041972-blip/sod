@@ -30,17 +30,23 @@ class AgentMcpConfigTest {
         config.add(McpServerSpec(name = "files", command = listOf("npx", "-y", "srv"), env = mapOf("K" to "v")))
 
         dirs.forEach { rootfs ->
-            val opencode = json(rootfs, "root/agents/opencode/default/.config/opencode/opencode.json").getJSONObject("mcp").getJSONObject("files")
+            val opencode =
+                json(rootfs, "root/agents/opencode/default/.config/opencode/opencode.json")
+                    .getJSONObject("mcp").getJSONObject("files")
             assertEquals("local", opencode.getString("type"))
             assertEquals("npx", opencode.getJSONArray("command").getString(0))
             assertEquals("v", opencode.getJSONObject("environment").getString("K"))
 
-            val claude = json(rootfs, "root/agents/claude-code/default/.claude.json").getJSONObject("mcpServers").getJSONObject("files")
+            val claude =
+                json(rootfs, "root/agents/claude-code/default/.claude.json")
+                    .getJSONObject("mcpServers").getJSONObject("files")
             assertEquals("stdio", claude.getString("type"))
             assertEquals("npx", claude.getString("command"))
             assertEquals("-y", claude.getJSONArray("args").getString(0))
 
-            val antigravity = json(rootfs, "root/agents/antigravity/default/.gemini/config/mcp_config.json").getJSONObject("mcpServers").getJSONObject("files")
+            val antigravity =
+                json(rootfs, "root/agents/antigravity/default/.gemini/config/mcp_config.json")
+                    .getJSONObject("mcpServers").getJSONObject("files")
             assertEquals("npx", antigravity.getString("command"))
             assertEquals("v", antigravity.getJSONObject("env").getString("K"))
         }
@@ -62,7 +68,11 @@ class AgentMcpConfigTest {
         val claude = json(dirs[0], "root/agents/claude-code/default/.claude.json").getJSONObject("mcpServers").getJSONObject("docs")
         assertEquals("http", claude.getString("type"))
         assertEquals("b", claude.getJSONObject("headers").getString("A"))
-        val antigravity = json(dirs[0], "root/agents/antigravity/default/.gemini/config/mcp_config.json").getJSONObject("mcpServers").getJSONObject("docs")
+        val antigravity =
+            json(
+                dirs[0],
+                "root/agents/antigravity/default/.gemini/config/mcp_config.json",
+            ).getJSONObject("mcpServers").getJSONObject("docs")
         assertEquals("https://example.com/mcp", antigravity.getString("serverUrl"))
     }
 

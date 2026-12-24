@@ -1693,4 +1693,26 @@
     <string name="remove_chat_quote">Alıntıyı kaldır</string>
     <string name="picker_continue_caption">Ajanı değiştirmek bu sohbeti açık tutar ve konuşmayı yeni ajana taşır.</string>
     <string name="chat_error_switch_agent">Ajanı değiştir</string>
+    <string name="scoped_folders_row">Ajanlar için cihaz klasörleri</string>
+    <string name="scoped_folders_title">Cihaz klasörleri</string>
+    <string name="scoped_folders_intro">Varsayılan olarak ajanlar kendi çalışma alanları dışında bu cihazdaki hiçbir dosyayı göremez. Buraya tek tek klasör ekleyin; her biri yeni ajan oturumlarına /mnt/&lt;name&gt; altında canlı sunulur. Yazmaya izin vermedikçe klasörler salt okunurdur. Değişiklikler yeni oturumlarda geçerlidir; çalışan ajanlar başladıklarıyla kalır.</string>
+    <string name="scoped_folders_add">Klasör ekle</string>
+    <string name="scoped_folders_empty">Klasör eklenmedi. Ajanların cihaz depolamasına erişimi yok.</string>
+    <string name="scoped_folders_allow_write">Yazmaya izin ver</string>
+    <string name="scoped_folders_remove">Kaldır</string>
+    <string name="scoped_folders_status_available">Yeni ajan oturumlarında kullanılabilir.</string>
+    <string name="scoped_folders_status_no_path">Bağlı değil: bu seçimden gerçek bir klasör yolu çıkarılamadı, ajanlar canlı kullanamaz. Bunun yerine kopyalayarak çalışma alanı olarak içe aktarın.</string>
+    <string name="scoped_folders_status_no_access">Bağlı değil: Android bu uygulamanın bu klasörü doğrudan açmasına izin vermiyor (kapsamlı depolama veya izin geri alındı). Android 11+ üzerinde klasör seçimi tek başına yetmez; aşağıdaki tüm dosyalar seçeneğini kullanın veya kopyalayarak çalışma alanı olarak içe aktarın.</string>
+    <string name="scoped_folders_status_not_writable">Bağlı değil: bu klasöre yazma izinli ama klasörün kendisi yazılabilir değil.</string>
+    <string name="scoped_folders_status_whole_volume">Reddedildi: bu tek klasör değil, tüm depolama birimi. Gerçekten istediğiniz buysa aşağıdaki tüm dosyalar seçeneğini kullanın.</string>
+    <string name="scoped_folders_readonly_limit">Salt okunurluğu onay kapısı uygular: salt okunur klasöre yazma girişimleri her zaman sorar, asla otomatik onaylanmaz veya hatırlanmaz. Sandbox klasörü salt okunur bağlayamaz, bu yüzden başka bir nedenle onayladığınız kabuk komutu yine de yazabilir.</string>
+    <string name="scoped_folders_write_warning_title">Ajanların buraya yazmasına izin verilsin mi?</string>
+    <string name="scoped_folders_write_warning_body">Ajanlar «%1$s» (%2$s) içinde gerçek dosyalar oluşturabilir, değiştirebilir ve silebilir; bir istemin veya MCP sunucusunun ikna ettiği her şey dahil. Yalnızca kaybetmeyi veya geri yüklemeyi göze alabileceğiniz klasörlerde izin verin.</string>
+    <string name="scoped_folders_write_warning_confirm">Anlıyorum, izin ver</string>
+    <string name="scoped_folders_all_files_title">Tüm cihaz dosyaları (isteğe bağlı)</string>
+    <string name="scoped_folders_all_files_body">Varsayılan kapalı. Açmak, ajanların yalnızca yukarıdaki klasörlere değil /sdcard ve /storage altındaki tüm paylaşılan depolamaya ulaşmasını sağlar. Sistem tüm-dosya izni de gerekir. Özellikle gerekmedikçe kapalı bırakın.</string>
+    <string name="scoped_folders_all_files_toggle">Tüm cihaz dosyalarına izin ver</string>
+    <string name="scoped_folders_all_files_needs_grant">Burada açık ama Android henüz tüm dosya erişimi vermedi, bu yüzden fazladan bir şey bağlı değil.</string>
+    <string name="scoped_folders_all_files_grant">Sistem ayarlarında izin ver</string>
+    <string name="scoped_folders_all_files_unavailable">Bu derlemede yok: tüm dosya erişimi bildirmiyor. Yukarıdaki kapsamlı klasörler cihaz dosyalarına tek yoldur.</string>
 </resources>

@@ -66,7 +66,11 @@ class BrowserCommandWatcherTest {
     fun `Antigravity publishes devtools socket name to Debian rootfs home without dirtying project`() {
         File(runtimeDirectory, "environment/antigravity-rootfs").mkdirs()
         val project = File(runtimeDirectory, "workspace/my-repo").apply { mkdirs() }
-        val antigravityDevtools = File(runtimeDirectory, "environment/antigravity-rootfs/root/agents/antigravity/default/$BROWSER_DEVTOOLS_FILE")
+        val antigravityDevtools =
+            File(
+                runtimeDirectory,
+                "environment/antigravity-rootfs/root/agents/antigravity/default/$BROWSER_DEVTOOLS_FILE",
+            )
         val alpineDevtools = File(runtimeDirectory, "environment/rootfs/root/agents/opencode/default/$BROWSER_DEVTOOLS_FILE")
 
         consume("/workspace/my-repo", LocalAgent.ANTIGRAVITY, allowRemotePreview = true)

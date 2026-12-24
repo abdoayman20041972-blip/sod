@@ -52,32 +52,31 @@ object AgentHomeMigration {
 
         for ((legacyRelative, homeRelative) in AgentPaths.credentialEntries(toolId)) {
             val legacy = File(rootfs, legacyRelative)
-            if (!legacy.exists()) continue
             val destination = File(home, homeRelative)
-            if (destination.exists()) {
-                skipped += legacyRelative
-                continue
-            }
-            val backup = File(backupRoot, homeRelative)
-            val ok =
-                runCatching {
-                    backup.parentFile?.mkdirs()
-                    copyEntry(legacy, backup)
-                    destination.parentFile?.mkdirs()
-                    moveEntry(legacy, destination)
-                    check(destination.exists()) { "destination missing after move" }
-                    // Verified in place: the temporary backup has done its job.
-                    backup.deleteRecursively()
-                }.isSuccess
-            if (ok) {
-                moved += legacyRelative
+            if (!legacy.exists() || destination.exists()) {
+                if (legacy.exists()) skipped += legacyRelative
             } else {
-                failed += legacyRelative
-                // Restore the only copy if the move half-happened.
-                runCatching {
-                    if (!legacy.exists() && backup.exists()) {
-                        legacy.parentFile?.mkdirs()
-                        moveEntry(backup, legacy)
+                val backup = File(backupRoot, homeRelative)
+                val ok =
+                    runCatching {
+                        backup.parentFile?.mkdirs()
+                        copyEntry(legacy, backup)
+                        destination.parentFile?.mkdirs()
+                        moveEntry(legacy, destination)
+                        check(destination.exists()) { "destination missing after move" }
+                        // Verified in place: the temporary backup has done its job.
+                        backup.deleteRecursively()
+                    }.isSuccess
+                if (ok) {
+                    moved += legacyRelative
+                } else {
+                    failed += legacyRelative
+                    // Restore the only copy if the move half-happened.
+                    runCatching {
+                        if (!legacy.exists() && backup.exists()) {
+                            legacy.parentFile?.mkdirs()
+                            moveEntry(backup, legacy)
+                        }
                     }
                 }
             }
@@ -90,8 +89,7 @@ object AgentHomeMigration {
     }
 
     /** Migrates every official tool sharing [rootfs] (all but Antigravity's own). */
-    fun migrateSharedRootfs(rootfs: File): List<Report> =
-        listOf("opencode", "claude-code", "codex").map { migrate(rootfs, it) }
+    fun migrateSharedRootfs(rootfs: File): List<Report> = listOf("opencode", "claude-code", "codex").map { migrate(rootfs, it) }
 
     private fun copyEntry(
         source: File,
