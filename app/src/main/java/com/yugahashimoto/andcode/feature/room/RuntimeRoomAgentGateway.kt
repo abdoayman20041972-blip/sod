@@ -106,6 +106,9 @@ class RuntimeRoomAgentGateway(
                 memberId = member.id,
                 state = RUN_RUNNING,
                 startedAtMillis = clock(),
+                sendFingerprint = RoomFingerprints.turn(roomId, member.id, request.contextPacket),
+                kind = request.kind.name,
+                readOnly = request.readOnly,
             )
         repository.upsertRun(run)
         return try {
@@ -351,9 +354,12 @@ class RuntimeRoomAgentGateway(
         val member = prepared.member
         val target = prepared.target
         val sessionId = prepared.sessionId
-        val baselineIds =
+        // Null when the baseline could not be read: the turn still settles by
+        // polling as before, but a later resume must not import a reply
+        // against an unknown baseline — it could import an older turn's reply.
+        val baselineIds: Set<String>? =
             runCatching { target.listMessages(sessionId).map { it.info.id }.toSet() }
-                .getOrElse { emptySet() }
+                .getOrNull()
 
         val run =
             RunEntity(
@@ -362,13 +368,22 @@ class RuntimeRoomAgentGateway(
                 memberId = member.id,
                 state = RUN_SENDING,
                 startedAtMillis = clock(),
+                sessionId = sessionId,
+                runtimeId = target.id,
+                baselineMessageIds = baselineIds?.joinToString("\n"),
+                sendFingerprint = RoomFingerprints.turn(roomId, member.id, request.contextPacket),
+                kind = request.kind.name,
+                readOnly = request.readOnly,
             )
         // Outbox first: a kill after this point leaves a recorded, unfinished run that
         // startup reconciliation marks interrupted instead of silently re-running it.
+        // Session, baseline and fingerprint ride along so the owner can later
+        // import a reply that did complete, instead of re-executing the turn.
         repository.upsertRun(run)
 
         return try {
-            val result = executeTurn(target, member, sessionId, baselineIds, request, run)
+            val result =
+                executeTurn(target, member, sessionId, baselineIds.orEmpty(), request, run)
             repository.upsertRun(
                 run.copy(
                     state = if (result is RoomTurnResult.Reply) RUN_COMPLETED else RUN_FAILED,
@@ -395,6 +410,38 @@ class RuntimeRoomAgentGateway(
                 "@${member.mentionSlug} failed: ${error.message ?: error.javaClass.simpleName}",
             )
         }
+    }
+
+    /**
+     * Phase 5d resume honesty check: if the interrupted turn's reply actually
+     * completed in the member's session after the recorded baseline, return it
+     * for import instead of re-executing anything. Only a reply the tool
+     * itself marked completed, with no error and non-empty text, qualifies;
+     * anything else (no baseline recorded, session gone, reply still in
+     * flight, manual member) returns null and the owner chooses a follow-up.
+     * This reads the transcript only — it sends nothing.
+     */
+    suspend fun importCompletedReply(
+        run: RunEntity,
+        member: RoomMember,
+    ): RoomTurnResult.Reply? {
+        if (RoomTools.isManual(member.toolId)) return null
+        val sessionId = run.sessionId ?: return null
+        val baselineIds =
+            run.baselineMessageIds?.split("\n")?.filter { it.isNotEmpty() }?.toSet()
+                ?: return null
+        val target =
+            when (val connected = connectLocalTarget(member)) {
+                is Preparation.Rejected -> return null
+                is Preparation.Ready -> connected.value
+            }
+        val messages = runCatching { target.listMessages(sessionId) }.getOrNull() ?: return null
+        val newAssistant = newAssistantMessages(messages, baselineIds) ?: return null
+        val last = newAssistant.last()
+        if (last.info.time.completed == null || last.info.error != null) return null
+        val text =
+            newAssistant.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
+        return finishedResult(text, last) as? RoomTurnResult.Reply
     }
 
     private suspend fun executeTurn(
@@ -891,6 +938,15 @@ class RuntimeRoomAgentGateway(
         const val RUN_COMPLETED = "completed"
         const val RUN_FAILED = "failed"
         const val RUN_INTERRUPTED = "interrupted"
+
+        /** Claimed by one resume tap (compare-and-set); see RoomCoordinator. */
+        const val RUN_RESUME_CLAIMED = "resume-claimed"
+
+        /** Owner dismissed the interrupted turn; nothing was re-sent. */
+        const val RUN_DISMISSED = "dismissed"
+
+        /** Owner chose a follow-up message instead; this turn itself never re-ran. */
+        const val RUN_SUPERSEDED = "superseded"
         const val SESSION_ACTIVE = "active"
 
         const val DECISION_APPROVED_ONCE = "approved-once"

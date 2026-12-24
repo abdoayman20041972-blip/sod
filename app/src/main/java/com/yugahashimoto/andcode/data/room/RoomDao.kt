@@ -83,10 +83,42 @@ interface RoomRunsDao {
     @Query("SELECT * FROM room_runs WHERE roomId = :roomId ORDER BY startedAtMillis ASC")
     suspend fun runs(roomId: String): List<RunEntity>
 
+    @Query("SELECT * FROM room_runs WHERE id = :runId")
+    suspend fun run(runId: String): RunEntity?
+
+    /**
+     * Interrupted turns awaiting the owner's continue/dismiss decision
+     * (Phase 5d), oldest first. The card derives from this state, so it
+     * survives process death until the owner decides.
+     */
+    @Query(
+        "SELECT * FROM room_runs WHERE roomId = :roomId AND state = 'interrupted' " +
+            "ORDER BY startedAtMillis ASC",
+    )
+    fun observeInterruptedRuns(roomId: String): Flow<List<RunEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRun(run: RunEntity)
 
-    @Query("SELECT * FROM room_runs WHERE state IN ('sending', 'running')")
+    /**
+     * Compare-and-set state transition: updates only while the run is still in
+     * [fromState] and returns the rows changed. This is the claim that makes
+     * two concurrent resume/dismiss taps decide exactly once — the loser
+     * changes zero rows and does nothing.
+     */
+    @Query("UPDATE room_runs SET state = :toState WHERE id = :runId AND state = :fromState")
+    suspend fun transitionRunState(
+        runId: String,
+        fromState: String,
+        toState: String,
+    ): Int
+
+    /**
+     * Runs a killed process may have left mid-flight. `resume-claimed` is
+     * included: a kill between claiming a resume and recording its outcome
+     * returns the turn to the interrupted card instead of losing it.
+     */
+    @Query("SELECT * FROM room_runs WHERE state IN ('sending', 'running', 'resume-claimed')")
     suspend fun unfinishedRuns(): List<RunEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

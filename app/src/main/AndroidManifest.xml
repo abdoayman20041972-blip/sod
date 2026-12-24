@@ -121,6 +121,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Sōd Phase 5d: sod://room/<roomId> opens that group room.
+                 Navigation only; a link never sends, approves, or resumes. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sod" android:host="room" />
+            </intent-filter>
         </activity>
 
         <service

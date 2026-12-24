@@ -565,6 +565,8 @@ fun NavGraphBuilder.settingsNavGraph(
             state = settingsState,
             onConnect = settingsViewModel::beginGitHubDeviceFlow,
             onDisconnect = settingsViewModel::disconnectGitHub,
+            onSaveClientId = settingsViewModel::saveGitHubClientId,
+            onConnectWithToken = settingsViewModel::connectGitHubWithToken,
             onOpenVerification = { url ->
                 if (!UrlLauncher.openUrl(context, url)) {
                     settingsViewModel.reportOAuthError(context.getString(R.string.provider_auth_failed))

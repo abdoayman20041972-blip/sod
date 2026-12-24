@@ -108,7 +108,23 @@ class RuntimeRoomAgentGatewayTest {
             runs += run
         }
 
-        override suspend fun unfinishedRuns(): List<RunEntity> = runs.filter { it.state in setOf("sending", "running") }
+        override suspend fun unfinishedRuns(): List<RunEntity> = runs.filter { it.state in setOf("sending", "running", "resume-claimed") }
+
+        override suspend fun run(runId: String): RunEntity? = runs.firstOrNull { it.id == runId }
+
+        override fun observeInterruptedRuns(roomId: String): Flow<List<RunEntity>> =
+            flowOf(runs.filter { it.roomId == roomId && it.state == "interrupted" })
+
+        override suspend fun transitionRunState(
+            runId: String,
+            fromState: String,
+            toState: String,
+        ): Int {
+            val index = runs.indexOfFirst { it.id == runId && it.state == fromState }
+            if (index < 0) return 0
+            runs[index] = runs[index].copy(state = toState)
+            return 1
+        }
 
         override suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) {
             approvals += record
@@ -700,4 +716,130 @@ class RuntimeRoomAgentGatewayTest {
             host.deleteRecursively()
         }
     }
+
+    @Test
+    fun `outbox run records session baseline and fingerprint before sending`() =
+        runTest {
+            val target = FakeTarget()
+            target.onSend = { sessionId ->
+                reply(sessionId, "a-1", "done [FINAL]")
+                eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+            }
+            val dao = FakeDao()
+            gateway(target, dao).runTurn(request(readOnly = true))
+
+            val run = dao.runs.single()
+            assertEquals("session-1", run.sessionId)
+            assertEquals(target.id, run.runtimeId)
+            // Fresh session: baseline was read and was empty, stored as "" —
+            // distinct from null (unread), which disables import.
+            assertEquals("", run.baselineMessageIds)
+            assertEquals(
+                RoomFingerprints.turn("room-1", run.memberId, "do the task"),
+                run.sendFingerprint,
+            )
+            assertEquals(HandoffKind.DELEGATE.name, run.kind)
+            assertTrue(run.readOnly)
+        }
+
+    @Test
+    fun `completed reply after the baseline is imported without sending`() =
+        runTest {
+            val target = FakeTarget()
+            // Session already holds the interrupted turn's prompt and its
+            // completed reply; the baseline predates both.
+            target.reply("session-1", "a-old", "older reply")
+            target.reply("session-1", "a-new", "finished while killed")
+            val run =
+                RunEntity(
+                    id = "run-1",
+                    roomId = "room-1",
+                    memberId = member().id,
+                    state = RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                    startedAtMillis = 1L,
+                    sessionId = "session-1",
+                    baselineMessageIds = "a-old",
+                )
+
+            val imported = gateway(target).importCompletedReply(run, member())
+
+            assertEquals(RoomTurnResult.Reply("finished while killed"), imported)
+            assertTrue(target.sentPrompts.isEmpty())
+        }
+
+    @Test
+    fun `import refuses incomplete replies and unknown baselines`() =
+        runTest {
+            val target = FakeTarget()
+            // Newest assistant message has no completion mark: still in flight
+            // (or died mid-reply), so it must not be imported as finished.
+            target.messages +=
+                OpenCodeMessage(
+                    info =
+                        OpenCodeMessageInfo(
+                            id = "a-partial",
+                            sessionId = "session-1",
+                            role = "assistant",
+                            time = OpenCodeTime(created = 1L, completed = null),
+                        ),
+                    parts = listOf(OpenCodePart(type = "text", text = "half a reply")),
+                )
+            val base =
+                RunEntity(
+                    id = "run-1",
+                    roomId = "room-1",
+                    memberId = member().id,
+                    state = RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                    startedAtMillis = 1L,
+                    sessionId = "session-1",
+                    baselineMessageIds = "",
+                )
+            assertEquals(null, gateway(target).importCompletedReply(base, member()))
+            // Baseline never read: importing could resurrect an older reply.
+            assertEquals(
+                null,
+                gateway(target).importCompletedReply(base.copy(baselineMessageIds = null), member()),
+            )
+            // No session recorded (manual member): nothing to import from.
+            assertEquals(
+                null,
+                gateway(target).importCompletedReply(base.copy(sessionId = null), member()),
+            )
+            assertTrue(target.sentPrompts.isEmpty())
+        }
+
+    @Test
+    fun `resume claim transitions exactly once`() =
+        runTest {
+            val dao = FakeDao()
+            dao.runs +=
+                RunEntity(
+                    id = "run-1",
+                    roomId = "room-1",
+                    memberId = "member-1",
+                    state = RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                    startedAtMillis = 1L,
+                )
+            val repository = RoomRepository(dao)
+
+            assertTrue(
+                repository.transitionRunState(
+                    "run-1",
+                    RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                    RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
+                ),
+            )
+            // The concurrent second tap changes zero rows and does nothing.
+            assertTrue(
+                !repository.transitionRunState(
+                    "run-1",
+                    RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                    RuntimeRoomAgentGateway.RUN_DISMISSED,
+                ),
+            )
+            assertEquals(
+                RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
+                dao.runs.single().state,
+            )
+        }
 }

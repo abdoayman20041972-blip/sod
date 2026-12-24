@@ -57,7 +57,10 @@ import com.yugahashimoto.andcode.core.security.ApprovalPolicy
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
+import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -530,6 +533,7 @@ fun RoomScreen(
     val pendingManual by viewModel.pendingManualTasks.collectAsState()
     val taskCards by viewModel.taskCards.collectAsState()
     val usage by viewModel.usage.collectAsState()
+    val interruptedRuns by viewModel.interruptedRuns(room.id).collectAsState(initial = emptyList())
     val running = room.id in runningRooms
     val roomApprovals = pendingApprovals.filter { it.roomId == room.id }
     val roomManual = pendingManual.filter { it.roomId == room.id }
@@ -539,6 +543,11 @@ fun RoomScreen(
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+    // Quota refreshes when the room opens (and again as turns settle); the
+    // card shows when the figures were taken, or that quota is not reported.
+    LaunchedEffect(room.id) {
+        viewModel.refreshUsage(room.id)
     }
     LaunchedEffect(running, messages.size, members.size) {
         viewModel.refreshUsage(room.id)
@@ -560,6 +569,15 @@ fun RoomScreen(
             MembersCard(members = members, viewModel = viewModel)
             TaskCard(live = taskCards[room.id], last = tasks.firstOrNull())
             UsageCard(members = members, usage = usage)
+            interruptedRuns.forEach { run ->
+                InterruptedRunCard(
+                    run = run,
+                    member = members.firstOrNull { it.id == run.memberId },
+                    running = running,
+                    onContinue = { viewModel.resumeInterrupted(run.id) },
+                    onDismiss = { viewModel.dismissInterrupted(run.id) },
+                )
+            }
             RoomTranscript(
                 messages = messages,
                 members = members,
@@ -833,6 +851,20 @@ private fun UsageLine(
         } else {
             stringResource(R.string.sod_room_quota_not_reported)
         }
+    usage?.quotaResetsAtEpochSeconds?.let { resetsAt ->
+        parts +=
+            stringResource(
+                R.string.sod_room_quota_resets,
+                formatQuotaTime(resetsAt * 1000),
+            )
+    }
+    val updatedAt = usage?.quotaUpdatedAtMillis
+    parts +=
+        if (updatedAt != null) {
+            stringResource(R.string.sod_room_quota_updated, formatQuotaTime(updatedAt))
+        } else {
+            stringResource(R.string.sod_room_quota_update_unknown)
+        }
     Text(
         text = parts.joinToString(" · "),
         style = MaterialTheme.typography.bodySmall,
@@ -1055,6 +1087,88 @@ private fun RoomApprovalCard(
                 }
                 Text(
                     text = stringResource(R.string.sod_room_approval_note),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+/** Local time for quota freshness/reset labels; the date rides along off-day. */
+private fun formatQuotaTime(millis: Long): String {
+    val pattern =
+        if (SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(millis)) ==
+            SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        ) {
+            "HH:mm"
+        } else {
+            "yyyy-MM-dd HH:mm"
+        }
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
+}
+
+/**
+ * Phase 5d: an interrupted turn waiting on the owner. Continue first imports
+ * a reply that completed after the baseline if one exists, else sends one
+ * follow-up in the same session; dismiss re-sends nothing. Nothing here runs
+ * automatically, and both actions claim the decision exactly once.
+ */
+@Composable
+private fun InterruptedRunCard(
+    run: RunEntity,
+    member: MemberEntity?,
+    running: Boolean,
+    onContinue: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+            ),
+    ) {
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text =
+                    if (member != null) {
+                        stringResource(
+                            R.string.sod_room_interrupted_title_member,
+                            member.mentionSlug,
+                        )
+                    } else {
+                        stringResource(R.string.sod_room_interrupted_title)
+                    },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = stringResource(R.string.sod_room_interrupted_body),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (run.readOnly) {
+                Text(
+                    text = stringResource(R.string.sod_room_interrupted_read_only),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = !running && member?.enabled == true,
+                    onClick = onContinue,
+                ) {
+                    Text(stringResource(R.string.sod_room_interrupted_continue))
+                }
+                OutlinedButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.sod_room_interrupted_dismiss))
+                }
+            }
+            if (running) {
+                Text(
+                    text = stringResource(R.string.sod_room_interrupted_busy),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

@@ -845,6 +845,7 @@ class AndCodeApplication : Application() {
         roomRepository =
             RoomRepository(
                 Room.databaseBuilder(this, SodRoomDatabase::class.java, SodRoomDatabase.DATABASE_NAME)
+                    .addMigrations(SodRoomDatabase.MIGRATION_1_2)
                     .build()
                     .roomDao(),
             )

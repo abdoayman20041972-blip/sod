@@ -27,6 +27,39 @@ class GitHubAuthRepositoryTest {
         assertTrue(GitHubAuthRepositoryTestProbe.isConfigured("client-id"))
     }
 
+    @Test
+    fun `owner-entered client id wins over the build-time one`() {
+        assertEquals("owner-id", resolveGitHubClientId(" owner-id ", "build-id"))
+        assertEquals("build-id", resolveGitHubClientId("", "build-id"))
+        assertEquals("build-id", resolveGitHubClientId(null, " build-id "))
+        assertEquals("", resolveGitHubClientId("  ", ""))
+        assertEquals("", resolveGitHubClientId(null, ""))
+    }
+
+    @Test
+    fun `oauth errors name the fix instead of a bare http code`() {
+        assertTrue(
+            gitHubOAuthErrorMessage("device_flow_disabled", null, 400)
+                .contains("Enable it"),
+        )
+        assertTrue(
+            gitHubOAuthErrorMessage("incorrect_client_credentials", null, 401)
+                .contains("client ID"),
+        )
+        assertEquals(
+            "GitHub authorization was denied",
+            gitHubOAuthErrorMessage("access_denied", "ignored", 200),
+        )
+        assertEquals(
+            "something specific",
+            gitHubOAuthErrorMessage("unknown_error", "something specific", 500),
+        )
+        assertEquals(
+            "GitHub request failed: 500",
+            gitHubOAuthErrorMessage(null, null, 500),
+        )
+    }
+
     /**
      * Confirmed on a real device: connecting GitHub failed once with "Unable to resolve host
      * github.com" and succeeded moments later with no other change - a transient DNS blip, not a

@@ -4,7 +4,7 @@ import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 
 /**
- * Honest per-member usage for the room counter (Phase 5c).
+ * Honest per-member usage for the room counter (Phase 5c, quota freshness 5d).
  *
  * Turns and tokens/cost come only from what the member's tool itself reported
  * on finished runs; a tool that reported nothing shows nulls, which the UI
@@ -12,6 +12,10 @@ import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
  * [quotaUsedPercent] is the tool's own subscription rate-limit snapshot
  * (Codex/Antigravity/Claude Code report one; OpenCode and manual members do
  * not), and [quotaResetsAtEpochSeconds] its reported reset, when it gives one.
+ * [quotaUpdatedAtMillis] is when that snapshot was taken (the snapshot's own
+ * timestamp), or when a refresh on room open checked and still found no
+ * reported quota; null means no check time is known and the UI says so
+ * instead of implying the number is fresh.
  */
 data class MemberUsage(
     val memberId: String,
@@ -21,6 +25,7 @@ data class MemberUsage(
     val reportedCost: Double?,
     val quotaUsedPercent: Float?,
     val quotaResetsAtEpochSeconds: Long?,
+    val quotaUpdatedAtMillis: Long? = null,
 )
 
 object RoomUsage {
@@ -28,12 +33,15 @@ object RoomUsage {
      * Summarizes [runs] for one member plus the tool's live [rateLimits]
      * snapshot (null when the tool does not report quota). Token/cost totals
      * stay null until at least one run actually reported them.
+     * [quotaCheckedAtMillis] is when a refresh last succeeded; it only labels
+     * freshness when the snapshot itself carries no timestamp.
      */
     fun summarize(
         memberId: String,
         modelId: String?,
         runs: List<RunEntity>,
         rateLimits: SubscriptionRateLimit?,
+        quotaCheckedAtMillis: Long? = null,
     ): MemberUsage {
         val mine = runs.filter { it.memberId == memberId }
         val group = rateLimits?.primaryGroup(modelId)
@@ -48,6 +56,7 @@ object RoomUsage {
             reportedCost = mine.mapNotNull { it.reportedCost }.takeIf { it.isNotEmpty() }?.sum(),
             quotaUsedPercent = peakWindow?.usedPercent,
             quotaResetsAtEpochSeconds = peakWindow?.resetsAtEpochSeconds,
+            quotaUpdatedAtMillis = rateLimits?.updatedAtMs ?: quotaCheckedAtMillis,
         )
     }
 }

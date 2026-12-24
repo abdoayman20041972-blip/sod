@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,6 +21,7 @@ import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.diagnostics.StallDiagnosis
 import com.yugahashimoto.andcode.core.diagnostics.explain
 import com.yugahashimoto.andcode.core.security.ApprovalPolicy
+import com.yugahashimoto.andcode.feature.room.RoomDeepLink
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 
 class RuntimeNotificationHelper(private val context: Context) {
@@ -386,6 +388,87 @@ class RuntimeNotificationHelper(private val context: Context) {
         runCatching { manager.cancel(NOTIFICATION_ID_STARTUP_COMMANDS) }
     }
 
+    /**
+     * Phase 5d: a room member is waiting on the owner's approval card. Tapping
+     * opens that room (deep link), where the once-only card decides — the
+     * notification itself carries no approve/reject action, so nothing is
+     * decided from the shade. [description] is already secret-redacted.
+     */
+    fun notifyRoomApproval(
+        approvalId: String,
+        roomId: String,
+        memberSlug: String,
+        description: String,
+    ) {
+        if (!canPostNotifications()) return
+        val notification =
+            NotificationCompat.Builder(context, CHANNEL_APPROVALS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(context.getString(R.string.sod_room_approval_title, memberSlug))
+                .setContentText(description)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(description))
+                .setContentIntent(roomPendingIntent(roomId, "room-approval:$approvalId"))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+        safeNotify(roomNotificationId(approvalId, "approval"), notification)
+    }
+
+    fun cancelRoomApproval(approvalId: String) {
+        runCatching { manager.cancel(roomNotificationId(approvalId, "approval")) }
+    }
+
+    /**
+     * Phase 5d: a room turn was interrupted by a killed process and was not
+     * re-sent. Tapping opens its room, where the continue/dismiss card waits.
+     */
+    fun notifyRoomInterrupted(roomId: String) {
+        if (!canPostNotifications()) return
+        val notification =
+            NotificationCompat.Builder(context, CHANNEL_STATUS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(context.getString(R.string.sod_room_interrupted_title))
+                .setContentText(context.getString(R.string.sod_room_interrupted_notification))
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText(context.getString(R.string.sod_room_interrupted_notification)),
+                )
+                .setContentIntent(roomPendingIntent(roomId, "room-interrupted:$roomId"))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+        safeNotify(roomNotificationId(roomId, "interrupted"), notification)
+    }
+
+    /**
+     * Opens [roomId]'s room via its `sod://room/<id>` deep link. The data URI
+     * is part of PendingIntent identity, so different rooms never share one
+     * intent the way extras-only intents would.
+     */
+    private fun roomPendingIntent(
+        roomId: String,
+        requestKey: String,
+    ): PendingIntent {
+        val intent =
+            Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = Uri.parse(RoomDeepLink.uri(roomId))
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_ROOM_ID, roomId)
+            }
+        return PendingIntent.getActivity(
+            context,
+            requestKey.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun roomNotificationId(
+        key: String,
+        kind: String,
+    ): Int = NOTIFICATION_ID_BASE_ROOM + ((key + kind).hashCode() and NOTIFICATION_ID_MASK)
+
     private fun ensureChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -432,6 +515,10 @@ class RuntimeNotificationHelper(private val context: Context) {
         private const val NOTIFICATION_ID_BASE_PERMISSION = 1_000_000
         private const val NOTIFICATION_ID_BASE_QUESTION = 3_000_000
         private const val NOTIFICATION_ID_BASE_STATUS = 5_000_000
+        private const val NOTIFICATION_ID_BASE_ROOM = 7_100_000
+
+        /** The room a notification tap opens (Phase 5d); mirrors the deep link. */
+        const val EXTRA_ROOM_ID = "room_id"
         const val EXTRA_OPEN_ACTIVITY = "open_activity"
         const val EXTRA_OPEN_CHAT = "open_chat"
         const val EXTRA_SESSION_ID = "session_id"

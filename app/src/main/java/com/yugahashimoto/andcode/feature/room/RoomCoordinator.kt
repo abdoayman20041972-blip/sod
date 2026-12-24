@@ -1,7 +1,9 @@
 package com.yugahashimoto.andcode.feature.room
 
 import android.content.Context
+import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
+import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
 import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
@@ -9,6 +11,7 @@ import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
+import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
@@ -61,6 +64,40 @@ class RoomCoordinator(
 
     private val jobs = mutableMapOf<String, Job>()
     private val engines = mutableMapOf<String, RoomEngine>()
+
+    /** Double-send lock: identical submissions are claimed by fingerprint (5d). */
+    private val submissionGuard = RoomSubmissionGuard(clock = clock)
+
+    private val notifications by lazy { RuntimeNotificationHelper(context) }
+
+    init {
+        // Approval cards live in the room; the notification only brings the
+        // owner to that room (deep link) and is cancelled when the card is
+        // decided, timed out, or answered elsewhere. Nothing is decided from
+        // the shade.
+        var notified = emptyMap<String, PendingRoomApproval>()
+        scope.launch {
+            approvals.pending.collect { pending ->
+                val current = pending.associateBy { it.id }
+                (current.keys - notified.keys).forEach { id ->
+                    current.getValue(id).let { approval ->
+                        runCatching {
+                            notifications.notifyRoomApproval(
+                                approvalId = approval.id,
+                                roomId = approval.roomId,
+                                memberSlug = approval.memberSlug,
+                                description = approval.description,
+                            )
+                        }
+                    }
+                }
+                (notified.keys - current.keys).forEach { id ->
+                    runCatching { notifications.cancelRoomApproval(id) }
+                }
+                notified = current
+            }
+        }
+    }
 
     /** Live task card per room: who is working now, on what kind of handoff. */
     private val mutableTaskCards = MutableStateFlow<Map<String, RoomTaskCard>>(emptyMap())
@@ -243,8 +280,15 @@ class RoomCoordinator(
                             it.kind == BackendKind.LOCAL
                     }
                 }
+            // Refresh on demand (the room screen asks on open): a successful
+            // refresh stamps the check time even when the tool still reports
+            // no quota, so "not reported" is dated, not implied fresh. A
+            // failed refresh stamps nothing and the snapshot keeps its own
+            // older timestamp.
+            var checkedAtMillis: Long? = null
             if (target != null && target.canRefreshRateLimits) {
                 runCatching { target.refreshRateLimits() }
+                    .onSuccess { checkedAtMillis = clock() }
             }
             member.id to
                 RoomUsage.summarize(
@@ -252,18 +296,32 @@ class RoomCoordinator(
                     modelId = member.modelId,
                     runs = runs,
                     rateLimits = target?.rateLimits?.value,
+                    quotaCheckedAtMillis = checkedAtMillis,
                 )
         }
     }
 
-    /** Submits a user message; false when the room already has a run in flight. */
+    /**
+     * Submits a user message; false when the room already has a run in flight
+     * or when the identical submission was just claimed (double tap / double
+     * resume — [RoomSubmissionGuard]). [dedupKey] claims by key instead of
+     * text, for the one follow-up an interrupted run may spawn.
+     * [forceReadOnly] keeps every turn of this submission read-only (resume
+     * of an interrupted read-only turn).
+     */
     fun submit(
         roomId: String,
         text: String,
+        forceReadOnly: Boolean = false,
+        dedupKey: String? = null,
     ): Boolean {
         if (text.isBlank()) return false
+        val fingerprint =
+            dedupKey?.let { RoomFingerprints.key(it) }
+                ?: RoomFingerprints.submission(roomId, text)
         synchronized(jobs) {
             if (roomId in mutableRunningRooms.value) return false
+            if (!submissionGuard.tryClaim(roomId, fingerprint)) return false
             mutableRunningRooms.update { it + roomId }
         }
         val job =
@@ -271,7 +329,7 @@ class RoomCoordinator(
                 try {
                     RoomExecutionService.start(context, roomId)
                     runtimeWork.withLease("room:$roomId") {
-                        runRoom(roomId, text)
+                        runRoom(roomId, text, forceReadOnly)
                     }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
@@ -285,6 +343,7 @@ class RoomCoordinator(
                         )
                     }
                 } finally {
+                    submissionGuard.release(roomId, fingerprint)
                     synchronized(jobs) {
                         jobs.remove(roomId)
                         engines.remove(roomId)
@@ -309,6 +368,7 @@ class RoomCoordinator(
     private suspend fun runRoom(
         roomId: String,
         text: String,
+        forceReadOnly: Boolean = false,
     ) {
         val room = repository.room(roomId) ?: return
         // Rooms created before the folder was materialised get it now, before any turn.
@@ -326,17 +386,7 @@ class RoomCoordinator(
                 approvalTimeoutMillis = room.approvalTimeoutMillis,
                 dailyMemberTurnBudget = room.dailyMemberTurnBudget,
             )
-        val gateway =
-            RuntimeRoomAgentGateway(
-                registry = registry,
-                repository = repository,
-                roomId = roomId,
-                workspacePath = room.workspacePath,
-                approvals = approvals,
-                manual = manual,
-                ensureLocalRuntime = ensureLocalRuntime,
-                approvalTimeoutMillis = policy.approvalTimeoutMillis,
-            )
+        val gateway = gateway(room, policy.approvalTimeoutMillis)
 
         // Persist in append order: the engine calls back synchronously, a single
         // consumer writes, so seq order on disk matches the transcript.
@@ -352,6 +402,7 @@ class RoomCoordinator(
                 initialMessages = history,
                 initialLastSeenSeq = memberEntities.associate { it.id to it.lastSeenSeq },
                 onMessage = { message -> persistQueue.trySend(message) },
+                forceReadOnly = forceReadOnly,
                 onTurnStart = { member, kind, readOnly ->
                     mutableTaskCards.update { cards ->
                         cards +
@@ -444,15 +495,216 @@ class RoomCoordinator(
         }
     }
 
+    private fun gateway(
+        room: RoomEntity,
+        approvalTimeoutMillis: Long,
+    ): RuntimeRoomAgentGateway =
+        RuntimeRoomAgentGateway(
+            registry = registry,
+            repository = repository,
+            roomId = room.id,
+            workspacePath = room.workspacePath,
+            approvals = approvals,
+            manual = manual,
+            ensureLocalRuntime = ensureLocalRuntime,
+            approvalTimeoutMillis = approvalTimeoutMillis,
+        )
+
+    /** How an owner's continue/dismiss decision on an interrupted turn ended. */
+    enum class ResumeOutcome {
+        /** A completed reply was found after the baseline and imported; nothing re-ran. */
+        IMPORTED,
+
+        /** No completed reply existed; one follow-up message was sent in the same session. */
+        FOLLOW_UP_SENT,
+
+        /** The owner dismissed the turn; nothing was re-sent. */
+        DISMISSED,
+
+        /** Room busy, or another tap already claimed this decision. Nothing was sent. */
+        BUSY,
+
+        /** The run or its member no longer exists; the card can only be dismissed. */
+        NOT_FOUND,
+    }
+
+    /**
+     * Owner chose "continue" on an interrupted turn (Phase 5d). Never called
+     * automatically. The decision is claimed by compare-and-set, so concurrent
+     * taps act exactly once. First the honesty check: a reply that completed
+     * in the member's session after the recorded baseline is imported instead
+     * of re-executing. Otherwise exactly one follow-up message is sent in the
+     * same session, telling the member the previous turn was interrupted and
+     * may have partly executed; the interrupted run is marked superseded
+     * before that send, so a kill in between loses the resume rather than
+     * ever double-running it.
+     */
+    suspend fun resumeInterrupted(runId: String): ResumeOutcome {
+        val run = repository.run(runId) ?: return ResumeOutcome.NOT_FOUND
+        if (run.state != RuntimeRoomAgentGateway.RUN_INTERRUPTED) return ResumeOutcome.BUSY
+        val room = repository.room(run.roomId) ?: return ResumeOutcome.NOT_FOUND
+        // Hold the room slot while deciding, so no other submission can race
+        // the import's seq allocation or the follow-up.
+        synchronized(jobs) {
+            if (room.id in mutableRunningRooms.value) return ResumeOutcome.BUSY
+            mutableRunningRooms.update { it + room.id }
+        }
+        var slotHeld = true
+        try {
+            return resumeClaimed(run, room) {
+                slotHeld = false
+                synchronized(jobs) { mutableRunningRooms.update { it - room.id } }
+            }
+        } finally {
+            // Once the follow-up submission owns the slot, releasing it here
+            // would mark a running room idle; only release what we still hold.
+            if (slotHeld) {
+                synchronized(jobs) { mutableRunningRooms.update { it - room.id } }
+            }
+        }
+    }
+
+    /** The claimed half of [resumeInterrupted]; the room slot is already held. */
+    private suspend fun resumeClaimed(
+        run: RunEntity,
+        room: RoomEntity,
+        releaseSlot: () -> Unit,
+    ): ResumeOutcome {
+        val claimed =
+            repository.transitionRunState(
+                run.id,
+                RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
+            )
+        if (!claimed) return ResumeOutcome.BUSY
+        try {
+            val memberEntity =
+                repository.members(room.id).firstOrNull { it.id == run.memberId && it.enabled }
+            if (memberEntity == null) {
+                revertClaim(run.id)
+                return ResumeOutcome.NOT_FOUND
+            }
+            val member = memberEntity.toRoomMember()
+            val imported =
+                gateway(room, room.approvalTimeoutMillis).importCompletedReply(run, member)
+            if (imported != null) {
+                repository.appendMessage(
+                    roomId = room.id,
+                    authorKind = RoomAuthorKind.MEMBER.name,
+                    authorMemberId = member.id,
+                    text = imported.text,
+                )
+                repository.upsertRun(
+                    run.copy(
+                        state = RuntimeRoomAgentGateway.RUN_COMPLETED,
+                        finishedAtMillis = clock(),
+                        inputTokens = imported.inputTokens,
+                        outputTokens = imported.outputTokens,
+                        reportedCost = imported.reportedCost,
+                    ),
+                )
+                repository.appendMessage(
+                    roomId = room.id,
+                    authorKind = RoomAuthorKind.SYSTEM.name,
+                    authorMemberId = null,
+                    text =
+                        context.getString(
+                            R.string.sod_room_interrupted_imported,
+                            member.mentionSlug,
+                        ),
+                )
+                return ResumeOutcome.IMPORTED
+            }
+            // No completed reply to import. Supersede before sending (see
+            // resumeInterrupted), then release the room slot so submit can
+            // claim it under the submission guard with this run's dedup key.
+            val superseded =
+                repository.transitionRunState(
+                    run.id,
+                    RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
+                    RuntimeRoomAgentGateway.RUN_SUPERSEDED,
+                )
+            if (!superseded) return ResumeOutcome.BUSY
+            releaseSlot()
+            val sent =
+                submit(
+                    roomId = room.id,
+                    text =
+                        context.getString(
+                            R.string.sod_room_interrupted_follow_up,
+                            member.mentionSlug,
+                        ),
+                    forceReadOnly = run.readOnly,
+                    dedupKey = "resume:${run.id}",
+                )
+            if (!sent) {
+                // Room became busy or the guard refused: the card comes back
+                // and the owner can decide again. Nothing was sent.
+                repository.transitionRunState(
+                    run.id,
+                    RuntimeRoomAgentGateway.RUN_SUPERSEDED,
+                    RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                )
+                return ResumeOutcome.BUSY
+            }
+            return ResumeOutcome.FOLLOW_UP_SENT
+        } catch (cancellation: CancellationException) {
+            withContext(NonCancellable) { revertClaim(run.id) }
+            throw cancellation
+        } catch (error: Exception) {
+            revertClaim(run.id)
+            throw error
+        }
+    }
+
+    /** Returns a claimed resume to the interrupted card; no-op once superseded. */
+    private suspend fun revertClaim(runId: String) {
+        runCatching {
+            repository.transitionRunState(
+                runId,
+                RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
+                RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+            )
+        }
+    }
+
+    /**
+     * Owner chose "dismiss" on an interrupted turn: claimed by compare-and-set
+     * exactly like continue, and nothing is ever re-sent for it.
+     */
+    suspend fun dismissInterrupted(runId: String): ResumeOutcome {
+        val run = repository.run(runId) ?: return ResumeOutcome.NOT_FOUND
+        val dismissed =
+            repository.transitionRunState(
+                run.id,
+                RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                RuntimeRoomAgentGateway.RUN_DISMISSED,
+            )
+        if (!dismissed) return ResumeOutcome.BUSY
+        if (!isRunning(run.roomId)) {
+            runCatching {
+                repository.appendMessage(
+                    roomId = run.roomId,
+                    authorKind = RoomAuthorKind.SYSTEM.name,
+                    authorMemberId = null,
+                    text = context.getString(R.string.sod_room_interrupted_dismissed),
+                )
+            }
+        }
+        return ResumeOutcome.DISMISSED
+    }
+
     companion object {
         const val TASK_RUNNING = "running"
     }
 
     /**
      * Startup reconciliation: a run left unfinished by a killed process is marked
-     * interrupted and announced in its room. It is never re-sent automatically — the
-     * member may already have executed tools, and only the owner decides what happens
-     * next (full resume UX is Phase 5d).
+     * interrupted, announced in its room, and notified with a deep link to that
+     * room, where the continue/dismiss card waits (Phase 5d). It is never
+     * re-sent automatically — the member may already have executed tools, and
+     * only the owner decides what happens next. A run killed mid-resume-claim
+     * returns to the card silently; it was already announced once.
      */
     suspend fun reconcileInterruptedRuns() {
         val unfinished = runCatching { repository.unfinishedRuns() }.getOrDefault(emptyList())
@@ -467,18 +719,21 @@ class RoomCoordinator(
                 )
             }
         }
-        unfinished.map { it.roomId }.distinct().forEach { roomId ->
-            runCatching {
-                repository.appendMessage(
-                    roomId = roomId,
-                    authorKind = RoomAuthorKind.SYSTEM.name,
-                    authorMemberId = null,
-                    text =
-                        "A member turn was interrupted (the app was stopped). It was not " +
-                            "re-sent automatically; send a new message when you are ready.",
-                )
+        unfinished
+            .filter { it.state != RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED }
+            .map { it.roomId }
+            .distinct()
+            .forEach { roomId ->
+                runCatching {
+                    repository.appendMessage(
+                        roomId = roomId,
+                        authorKind = RoomAuthorKind.SYSTEM.name,
+                        authorMemberId = null,
+                        text = context.getString(R.string.sod_room_interrupted_announce),
+                    )
+                }
+                runCatching { notifications.notifyRoomInterrupted(roomId) }
             }
-        }
     }
 }
 

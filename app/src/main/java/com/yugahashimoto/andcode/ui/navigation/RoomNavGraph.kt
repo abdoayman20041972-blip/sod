@@ -8,6 +8,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.yugahashimoto.andcode.data.room.RoomEntity
 import com.yugahashimoto.andcode.feature.room.RoomListScreen
 import com.yugahashimoto.andcode.feature.room.RoomScreen
 import com.yugahashimoto.andcode.feature.room.RoomViewModel
@@ -33,13 +34,14 @@ fun NavGraphBuilder.roomNavGraph(
         arguments = listOf(navArgument("roomId") { type = NavType.StringType }),
     ) { backStackEntry ->
         val roomId = decodeRouteArg(backStackEntry.arguments?.getString("roomId").orEmpty())
-        val rooms by roomViewModel.rooms.collectAsState(initial = emptyList())
-        val room = rooms.firstOrNull { it.id == roomId }
+        // Null until the list first loads, so a deep link to a deleted room
+        // (loaded, absent) drops to the list instead of a blank screen, while
+        // a still-loading list waits.
+        val rooms: List<RoomEntity>? by roomViewModel.rooms.collectAsState(initial = null)
+        val room = rooms?.firstOrNull { it.id == roomId }
         if (room == null) {
-            // Deleted (or not loaded yet) while on screen; drop back to the list only
-            // once the list itself has loaded without it.
             LaunchedEffect(rooms) {
-                if (rooms.isNotEmpty()) navController.popBackStack()
+                if (rooms != null) navController.popBackStack()
             }
         } else {
             RoomScreen(

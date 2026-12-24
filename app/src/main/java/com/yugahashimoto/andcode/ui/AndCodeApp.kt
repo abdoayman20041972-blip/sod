@@ -180,6 +180,7 @@ import com.yugahashimoto.andcode.ui.navigation.SCHEDULE_EDIT_ROUTE_PATTERN
 import com.yugahashimoto.andcode.ui.navigation.WORKSPACE_DETAIL_ROUTE
 import com.yugahashimoto.andcode.ui.navigation.decodeRouteArg
 import com.yugahashimoto.andcode.ui.navigation.guestBrowserRoute
+import com.yugahashimoto.andcode.ui.navigation.roomDetailRoute
 import com.yugahashimoto.andcode.ui.navigation.roomNavGraph
 import com.yugahashimoto.andcode.ui.navigation.scheduleDetailRoute
 import com.yugahashimoto.andcode.ui.navigation.scheduleEditRoute
@@ -256,6 +257,9 @@ fun AndCodeApp(
     uiFontSize: Int = 16,
     chatDeepLink: ChatDeepLink? = null,
     onChatDeepLinkConsumed: () -> Unit = {},
+    /** Phase 5d room deep link: room id plus a per-tap token, like [chatDeepLink]. */
+    roomDeepLink: Pair<String, Long>? = null,
+    onRoomDeepLinkConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1068,6 +1072,15 @@ fun AndCodeApp(
         val title = knownSession?.session?.title?.takeIf(String::isNotBlank) ?: link.sessionId
         pendingSession = link.sessionId to title
         navController.navigate(ROUTE_CHAT) { launchSingleTop = true }
+    }
+
+    // Phase 5d: a sod://room/<id> link or a room notification tap opens that
+    // room. Consumed at once so a stale link never navigates again; an id
+    // with no such room drops back to the room list in the nav graph.
+    LaunchedEffect(roomDeepLink) {
+        val link = roomDeepLink ?: return@LaunchedEffect
+        onRoomDeepLinkConsumed()
+        navController.navigate(roomDetailRoute(link.first)) { launchSingleTop = true }
     }
 
     // Lets the in-guest agent open or preview the browser for the user, or hand it over and wait,

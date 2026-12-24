@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
+import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,9 +115,23 @@ class RoomViewModel(
 
     fun tasks(roomId: String): Flow<List<TaskEntity>> = repository.observeTasks(roomId)
 
+    /** Interrupted turns awaiting the owner's continue/dismiss decision (5d). */
+    fun interruptedRuns(roomId: String): Flow<List<RunEntity>> = repository.observeInterruptedRuns(roomId)
+
+    fun resumeInterrupted(runId: String) {
+        viewModelScope.launch { runCatching { coordinator.resumeInterrupted(runId) } }
+    }
+
+    fun dismissInterrupted(runId: String) {
+        viewModelScope.launch { runCatching { coordinator.dismissInterrupted(runId) } }
+    }
+
     fun refreshUsage(roomId: String) {
         viewModelScope.launch {
-            mutableUsage.value = runCatching { coordinator.usage(roomId) }.getOrDefault(emptyMap())
+            // Keep the last known figures (with their own timestamps) when a
+            // refresh fails, instead of blanking them into a false "nothing".
+            runCatching { coordinator.usage(roomId) }
+                .onSuccess { mutableUsage.value = it }
         }
     }
 

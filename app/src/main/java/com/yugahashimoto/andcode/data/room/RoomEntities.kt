@@ -106,7 +106,17 @@ data class TaskEntity(
     val turnsUsed: Int = 0,
 )
 
-/** One member turn, written before sending (outbox) so a kill cannot double-run it. */
+/**
+ * One member turn, written before sending (outbox) so a kill cannot double-run it.
+ *
+ * Phase 5d adds what an honest resume needs, all recorded before the prompt is
+ * sent: the member session it went to, the baseline of session message ids
+ * taken before sending (newline-joined; null when the baseline could not be
+ * read, which disables reply import rather than guessing), the send
+ * fingerprint, and whether the turn was read-only — a follow-up after an
+ * interruption must not silently become a write turn. No prompt text, token,
+ * or credential is stored here.
+ */
 @Entity(tableName = "room_runs")
 data class RunEntity(
     @PrimaryKey val id: String,
@@ -119,6 +129,18 @@ data class RunEntity(
     val outputTokens: Long? = null,
     /** Reported cost only; null means "not reported", never a false zero. */
     val reportedCost: Double? = null,
+    /** Member session the turn was sent to; null for manual members. */
+    val sessionId: String? = null,
+    /** Local runtime that owns [sessionId]; null for manual members. */
+    val runtimeId: String? = null,
+    /** Session message ids present before sending, newline-joined; null = unread. */
+    val baselineMessageIds: String? = null,
+    /** SHA-256 of the sent packet (see RoomFingerprints); never the packet. */
+    val sendFingerprint: String? = null,
+    /** Handoff kind name (ASK/DELEGATE) the turn ran under. */
+    val kind: String? = null,
+    /** True when the turn was read-only; a resume follow-up stays read-only. */
+    val readOnly: Boolean = false,
 )
 
 @Entity(tableName = "approval_records")

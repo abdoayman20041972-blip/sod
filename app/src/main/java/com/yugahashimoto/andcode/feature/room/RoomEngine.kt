@@ -33,6 +33,12 @@ class RoomEngine(
     private val onMessage: (RoomMessage) -> Unit = {},
     /** Called as each turn starts, so the caller can show a live task card. */
     private val onTurnStart: (member: RoomMember, kind: HandoffKind, readOnly: Boolean) -> Unit = { _, _, _ -> },
+    /**
+     * Phase 5d: every turn of this submission stays read-only. A resume
+     * follow-up to an interrupted read-only turn must not silently become a
+     * write turn just because it names one member.
+     */
+    private val forceReadOnly: Boolean = false,
 ) {
     private val membersBySlug: Map<String, RoomMember>
     private val membersById: Map<String, RoomMember>
@@ -109,7 +115,15 @@ class RoomEngine(
                             }
                         } else {
                             membersBySlug[mention.slug]?.let { member ->
-                                queue += WorkItem(member, mention.kind, text, 0, readOnly = false, memberInitiated = false)
+                                queue +=
+                                    WorkItem(
+                                        member,
+                                        mention.kind,
+                                        text,
+                                        0,
+                                        readOnly = forceReadOnly,
+                                        memberInitiated = false,
+                                    )
                             }
                         }
                     }
@@ -129,7 +143,15 @@ class RoomEngine(
                                 0,
                                 "No mention and no leader; message kept as a note, nothing ran.",
                             )
-                    queue += WorkItem(leader, HandoffKind.ASK, text, 0, readOnly = false, memberInitiated = false)
+                    queue +=
+                        WorkItem(
+                            leader,
+                            HandoffKind.ASK,
+                            text,
+                            0,
+                            readOnly = forceReadOnly,
+                            memberInitiated = false,
+                        )
                 }
             }
 
@@ -439,7 +461,7 @@ class RoomEngine(
                         kind = mention.kind,
                         taskText = replyText,
                         depth = item.depth + 1,
-                        readOnly = mention.isAll,
+                        readOnly = mention.isAll || forceReadOnly,
                         memberInitiated = true,
                         resume = resume,
                     )

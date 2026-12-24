@@ -113,4 +113,21 @@ class RoomRepository(
     suspend fun upsertTask(task: TaskEntity) = dao.upsertTask(task)
 
     suspend fun runs(roomId: String): List<RunEntity> = dao.runs(roomId)
+
+    // --- Phase 5d: interrupted-turn resume ---
+
+    suspend fun run(runId: String): RunEntity? = dao.run(runId)
+
+    fun observeInterruptedRuns(roomId: String): Flow<List<RunEntity>> = dao.observeInterruptedRuns(roomId)
+
+    /**
+     * Claims one state transition for a run; true only for the caller that
+     * actually moved it out of [fromState]. Concurrent resume/dismiss taps
+     * therefore act exactly once.
+     */
+    suspend fun transitionRunState(
+        runId: String,
+        fromState: String,
+        toState: String,
+    ): Boolean = dao.transitionRunState(runId, fromState, toState) == 1
 }

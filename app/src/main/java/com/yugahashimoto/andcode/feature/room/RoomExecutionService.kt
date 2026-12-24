@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -22,6 +23,9 @@ import com.yugahashimoto.andcode.R
  * mid-turn when the user leaves the app, and tells the user a member is working.
  */
 class RoomExecutionService : Service() {
+    /** Room whose turn is running; its notification opens that room (5d). */
+    private var currentRoomId: String? = null
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -33,6 +37,7 @@ class RoomExecutionService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        intent?.getStringExtra(EXTRA_ROOM_ID)?.let { currentRoomId = it }
         if (intent?.action == ACTION_STOP) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -67,12 +72,18 @@ class RoomExecutionService : Service() {
     }
 
     private fun notification(): Notification {
+        val roomId = currentRoomId
         val openIntent =
             PendingIntent.getActivity(
                 this,
-                0,
+                (roomId ?: "room").hashCode(),
                 Intent(this, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    if (roomId != null) {
+                        action = Intent.ACTION_VIEW
+                        data = Uri.parse(RoomDeepLink.uri(roomId))
+                        putExtra(EXTRA_ROOM_ID, roomId)
+                    }
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
