@@ -21,6 +21,25 @@ class RoomRepository(
 
     fun observeAccountProfiles(): Flow<List<AccountProfileEntity>> = dao.observeAccountProfiles()
 
+    // --- Phase 5e: reusable profiles, member edit/delete ---
+
+    fun observeAllMembers(): Flow<List<MemberEntity>> = dao.observeAllMembers()
+
+    suspend fun member(memberId: String): MemberEntity? = dao.member(memberId)
+
+    /** Deletes the member and its session bindings; messages stay as history. */
+    suspend fun deleteMember(memberId: String) {
+        dao.deleteMemberSessions(memberId)
+        dao.deleteMember(memberId)
+    }
+
+    suspend fun deleteMemberSessions(memberId: String) = dao.deleteMemberSessions(memberId)
+
+    suspend fun clearOtherLeaders(
+        roomId: String,
+        exceptMemberId: String,
+    ) = dao.clearOtherLeaders(roomId, exceptMemberId)
+
     suspend fun upsertRoom(room: RoomEntity) = dao.upsertRoom(room)
 
     suspend fun upsertAccountProfile(profile: AccountProfileEntity) = dao.upsertAccountProfile(profile)

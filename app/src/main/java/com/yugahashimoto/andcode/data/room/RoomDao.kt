@@ -38,6 +38,27 @@ interface RoomMembersDao {
     @Query("SELECT * FROM room_members WHERE roomId = :roomId ORDER BY displayName ASC")
     suspend fun members(roomId: String): List<MemberEntity>
 
+    /** Every member in every room; profile reuse/conflict checks span rooms (5e). */
+    @Query("SELECT * FROM room_members ORDER BY displayName ASC")
+    fun observeAllMembers(): Flow<List<MemberEntity>>
+
+    @Query("SELECT * FROM room_members WHERE id = :memberId")
+    suspend fun member(memberId: String): MemberEntity?
+
+    /**
+     * Deletes the member row only. Room messages keep their author id as
+     * history (shown as a former member); runs/tasks keep theirs too.
+     */
+    @Query("DELETE FROM room_members WHERE id = :memberId")
+    suspend fun deleteMember(memberId: String)
+
+    /** Leadership is single: making one member leader clears the rest (5e). */
+    @Query("UPDATE room_members SET isLeader = 0 WHERE roomId = :roomId AND id != :exceptMemberId")
+    suspend fun clearOtherLeaders(
+        roomId: String,
+        exceptMemberId: String,
+    )
+
     @Query("UPDATE room_members SET lastSeenSeq = :seq WHERE id = :memberId")
     suspend fun updateLastSeenSeq(
         memberId: String,
@@ -49,6 +70,14 @@ interface RoomMembersDao {
 
     @Query("SELECT * FROM member_sessions WHERE memberId = :memberId ORDER BY generation DESC LIMIT 1")
     suspend fun latestMemberSession(memberId: String): MemberSessionEntity?
+
+    /**
+     * Drops every session binding of a member, forcing a fresh session on the
+     * next turn (tool/profile change or member deletion, 5e). The tool-side
+     * session itself is left alone; only the room's binding goes.
+     */
+    @Query("DELETE FROM member_sessions WHERE memberId = :memberId")
+    suspend fun deleteMemberSessions(memberId: String)
 }
 
 /** Room messages and their per-room sequence numbers. */

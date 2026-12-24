@@ -106,20 +106,24 @@ class RoomCoordinator(
     fun isRunning(roomId: String): Boolean = roomId in mutableRunningRooms.value
 
     /**
-     * Creates a room with its first member (official tool or manual experimental).
-     * [sourceLabel] is the honest label of what that account provides; the profile
-     * holds no credential of any kind. More members join with [addMember].
+     * Creates a room with its first member from the wizard's [setup] (5e).
+     * Returns the room id, or null with [onError] naming why the member setup
+     * was refused — a refused setup creates no room at all.
      */
     suspend fun createRoom(
         title: String,
-        memberName: String,
-        mentionSlug: String,
-        role: String,
-        providerId: String?,
-        modelId: String?,
-        sourceLabel: String,
-        toolId: String = LocalAgent.OPEN_CODE.id,
-    ): String {
+        setup: MemberSetup,
+        onError: (MemberSetupResult) -> Unit = {},
+    ): String? {
+        val model = normalizeModelChoice(setup.toolId, setup.modelChoice)
+        if (model == null) {
+            onError(MemberSetupResult.INVALID_MODEL_CHOICE)
+            return null
+        }
+        if (!isValidMentionSlug(setup.mentionSlug)) {
+            onError(MemberSetupResult.INVALID_SLUG)
+            return null
+        }
         val roomId = UUID.randomUUID().toString()
         val now = clock()
         // A fresh folder per room by default, so a first experiment cannot write into
@@ -130,106 +134,195 @@ class RoomCoordinator(
         check(ensureRoomWorkspaceDir(workspaceHostDir, workspacePath)) {
             "Could not create the room workspace folder $workspacePath"
         }
+        // Resolve the profile before creating the room, so a bad profile
+        // choice cannot leave an empty room behind.
+        val profile = resolveProfile(setup, model)
+        if (profile == null) {
+            onError(profileError(setup))
+            return null
+        }
         repository.upsertRoom(
             RoomEntity(
                 id = roomId,
-                title = title.ifBlank { mentionSlug },
+                title = title.ifBlank { setup.mentionSlug },
                 workspacePath = workspacePath,
                 state = "active",
                 createdAtMillis = now,
                 updatedAtMillis = now,
             ),
         )
-        insertMember(
-            roomId = roomId,
-            memberName = memberName,
-            mentionSlug = mentionSlug,
-            role = role,
-            toolId = toolId,
-            providerId = providerId,
-            modelId = modelId,
-            sourceLabel = sourceLabel,
-            isLeader = true,
-        )
+        repository.upsertMember(memberEntity(roomId, UUID.randomUUID().toString(), setup, model, profile.id))
         return roomId
     }
 
     /**
-     * Adds a member to an existing room: an official tool on the owner's ordinary
-     * account (provider/model from that tool's connected catalog), or a manual
-     * experimental member. Returns false when the mention slug is already taken
-     * in the room. The member's session is created at its first mention.
+     * Adds a member to an existing room from the wizard's [setup] (5e): an
+     * official tool on the owner's ordinary account, or a manual experimental
+     * member, reusing a saved account profile or saving a new descriptor.
+     * The member's session is created at its first mention.
      */
     suspend fun addMember(
         roomId: String,
-        memberName: String,
-        mentionSlug: String,
-        role: String,
-        toolId: String,
-        providerId: String?,
-        modelId: String?,
-        sourceLabel: String,
-        isLeader: Boolean = false,
-    ): Boolean {
-        val existing = repository.members(roomId)
-        if (existing.any { it.mentionSlug == mentionSlug }) return false
-        insertMember(
-            roomId = roomId,
-            memberName = memberName,
-            mentionSlug = mentionSlug,
-            role = role,
-            toolId = toolId,
-            providerId = providerId,
-            modelId = modelId,
-            sourceLabel = sourceLabel,
-            isLeader = isLeader,
-        )
-        return true
+        setup: MemberSetup,
+    ): MemberSetupResult {
+        val model =
+            normalizeModelChoice(setup.toolId, setup.modelChoice)
+                ?: return MemberSetupResult.INVALID_MODEL_CHOICE
+        if (!isValidMentionSlug(setup.mentionSlug)) return MemberSetupResult.INVALID_SLUG
+        if (isSlugTaken(repository.members(roomId), setup.mentionSlug)) {
+            return MemberSetupResult.SLUG_TAKEN
+        }
+        val profile = resolveProfile(setup, model) ?: return profileError(setup)
+        val memberId = UUID.randomUUID().toString()
+        if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
+        repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+        return MemberSetupResult.SUCCESS
     }
 
-    private suspend fun insertMember(
+    /**
+     * Edits an existing member in place (5e): name, slug (uniqueness checked
+     * against the rest of the room), role, permission, enabled, leadership
+     * (taking it clears the previous leader), tool, account profile, and
+     * provider/model. The edit is read fresh at the next submission, so a
+     * model change applies from the next turn and never mid-turn; a tool or
+     * profile change also drops the session binding, forcing a new session.
+     * While the room is running only edits that cannot disturb the live turn
+     * are accepted — tool/profile changes wait for the run to finish.
+     */
+    suspend fun updateMember(
         roomId: String,
-        memberName: String,
-        mentionSlug: String,
-        role: String,
-        toolId: String,
-        providerId: String?,
-        modelId: String?,
-        sourceLabel: String,
-        isLeader: Boolean,
-    ) {
-        val profileId = UUID.randomUUID().toString()
-        repository.upsertAccountProfile(
-            AccountProfileEntity(
-                id = profileId,
-                displayName = memberName,
-                toolId = toolId,
-                providerId = providerId,
-                // Today's single sign-in slot per tool. Isolated per-account config
-                // directories arrive with the HOME-isolation phase; until then this
-                // reference names the current slot and claims no isolation. Manual
-                // members have no sign-in in the app at all.
-                configDirRef = if (RoomTools.isManual(toolId)) "manual" else "current",
-                sourceLabel = sourceLabel,
-            ),
-        )
+        memberId: String,
+        setup: MemberSetup,
+    ): MemberSetupResult {
+        val existing = repository.member(memberId)
+        if (existing == null || existing.roomId != roomId) {
+            return MemberSetupResult.MEMBER_NOT_FOUND
+        }
+        val model =
+            normalizeModelChoice(setup.toolId, setup.modelChoice)
+                ?: return MemberSetupResult.INVALID_MODEL_CHOICE
+        if (!isValidMentionSlug(setup.mentionSlug)) return MemberSetupResult.INVALID_SLUG
+        if (isSlugTaken(repository.members(roomId), setup.mentionSlug, excludingMemberId = memberId)) {
+            return MemberSetupResult.SLUG_TAKEN
+        }
+        // Decide the session reset before saving anything: a refused edit
+        // must not leave a new profile behind or rename a shared one. A new
+        // profile always counts as a profile change.
+        val prospectiveProfileId =
+            (setup.profileChoice as? ProfileChoice.Existing)?.profileId ?: ""
+        val sessionReset =
+            needsNewSession(
+                existing.toolId,
+                existing.accountProfileId,
+                setup.toolId,
+                prospectiveProfileId,
+            )
+        if (sessionReset && isRunning(roomId)) return MemberSetupResult.ROOM_RUNNING
+        val profile = resolveProfile(setup, model) ?: return profileError(setup)
+        if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
         repository.upsertMember(
-            MemberEntity(
-                id = UUID.randomUUID().toString(),
-                roomId = roomId,
-                displayName = memberName,
-                mentionSlug = mentionSlug,
-                role = role,
-                accountProfileId = profileId,
-                toolId = toolId,
-                providerId = providerId,
-                modelId = modelId,
-                permission = MemberPermission.WRITE_WITH_APPROVAL.name,
-                isLeader = isLeader,
-                enabled = true,
-            ),
+            memberEntity(roomId, memberId, setup, model, profile.id)
+                .copy(lastSeenSeq = existing.lastSeenSeq),
         )
+        if (sessionReset) repository.deleteMemberSessions(memberId)
+        return MemberSetupResult.SUCCESS
     }
+
+    /**
+     * Deletes a member (5e) after the owner's confirmation in the UI. Its
+     * messages stay in the transcript as history under a former-member label,
+     * its session bindings go, and no leader is auto-promoted in its place.
+     * Refused while the room is running, so a live turn is never orphaned.
+     */
+    suspend fun deleteMember(
+        roomId: String,
+        memberId: String,
+    ): MemberSetupResult {
+        val existing = repository.member(memberId)
+        if (existing == null || existing.roomId != roomId) {
+            return MemberSetupResult.MEMBER_NOT_FOUND
+        }
+        if (isRunning(roomId)) return MemberSetupResult.ROOM_RUNNING
+        repository.deleteMember(memberId)
+        return MemberSetupResult.SUCCESS
+    }
+
+    /** Why [resolveProfile] refused [setup]'s profile choice. */
+    private suspend fun profileError(setup: MemberSetup): MemberSetupResult {
+        val choice =
+            setup.profileChoice as? ProfileChoice.Existing
+                ?: return MemberSetupResult.PROFILE_NOT_FOUND
+        return if (repository.accountProfile(choice.profileId) == null) {
+            MemberSetupResult.PROFILE_NOT_FOUND
+        } else {
+            MemberSetupResult.PROFILE_TOOL_MISMATCH
+        }
+    }
+
+    /**
+     * The account profile [setup] names, saved ready for the member to point
+     * at, or null when an existing profile is missing or belongs to another
+     * tool. A profile is a neutral descriptor only — display name and the
+     * owner-edited source label, no token or credential ever. Reusing one
+     * across rooms is the point; editing its name/label here updates the
+     * shared descriptor everywhere it is used. A new official profile points
+     * at today's single current sign-in slot and claims no isolation.
+     */
+    private suspend fun resolveProfile(
+        setup: MemberSetup,
+        model: ProviderModel,
+    ): AccountProfileEntity? =
+        when (val choice = setup.profileChoice) {
+            is ProfileChoice.New -> {
+                val profile =
+                    AccountProfileEntity(
+                        id = UUID.randomUUID().toString(),
+                        displayName = choice.displayName.trim(),
+                        toolId = setup.toolId,
+                        providerId = model.providerId,
+                        configDirRef = configDirRefFor(setup.toolId),
+                        sourceLabel = choice.sourceLabel.trim(),
+                    )
+                repository.upsertAccountProfile(profile)
+                profile
+            }
+            is ProfileChoice.Existing -> {
+                val existing = repository.accountProfile(choice.profileId)
+                if (existing == null || existing.toolId != setup.toolId) {
+                    null
+                } else {
+                    val updated =
+                        existing.copy(
+                            displayName = choice.displayName.trim(),
+                            sourceLabel = choice.sourceLabel.trim(),
+                        )
+                    repository.upsertAccountProfile(updated)
+                    updated
+                }
+            }
+        }
+
+    private fun memberEntity(
+        roomId: String,
+        memberId: String,
+        setup: MemberSetup,
+        model: ProviderModel,
+        profileId: String,
+    ): MemberEntity =
+        MemberEntity(
+            id = memberId,
+            roomId = roomId,
+            displayName = setup.memberName.trim(),
+            mentionSlug = setup.mentionSlug,
+            role = setup.role.trim(),
+            accountProfileId = profileId,
+            toolId = setup.toolId,
+            providerId = model.providerId,
+            modelId = model.modelId,
+            permission = setup.permission.name,
+            isLeader = setup.isLeader,
+            enabled = setup.enabled,
+        )
 
     /**
      * Connected providers/models from [toolId]'s local account, for member setup.

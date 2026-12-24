@@ -23,17 +23,20 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -42,7 +45,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.security.ApprovalPolicy
+import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
@@ -64,7 +67,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Phase 5b/5c room UI: room list, create a room, add many members (official tools
+ * Phase 5b/5c/5e room UI: room list, create a room, add many members (official tools
  * on the owner's ordinary account — OpenCode/Codex/Antigravity/Claude Code — and
  * manual experimental services the owner carries by hand), and the room itself:
  * members, live task card, honest usage counter, transcript, in-room approval
@@ -164,27 +167,26 @@ fun RoomListScreen(
     }
 
     if (showCreate) {
-        MemberDialog(
+        MemberWizardDialog(
             viewModel = viewModel,
+            mode = WizardMode.CREATE_ROOM,
             title = stringResource(R.string.sod_room_create),
-            showRoomTitle = true,
+            confirmLabel = stringResource(R.string.sod_room_create_action),
+            initialMember = null,
+            initialProfile = null,
+            roomMembers = emptyList(),
             onDismiss = { showCreate = false },
-            onConfirm = { form, onError ->
+            onConfirm = { setup, roomTitle, onResult ->
                 viewModel.createRoom(
-                    title = form.roomTitle,
-                    memberName = form.memberName,
-                    mentionSlug = form.slug,
-                    role = form.role,
-                    providerId = form.providerId,
-                    modelId = form.modelId,
-                    sourceLabel = form.sourceLabel,
-                    toolId = form.toolId,
+                    title = roomTitle,
+                    setup = setup,
                     onCreated = { roomId ->
+                        onResult(MemberSetupResult.SUCCESS)
                         showCreate = false
                         onOpenRoom(roomId)
                     },
+                    onError = onResult,
                 )
-                onError(false)
             },
         )
     }
@@ -217,48 +219,88 @@ private fun RoomCard(
     }
 }
 
-private data class MemberForm(
-    val roomTitle: String,
-    val memberName: String,
-    val slug: String,
-    val role: String,
-    val toolId: String,
-    val providerId: String?,
-    val modelId: String?,
-    val sourceLabel: String,
-)
+private enum class WizardMode { CREATE_ROOM, ADD_MEMBER, EDIT_MEMBER }
 
-@Suppress("LongMethod") // One dialog holding the whole member form state.
+/**
+ * Phase 5e member wizard, reused for creating a room (with its first member),
+ * adding a member, and editing one: step 1 tool + account profile, step 2 the
+ * member, step 3 the model. The owner picks everything manually; an official
+ * member cannot be confirmed until a model or the account default has been
+ * chosen explicitly.
+ */
+@Suppress("LongMethod", "LongParameterList") // One wizard holding the whole setup state.
 @Composable
-private fun MemberDialog(
+private fun MemberWizardDialog(
     viewModel: RoomViewModel,
+    mode: WizardMode,
     title: String,
-    showRoomTitle: Boolean,
+    confirmLabel: String,
+    initialMember: MemberEntity?,
+    initialProfile: AccountProfileEntity?,
+    roomMembers: List<MemberEntity>,
     onDismiss: () -> Unit,
-    onConfirm: (MemberForm, (Boolean) -> Unit) -> Unit,
+    onConfirm: (MemberSetup, String, (MemberSetupResult) -> Unit) -> Unit,
 ) {
-    var roomTitle by remember { mutableStateOf("") }
-    var memberName by remember { mutableStateOf("") }
-    var slug by remember { mutableStateOf("") }
-    var role by remember { mutableStateOf("") }
-    var toolId by remember { mutableStateOf("opencode") }
-    var providerId by remember { mutableStateOf<String?>(null) }
-    var modelId by remember { mutableStateOf<String?>(null) }
-    var slugTaken by remember { mutableStateOf(false) }
-
+    val profiles by viewModel.accountProfiles.collectAsState(initial = emptyList())
+    val allMembers by viewModel.allMembers.collectAsState(initial = emptyList())
     val catalogState by viewModel.catalog.collectAsState()
+    val toolIds = OFFICIAL_TOOLS + RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
+    val defaultSources = toolIds.associateWith { sourceLabelFor(it) }
+
+    var step by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(0) }
+    var roomTitle by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
+    var toolId by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.toolId ?: "opencode") }
+    var profileId by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialProfile?.id) }
+    var profileName by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialProfile?.displayName ?: "") }
+    var sourceLabel by remember(initialMember?.id, initialProfile?.id) {
+        mutableStateOf(initialProfile?.sourceLabel ?: defaultSources["opencode"].orEmpty())
+    }
+    var memberName by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.displayName ?: "") }
+    var slug by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.mentionSlug ?: "") }
+    var role by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.role ?: "") }
+    var permission by remember(initialMember?.id, initialProfile?.id) {
+        mutableStateOf(
+            initialMember?.permission
+                ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
+                ?: MemberPermission.WRITE_WITH_APPROVAL,
+        )
+    }
+    var enabled by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.enabled ?: true) }
+    var isLeader by remember(initialMember?.id, initialProfile?.id) {
+        mutableStateOf(initialMember?.isLeader ?: (mode == WizardMode.CREATE_ROOM))
+    }
+    var modelChoice by remember(initialMember?.id, initialProfile?.id) {
+        mutableStateOf(
+            if (initialMember != null) {
+                modelChoiceOf(initialMember.toolId, initialMember.providerId, initialMember.modelId)
+            } else {
+                ModelChoice.Undecided
+            },
+        )
+    }
+    var modelSearch by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
+    var errorResult by remember(initialMember?.id, initialProfile?.id) { mutableStateOf<MemberSetupResult?>(null) }
+
     LaunchedEffect(toolId) {
-        providerId = null
-        modelId = null
         if (!RoomTools.isManual(toolId)) viewModel.loadCatalog(toolId)
     }
 
-    val slugValid =
-        slug.matches(Regex("[\\p{L}\\p{N}_-]+")) &&
-            slug != MentionParser.ALL_SLUG_AR &&
-            !slug.equals(MentionParser.ALL_SLUG_EN, ignoreCase = true)
-    val canConfirm = memberName.isNotBlank() && slugValid && role.isNotBlank()
-    val sourceLabel = sourceLabelFor(toolId)
+    val slugValid = isValidMentionSlug(slug)
+    val slugTaken = slug.isNotEmpty() && isSlugTaken(roomMembers, slug, initialMember?.id)
+    val stepValid =
+        when (step) {
+            0 -> profileName.isNotBlank() && sourceLabel.isNotBlank()
+            1 -> memberName.isNotBlank() && slugValid && !slugTaken && role.isNotBlank()
+            else -> RoomTools.isManual(toolId) || modelChoice != ModelChoice.Undecided
+        }
+    val stepTitle =
+        stringResource(
+            when (step) {
+                0 -> R.string.sod_room_wizard_step_account
+                1 -> R.string.sod_room_wizard_step_member
+                else -> R.string.sod_room_wizard_step_model
+            },
+        )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -268,107 +310,294 @@ private fun MemberDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
-                if (showRoomTitle) {
-                    OutlinedTextField(
-                        value = roomTitle,
-                        onValueChange = { roomTitle = it },
-                        label = { Text(stringResource(R.string.sod_room_title_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                ToolPicker(toolId = toolId, onPick = { toolId = it })
-                MemberFields(
-                    memberName = memberName,
-                    onMemberNameChange = { memberName = it },
-                    slug = slug,
-                    onSlugChange = {
-                        slug = it.trim()
-                        slugTaken = false
-                    },
-                    slugValid = slugValid,
-                    slugTaken = slugTaken,
-                    role = role,
-                    onRoleChange = { role = it },
-                )
-                if (!RoomTools.isManual(toolId)) {
-                    ProviderModelPickers(
-                        catalogState = catalogState,
-                        toolId = toolId,
-                        providerId = providerId,
-                        modelId = modelId,
-                        onProviderPick = { picked ->
-                            providerId = picked
-                            modelId = null
-                        },
-                        onModelPick = { picked -> modelId = picked },
-                    )
-                }
                 Text(
-                    text = stringResource(R.string.sod_room_account_source) + ": " + sourceLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = stringResource(R.string.sod_room_wizard_step, step + 1, stepTitle),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
                 )
+                errorResult?.let { result ->
+                    Text(
+                        text = setupErrorText(result),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                when (step) {
+                    0 ->
+                        WizardAccountStep(
+                            showRoomTitle = mode == WizardMode.CREATE_ROOM,
+                            roomTitle = roomTitle,
+                            onRoomTitleChange = { roomTitle = it },
+                            toolId = toolId,
+                            onToolPick = { picked ->
+                                if (picked != toolId) {
+                                    toolId = picked
+                                    profileId = null
+                                    profileName = ""
+                                    sourceLabel = defaultSources[picked].orEmpty()
+                                    modelChoice =
+                                        if (RoomTools.isManual(picked)) {
+                                            ModelChoice.AccountDefault
+                                        } else {
+                                            ModelChoice.Undecided
+                                        }
+                                    modelSearch = ""
+                                    errorResult = null
+                                }
+                            },
+                            profiles = profiles,
+                            allMembers = allMembers,
+                            profileId = profileId,
+                            onProfilePick = { pickedId ->
+                                profileId = pickedId
+                                val picked = profiles.firstOrNull { it.id == pickedId }
+                                profileName = picked?.displayName ?: ""
+                                sourceLabel = picked?.sourceLabel ?: defaultSources[toolId].orEmpty()
+                                errorResult = null
+                            },
+                            profileName = profileName,
+                            onProfileNameChange = { profileName = it },
+                            sourceLabel = sourceLabel,
+                            onSourceLabelChange = { sourceLabel = it },
+                            editingMemberId = initialMember?.id,
+                            sessionReset =
+                                initialMember != null &&
+                                    needsNewSession(
+                                        initialMember.toolId,
+                                        initialMember.accountProfileId,
+                                        toolId,
+                                        profileId ?: "",
+                                    ),
+                        )
+                    1 ->
+                        WizardMemberStep(
+                            memberName = memberName,
+                            onMemberNameChange = { memberName = it },
+                            slug = slug,
+                            onSlugChange = { slug = it.trim() },
+                            slugValid = slugValid,
+                            slugTaken = slugTaken,
+                            role = role,
+                            onRoleChange = { role = it },
+                            permission = permission,
+                            onPermissionPick = { permission = it },
+                            enabled = enabled,
+                            onEnabledChange = { enabled = it },
+                            isLeader = isLeader,
+                            onLeaderChange = { isLeader = it },
+                            leaderTransfer =
+                                isLeader &&
+                                    roomMembers.any { it.isLeader && it.id != initialMember?.id },
+                        )
+                    else ->
+                        WizardModelStep(
+                            toolId = toolId,
+                            catalogState = catalogState,
+                            modelChoice = modelChoice,
+                            onModelChoice = {
+                                modelChoice = it
+                                errorResult = null
+                            },
+                            search = modelSearch,
+                            onSearchChange = { modelSearch = it },
+                            onRetry = { viewModel.loadCatalog(toolId) },
+                            editing = mode == WizardMode.EDIT_MEMBER,
+                        )
+                }
             }
         },
         confirmButton = {
-            Button(
-                enabled = canConfirm,
-                onClick = {
-                    val fixedProvider = RoomTools.fixedProviderId(toolId)
-                    onConfirm(
-                        MemberForm(
-                            roomTitle = roomTitle,
-                            memberName = memberName.trim(),
-                            slug = slug,
-                            role = role.trim(),
-                            toolId = toolId,
-                            // Both or neither for OpenCode; a fixed-provider tool
-                            // always names its own provider with a picked model.
-                            providerId =
-                                when {
-                                    RoomTools.isManual(toolId) -> null
-                                    modelId == null -> null
-                                    fixedProvider != null -> fixedProvider
-                                    else -> providerId
-                                },
-                            modelId = if (RoomTools.isManual(toolId)) null else modelId,
-                            sourceLabel = sourceLabel,
-                        ),
-                    ) { taken -> slugTaken = taken }
-                },
-            ) {
-                Text(stringResource(R.string.sod_room_create_action))
+            if (step < 2) {
+                Button(enabled = stepValid, onClick = { step += 1 }) {
+                    Text(stringResource(R.string.sod_room_wizard_next))
+                }
+            } else {
+                Button(
+                    enabled = stepValid,
+                    onClick = {
+                        val setup =
+                            MemberSetup(
+                                memberName = memberName.trim(),
+                                mentionSlug = slug,
+                                role = role.trim(),
+                                toolId = toolId,
+                                modelChoice = modelChoice,
+                                profileChoice =
+                                    profileId?.let { id ->
+                                        ProfileChoice.Existing(
+                                            profileId = id,
+                                            displayName = profileName.trim(),
+                                            sourceLabel = sourceLabel.trim(),
+                                        )
+                                    } ?: ProfileChoice.New(
+                                        displayName = profileName.trim(),
+                                        sourceLabel = sourceLabel.trim(),
+                                    ),
+                                permission = permission,
+                                isLeader = isLeader,
+                                enabled = enabled,
+                            )
+                        onConfirm(setup, roomTitle.trim()) { result ->
+                            when (result) {
+                                MemberSetupResult.SUCCESS -> errorResult = null
+                                MemberSetupResult.SLUG_TAKEN,
+                                MemberSetupResult.INVALID_SLUG,
+                                -> {
+                                    errorResult = result
+                                    step = 1
+                                }
+                                MemberSetupResult.INVALID_MODEL_CHOICE -> {
+                                    errorResult = result
+                                    step = 2
+                                }
+                                else -> errorResult = result
+                            }
+                        }
+                    },
+                ) {
+                    Text(confirmLabel)
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.sod_room_cancel))
+            Row {
+                if (step > 0) {
+                    TextButton(onClick = { step -= 1 }) {
+                        Text(stringResource(R.string.sod_room_wizard_back))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.sod_room_cancel))
+                }
             }
         },
     )
 }
 
 @Composable
-private fun ToolPicker(
+private fun setupErrorText(result: MemberSetupResult): String =
+    stringResource(
+        when (result) {
+            MemberSetupResult.SLUG_TAKEN -> R.string.sod_room_slug_taken
+            MemberSetupResult.INVALID_SLUG -> R.string.sod_room_member_slug_invalid
+            MemberSetupResult.INVALID_MODEL_CHOICE -> R.string.sod_room_setup_error_model
+            MemberSetupResult.PROFILE_NOT_FOUND,
+            MemberSetupResult.PROFILE_TOOL_MISMATCH,
+            -> R.string.sod_room_setup_error_profile
+            MemberSetupResult.MEMBER_NOT_FOUND -> R.string.sod_room_setup_error_member_gone
+            MemberSetupResult.ROOM_RUNNING -> R.string.sod_room_setup_error_running
+            MemberSetupResult.SUCCESS -> R.string.sod_room_save
+        },
+    )
+
+@Suppress("LongParameterList") // Wizard step state, hoisted from the dialog.
+@Composable
+private fun WizardAccountStep(
+    showRoomTitle: Boolean,
+    roomTitle: String,
+    onRoomTitleChange: (String) -> Unit,
     toolId: String,
-    onPick: (String) -> Unit,
+    onToolPick: (String) -> Unit,
+    profiles: List<AccountProfileEntity>,
+    allMembers: List<MemberEntity>,
+    profileId: String?,
+    onProfilePick: (String?) -> Unit,
+    profileName: String,
+    onProfileNameChange: (String) -> Unit,
+    sourceLabel: String,
+    onSourceLabelChange: (String) -> Unit,
+    editingMemberId: String?,
+    sessionReset: Boolean,
 ) {
-    val toolIds = OFFICIAL_TOOLS + RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
-    val options = mutableListOf<Pair<String?, String>>()
-    for (id in toolIds) {
-        options += id to toolLabel(id)
+    if (showRoomTitle) {
+        OutlinedTextField(
+            value = roomTitle,
+            onValueChange = onRoomTitleChange,
+            label = { Text(stringResource(R.string.sod_room_title_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
+    ToolPicker(toolId = toolId, onPick = onToolPick)
+    val toolProfiles = profiles.filter { it.toolId == toolId }
+    val selectedProfile = toolProfiles.firstOrNull { it.id == profileId }
     PickerField(
-        label = stringResource(R.string.sod_room_tool),
-        value = toolLabel(toolId),
-        options = options,
-        onPick = { picked -> picked?.let(onPick) },
+        label = stringResource(R.string.sod_room_profile),
+        value = selectedProfile?.displayName ?: stringResource(R.string.sod_room_profile_new),
+        options =
+            listOf(null to stringResource(R.string.sod_room_profile_new)) +
+                toolProfiles.map { profile ->
+                    profile.id to
+                        profile.displayName +
+                        if (profile.configDirRef == CONFIG_DIR_CURRENT) {
+                            " · " + stringResource(R.string.sod_room_profile_not_isolated)
+                        } else {
+                            ""
+                        }
+                },
+        onPick = onProfilePick,
+    )
+    OutlinedTextField(
+        value = profileName,
+        onValueChange = onProfileNameChange,
+        label = { Text(stringResource(R.string.sod_room_profile_name)) },
+        placeholder = { Text(stringResource(R.string.sod_room_profile_name_hint)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = sourceLabel,
+        onValueChange = onSourceLabelChange,
+        label = { Text(stringResource(R.string.sod_room_account_source)) },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Text(
+        text =
+            if (RoomTools.isManual(toolId)) {
+                stringResource(R.string.sod_room_profile_manual_no_signin)
+            } else if (selectedProfile != null && isProfileIsolated(selectedProfile)) {
+                selectedProfile.configDirRef
+            } else {
+                stringResource(R.string.sod_room_profile_not_isolated)
+            },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val conflicts = currentSlotConflicts(profiles, toolId, excludingProfileId = profileId)
+    if (conflicts.isNotEmpty()) {
+        Text(
+            text = stringResource(R.string.sod_room_profile_current_conflict, conflicts.size),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    val sharedUsers =
+        profileId?.let { profileUsers(allMembers, it, editingMemberId).size } ?: 0
+    if (sharedUsers > 0) {
+        Text(
+            text = stringResource(R.string.sod_room_profile_shared_users, sharedUsers),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (sessionReset) {
+        Text(
+            text = stringResource(R.string.sod_room_session_reset_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Text(
+        text = stringResource(R.string.sod_room_profile_reuse_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
+@Suppress("LongParameterList") // Wizard step state, hoisted from the dialog.
 @Composable
-private fun MemberFields(
+private fun WizardMemberStep(
     memberName: String,
     onMemberNameChange: (String) -> Unit,
     slug: String,
@@ -377,6 +606,13 @@ private fun MemberFields(
     slugTaken: Boolean,
     role: String,
     onRoleChange: (String) -> Unit,
+    permission: MemberPermission,
+    onPermissionPick: (MemberPermission) -> Unit,
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    isLeader: Boolean,
+    onLeaderChange: (Boolean) -> Unit,
+    leaderTransfer: Boolean,
 ) {
     OutlinedTextField(
         value = memberName,
@@ -407,86 +643,253 @@ private fun MemberFields(
         placeholder = { Text(stringResource(R.string.sod_room_role_hint)) },
         modifier = Modifier.fillMaxWidth(),
     )
+    PickerField(
+        label = stringResource(R.string.sod_room_permission),
+        value =
+            stringResource(
+                if (permission == MemberPermission.READ_ONLY) {
+                    R.string.sod_room_permission_read_only
+                } else {
+                    R.string.sod_room_permission_write
+                },
+            ),
+        options =
+            listOf(
+                MemberPermission.WRITE_WITH_APPROVAL.name to
+                    stringResource(R.string.sod_room_permission_write),
+                MemberPermission.READ_ONLY.name to
+                    stringResource(R.string.sod_room_permission_read_only),
+            ),
+        onPick = { picked ->
+            picked?.let { onPermissionPick(MemberPermission.valueOf(it)) }
+        },
+    )
+    SwitchRow(
+        label = stringResource(R.string.sod_room_member_enabled),
+        checked = enabled,
+        onCheckedChange = onEnabledChange,
+    )
+    SwitchRow(
+        label = stringResource(R.string.sod_room_member_leader),
+        checked = isLeader,
+        onCheckedChange = onLeaderChange,
+    )
+    if (leaderTransfer) {
+        Text(
+            text = stringResource(R.string.sod_room_leader_transfer_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
-private fun ProviderModelPickers(
-    catalogState: RoomViewModel.CatalogState,
-    toolId: String,
-    providerId: String?,
-    modelId: String?,
-    onProviderPick: (String?) -> Unit,
-    onModelPick: (String?) -> Unit,
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
 ) {
-    val catalog = (catalogState as? RoomViewModel.CatalogState.Loaded)?.catalog
-    val fixedProvider = RoomTools.fixedProviderId(toolId)
-    val connectedProviders =
-        catalog?.all?.filter { provider ->
-            provider.id in catalog.connected &&
-                provider.models.isNotEmpty() &&
-                (fixedProvider == null || provider.id == fixedProvider)
-        }.orEmpty()
-    val selectedProvider =
-        if (fixedProvider != null) {
-            connectedProviders.firstOrNull()
-        } else {
-            connectedProviders.firstOrNull { it.id == providerId }
-        }
-    val models =
-        selectedProvider?.models?.values
-            ?.filter { it.status != "deprecated" }
-            ?.sortedBy { it.name }
-            .orEmpty()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
 
-    when (catalogState) {
-        RoomViewModel.CatalogState.Loading, RoomViewModel.CatalogState.Idle ->
+/**
+ * Unified searchable provider/model picker (5e): every connected provider's
+ * models in one list, so a model hiding under another provider's name is
+ * found by searching the model. The account default is an explicit row,
+ * always available; a catalog failure shows its real reason and a retry.
+ */
+@Suppress("LongParameterList") // Wizard step state, hoisted from the dialog.
+@Composable
+private fun WizardModelStep(
+    toolId: String,
+    catalogState: RoomViewModel.CatalogState,
+    modelChoice: ModelChoice,
+    onModelChoice: (ModelChoice) -> Unit,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    onRetry: () -> Unit,
+    editing: Boolean,
+) {
+    if (RoomTools.isManual(toolId)) {
+        Text(
+            text = stringResource(R.string.sod_room_model_manual_note),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        return
+    }
+    if (modelChoice == ModelChoice.Undecided) {
+        Text(
+            text = stringResource(R.string.sod_room_model_choose_required),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    ModelChoiceRow(
+        title = stringResource(R.string.sod_room_model_default),
+        subtitle = stringResource(R.string.sod_room_model_default_note),
+        selected = modelChoice == ModelChoice.AccountDefault,
+        onClick = { onModelChoice(ModelChoice.AccountDefault) },
+    )
+    val loaded =
+        (catalogState as? RoomViewModel.CatalogState.Loaded)?.takeIf { it.toolId == toolId }
+    val failed =
+        (catalogState as? RoomViewModel.CatalogState.Failed)?.takeIf { it.toolId == toolId }
+    when {
+        failed != null -> {
+            Text(
+                text = stringResource(R.string.sod_room_catalog_failed_reason, failed.message),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.sod_room_catalog_retry))
+            }
+        }
+        loaded == null ->
             Text(
                 stringResource(R.string.sod_room_catalog_loading),
                 style = MaterialTheme.typography.bodySmall,
             )
-        is RoomViewModel.CatalogState.Failed ->
-            Text(
-                stringResource(R.string.sod_room_catalog_failed),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        is RoomViewModel.CatalogState.Loaded -> {
-            if (connectedProviders.isEmpty()) {
+        else -> {
+            val options = catalogModelOptions(loaded.catalog, toolId)
+            val specific = modelChoice as? ModelChoice.Specific
+            if (specific != null &&
+                options.none { it.providerId == specific.providerId && it.modelId == specific.modelId }
+            ) {
                 Text(
-                    stringResource(R.string.sod_room_catalog_failed),
+                    text =
+                        stringResource(
+                            R.string.sod_room_model_current_not_in_catalog,
+                            "${specific.providerId}/${specific.modelId}",
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+            if (options.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.sod_room_catalog_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.sod_room_catalog_retry))
+                }
             } else {
-                if (fixedProvider == null) {
-                    PickerField(
-                        label = stringResource(R.string.sod_room_provider),
-                        value =
-                            selectedProvider?.name
-                                ?: stringResource(R.string.sod_room_model_default),
-                        options =
-                            listOf(null to stringResource(R.string.sod_room_model_default)) +
-                                connectedProviders.map { it.id to it.name },
-                        onPick = onProviderPick,
+                Text(
+                    text = stringResource(R.string.sod_room_catalog_count, options.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = onSearchChange,
+                    label = { Text(stringResource(R.string.sod_room_model_search_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val matches = searchCatalogModels(options, search)
+                matches.take(MAX_MODEL_ROWS).forEach { option ->
+                    ModelChoiceRow(
+                        title = option.modelName,
+                        subtitle = "${option.providerName} · ${option.providerId}/${option.modelId}",
+                        selected =
+                            specific?.providerId == option.providerId &&
+                                specific.modelId == option.modelId,
+                        onClick = {
+                            onModelChoice(ModelChoice.Specific(option.providerId, option.modelId))
+                        },
                     )
                 }
-                if (selectedProvider != null) {
-                    PickerField(
-                        label = stringResource(R.string.sod_room_model),
-                        value =
-                            models.firstOrNull { it.id == modelId }?.name
-                                ?: stringResource(R.string.sod_room_model_default),
-                        options =
-                            listOf(null to stringResource(R.string.sod_room_model_default)) +
-                                models.map { it.id to it.name },
-                        onPick = onModelPick,
+                if (matches.size > MAX_MODEL_ROWS) {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.sod_room_catalog_refine_search,
+                                MAX_MODEL_ROWS,
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
     }
+    if (editing) {
+        Text(
+            text = stringResource(R.string.sod_room_model_next_turn_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
+private const val MAX_MODEL_ROWS = 50
+
+@Composable
+private fun ModelChoiceRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable { onClick() }
+                .padding(vertical = 6.dp, horizontal = 4.dp),
+    ) {
+        Text(
+            text = if (selected) "✓ $title" else title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color =
+                if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ToolPicker(
+    toolId: String,
+    onPick: (String) -> Unit,
+) {
+    val toolIds = OFFICIAL_TOOLS + RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
+    val options = mutableListOf<Pair<String?, String>>()
+    for (id in toolIds) {
+        options += id to toolLabel(id)
+    }
+    PickerField(
+        label = stringResource(R.string.sod_room_tool),
+        value = toolLabel(toolId),
+        options = options,
+        onPick = { picked -> picked?.let(onPick) },
+    )
+}
+
+/**
+ * Dropdown field on the Material3 exposed-menu pattern (menuAnchor), the
+ * same one VoiceSettingsScreen uses. The pre-5e clickable read-only text
+ * field could swallow the tap and never open the menu.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PickerField(
     label: String,
@@ -495,16 +898,24 @@ private fun PickerField(
     onPick: (String?) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Column {
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         OutlinedTextField(
             value = value,
             onValueChange = {},
             readOnly = true,
             label = { Text(label) },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().clickable { expanded = true },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
             options.forEach { (id, name) ->
                 DropdownMenuItem(
                     text = { Text(name) },
@@ -534,12 +945,16 @@ fun RoomScreen(
     val taskCards by viewModel.taskCards.collectAsState()
     val usage by viewModel.usage.collectAsState()
     val interruptedRuns by viewModel.interruptedRuns(room.id).collectAsState(initial = emptyList())
+    val profiles by viewModel.accountProfiles.collectAsState(initial = emptyList())
     val running = room.id in runningRooms
     val roomApprovals = pendingApprovals.filter { it.roomId == room.id }
     val roomManual = pendingManual.filter { it.roomId == room.id }
 
     var input by remember { mutableStateOf("") }
     var showAddMember by remember { mutableStateOf(false) }
+    var editingMember by remember { mutableStateOf<MemberEntity?>(null) }
+    var deletingMember by remember { mutableStateOf<MemberEntity?>(null) }
+    var deleteError by remember { mutableStateOf<MemberSetupResult?>(null) }
     val listState = rememberLazyListState()
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
@@ -566,7 +981,13 @@ fun RoomScreen(
             modifier = Modifier.padding(padding).fillMaxSize().imePadding(),
         ) {
             if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
-            MembersCard(members = members, viewModel = viewModel)
+            MembersCard(
+                members = members,
+                profiles = profiles,
+                running = running,
+                onEdit = { editingMember = it },
+                onDelete = { deletingMember = it },
+            )
             TaskCard(live = taskCards[room.id], last = tasks.firstOrNull())
             UsageCard(members = members, usage = usage)
             interruptedRuns.forEach { run ->
@@ -609,41 +1030,82 @@ fun RoomScreen(
     }
 
     if (showAddMember) {
-        AddMemberDialog(
+        MemberWizardDialog(
             viewModel = viewModel,
-            roomId = room.id,
+            mode = WizardMode.ADD_MEMBER,
+            title = stringResource(R.string.sod_room_add_member),
+            confirmLabel = stringResource(R.string.sod_room_add_member),
+            initialMember = null,
+            initialProfile = null,
+            roomMembers = members,
             onDismiss = { showAddMember = false },
+            onConfirm = { setup, _, onResult ->
+                viewModel.addMember(room.id, setup) { result ->
+                    onResult(result)
+                    if (result == MemberSetupResult.SUCCESS) showAddMember = false
+                }
+            },
         )
     }
-}
 
-@Composable
-private fun AddMemberDialog(
-    viewModel: RoomViewModel,
-    roomId: String,
-    onDismiss: () -> Unit,
-) {
-    MemberDialog(
-        viewModel = viewModel,
-        title = stringResource(R.string.sod_room_add_member),
-        showRoomTitle = false,
-        onDismiss = onDismiss,
-        onConfirm = { form, onError ->
-            viewModel.addMember(
-                roomId = roomId,
-                memberName = form.memberName,
-                mentionSlug = form.slug,
-                role = form.role,
-                toolId = form.toolId,
-                providerId = form.providerId,
-                modelId = form.modelId,
-                sourceLabel = form.sourceLabel,
-                onResult = { added ->
-                    if (added) onDismiss() else onError(true)
-                },
-            )
-        },
-    )
+    editingMember?.let { member ->
+        MemberWizardDialog(
+            viewModel = viewModel,
+            mode = WizardMode.EDIT_MEMBER,
+            title = stringResource(R.string.sod_room_edit_member),
+            confirmLabel = stringResource(R.string.sod_room_save),
+            initialMember = member,
+            initialProfile = profiles.firstOrNull { it.id == member.accountProfileId },
+            roomMembers = members,
+            onDismiss = { editingMember = null },
+            onConfirm = { setup, _, onResult ->
+                viewModel.updateMember(room.id, member.id, setup) { result ->
+                    onResult(result)
+                    if (result == MemberSetupResult.SUCCESS) editingMember = null
+                }
+            },
+        )
+    }
+
+    deletingMember?.let { member ->
+        AlertDialog(
+            onDismissRequest = { deletingMember = null },
+            title = {
+                Text(stringResource(R.string.sod_room_delete_member_title, member.mentionSlug))
+            },
+            text = { Text(stringResource(R.string.sod_room_delete_member_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteMember(room.id, member.id) { result ->
+                            deletingMember = null
+                            if (result != MemberSetupResult.SUCCESS) deleteError = result
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.sod_room_delete_member))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingMember = null }) {
+                    Text(stringResource(R.string.sod_room_cancel))
+                }
+            },
+        )
+    }
+
+    deleteError?.let { result ->
+        AlertDialog(
+            onDismissRequest = { deleteError = null },
+            title = { Text(stringResource(R.string.sod_room_delete_member)) },
+            text = { Text(setupErrorText(result)) },
+            confirmButton = {
+                TextButton(onClick = { deleteError = null }) {
+                    Text(stringResource(R.string.sod_room_cancel))
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -693,7 +1155,10 @@ private fun RoomTranscript(
 @Composable
 private fun MembersCard(
     members: List<MemberEntity>,
-    viewModel: RoomViewModel,
+    profiles: List<AccountProfileEntity>,
+    running: Boolean,
+    onEdit: (MemberEntity) -> Unit,
+    onDelete: (MemberEntity) -> Unit,
 ) {
     if (members.isEmpty()) return
     Card(
@@ -708,7 +1173,15 @@ private fun MembersCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
-            members.forEach { member -> MemberLine(member = member, viewModel = viewModel) }
+            members.forEach { member ->
+                MemberLine(
+                    member = member,
+                    profile = profiles.firstOrNull { it.id == member.accountProfileId },
+                    running = running,
+                    onEdit = { onEdit(member) },
+                    onDelete = { onDelete(member) },
+                )
+            }
         }
     }
 }
@@ -716,26 +1189,41 @@ private fun MembersCard(
 @Composable
 private fun MemberLine(
     member: MemberEntity,
-    viewModel: RoomViewModel,
+    profile: AccountProfileEntity?,
+    running: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
 ) {
-    val profile by produceState(initialValue = null as String?, member.accountProfileId) {
-        value = viewModel.accountProfile(member.accountProfileId)?.sourceLabel
-    }
     val modelLabel =
         listOfNotNull(member.providerId, member.modelId).joinToString("/")
             .ifBlank { stringResource(R.string.sod_room_model_default) }
     val badges = mutableListOf(toolLabel(member.toolId))
     if (RoomTools.isManual(member.toolId)) badges += stringResource(R.string.sod_room_manual_badge)
     if (member.isLeader) badges += stringResource(R.string.sod_room_leader_badge)
-    val badgeText = badges.joinToString(" · ")
-    Text(
-        text =
-            stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel) +
-                " · " + badgeText + " · " + member.role +
-                (profile?.let { " · $it" } ?: ""),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    if (!member.enabled) badges += stringResource(R.string.sod_room_disabled_badge)
+    if (profile != null && profile.configDirRef == CONFIG_DIR_CURRENT) {
+        badges += stringResource(R.string.sod_room_profile_not_isolated)
+    }
+    Column {
+        Text(
+            text =
+                stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel) +
+                    " · " + badges.joinToString(" · ") + " · " + member.role +
+                    (profile?.let { " · ${it.displayName} · ${it.sourceLabel}" } ?: ""),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row {
+            TextButton(onClick = onEdit) {
+                Text(stringResource(R.string.sod_room_edit_member))
+            }
+            // Deleting mid-run would orphan the live turn; the coordinator
+            // refuses it too, this just says so before the tap.
+            TextButton(onClick = onDelete, enabled = !running) {
+                Text(stringResource(R.string.sod_room_delete_member))
+            }
+        }
+    }
 }
 
 @Composable
@@ -985,7 +1473,7 @@ private fun RoomMessageRow(
             RoomAuthorKind.USER.name -> stringResource(R.string.sod_room_author_you)
             RoomAuthorKind.MEMBER.name ->
                 members.firstOrNull { it.id == message.authorMemberId }
-                    ?.let { "@${it.mentionSlug}" } ?: stringResource(R.string.sod_room_title)
+                    ?.let { "@${it.mentionSlug}" } ?: stringResource(R.string.sod_room_former_member)
             else -> stringResource(R.string.sod_room_author_system)
         }
     val isSystem = message.authorKind == RoomAuthorKind.SYSTEM.name

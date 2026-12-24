@@ -1,0 +1,266 @@
+package com.yugahashimoto.andcode.feature.room
+
+import com.yugahashimoto.andcode.core.api.ProviderCatalog
+import com.yugahashimoto.andcode.data.room.AccountProfileEntity
+import com.yugahashimoto.andcode.data.room.MemberEntity
+
+/*
+ * Phase 5e member setup: the pure decisions behind the member wizard, kept free
+ * of Android/Compose so they are unit-testable.
+ *
+ * Invariants carried from the owner-approved design: a member is an ordinary
+ * account plus its official, unmodified tool (or a manual experimental
+ * service); an account profile is a neutral descriptor with no token, key, or
+ * credential; the owner picks the account and the model manually — nothing
+ * rotates, falls back, or is silently defaulted.
+ */
+
+/** How the owner chose this member's account profile in the wizard. */
+sealed interface ProfileChoice {
+    /** Reuse a saved descriptor, possibly shared with members in other rooms. */
+    data class Existing(
+        val profileId: String,
+        val displayName: String,
+        val sourceLabel: String,
+    ) : ProfileChoice
+
+    /** Save a new descriptor under the name the owner wrote. */
+    data class New(
+        val displayName: String,
+        val sourceLabel: String,
+    ) : ProfileChoice
+}
+
+/**
+ * The owner's explicit model decision. [Undecided] is the wizard's starting
+ * state for an official tool and can never be confirmed: before 5e the dialog
+ * silently saved null/null when no provider had been picked, so "account
+ * default" looked identical to "never chose". [AccountDefault] is that choice
+ * made explicitly; it persists as null/null and the gateway names the
+ * connected account's default model at turn time.
+ */
+sealed interface ModelChoice {
+    data object Undecided : ModelChoice
+
+    data object AccountDefault : ModelChoice
+
+    data class Specific(
+        val providerId: String,
+        val modelId: String,
+    ) : ModelChoice
+}
+
+/** Everything the wizard collects for one member, create/add/edit alike. */
+data class MemberSetup(
+    val memberName: String,
+    val mentionSlug: String,
+    val role: String,
+    val toolId: String,
+    val modelChoice: ModelChoice,
+    val profileChoice: ProfileChoice,
+    val permission: MemberPermission = MemberPermission.WRITE_WITH_APPROVAL,
+    val isLeader: Boolean = false,
+    val enabled: Boolean = true,
+)
+
+/** Why a member setup was refused; [Success] carries nothing extra. */
+enum class MemberSetupResult {
+    SUCCESS,
+    SLUG_TAKEN,
+    INVALID_SLUG,
+    INVALID_MODEL_CHOICE,
+    PROFILE_NOT_FOUND,
+    PROFILE_TOOL_MISMATCH,
+    MEMBER_NOT_FOUND,
+    ROOM_RUNNING,
+}
+
+/** The persisted provider/model pair for a confirmed [ModelChoice]. */
+data class ProviderModel(
+    val providerId: String?,
+    val modelId: String?,
+)
+
+/**
+ * Normalizes a confirmed model choice for [toolId], or null when the choice
+ * cannot be confirmed: [ModelChoice.Undecided] for an official tool, or a
+ * specific model naming a provider a fixed-provider tool does not run.
+ * Manual members have no model at all. A fixed-provider tool's specific model
+ * always persists with that tool's own provider, so the room shows the model
+ * that actually runs.
+ */
+fun normalizeModelChoice(
+    toolId: String,
+    choice: ModelChoice,
+): ProviderModel? {
+    if (RoomTools.isManual(toolId)) return ProviderModel(null, null)
+    return when (choice) {
+        ModelChoice.Undecided -> null
+        ModelChoice.AccountDefault -> ProviderModel(null, null)
+        is ModelChoice.Specific -> {
+            val fixedProvider = RoomTools.fixedProviderId(toolId)
+            when {
+                choice.providerId.isBlank() || choice.modelId.isBlank() -> null
+                fixedProvider != null && choice.providerId != fixedProvider -> null
+                else -> ProviderModel(choice.providerId, choice.modelId)
+            }
+        }
+    }
+}
+
+/** The wizard's starting model choice for an existing member. */
+fun modelChoiceOf(
+    toolId: String,
+    providerId: String?,
+    modelId: String?,
+): ModelChoice =
+    when {
+        RoomTools.isManual(toolId) -> ModelChoice.AccountDefault
+        providerId != null && modelId != null -> ModelChoice.Specific(providerId, modelId)
+        modelId != null -> {
+            // Legacy fixed-provider rows may carry a model without a provider;
+            // the gateway fills the tool's own provider in, and so does edit.
+            RoomTools.fixedProviderId(toolId)
+                ?.let { ModelChoice.Specific(it, modelId) }
+                ?: ModelChoice.Undecided
+        }
+        else -> ModelChoice.AccountDefault
+    }
+
+/** One selectable model in the unified picker, with its provider named. */
+data class CatalogModelOption(
+    val providerId: String,
+    val providerName: String,
+    val modelId: String,
+    val modelName: String,
+)
+
+/**
+ * Every model the connected account offers [toolId], flattened across
+ * providers into one searchable list. Flattening is the point: a model such
+ * as DeepSeek can sit under a provider named `opencode`/`opencode-go`, so a
+ * provider-first picker hides it from anyone searching by model name. Only
+ * connected providers are listed (the account the owner actually signed in
+ * with), deprecated models are dropped, and a fixed-provider tool sees only
+ * its own provider.
+ */
+fun catalogModelOptions(
+    catalog: ProviderCatalog,
+    toolId: String,
+): List<CatalogModelOption> {
+    if (RoomTools.isManual(toolId)) return emptyList()
+    val fixedProvider = RoomTools.fixedProviderId(toolId)
+    return catalog.all
+        .filter { provider ->
+            provider.id in catalog.connected &&
+                provider.models.isNotEmpty() &&
+                (fixedProvider == null || provider.id == fixedProvider)
+        }
+        .flatMap { provider ->
+            provider.models.values
+                .filter { it.status != "deprecated" }
+                .map { model ->
+                    CatalogModelOption(
+                        providerId = provider.id,
+                        providerName = provider.name,
+                        modelId = model.id,
+                        modelName = model.name,
+                    )
+                }
+        }
+        .sortedWith(compareBy({ it.providerName.lowercase() }, { it.modelName.lowercase() }))
+}
+
+/** Case-insensitive substring search over provider and model names and ids. */
+fun searchCatalogModels(
+    options: List<CatalogModelOption>,
+    query: String,
+): List<CatalogModelOption> {
+    val needle = query.trim().lowercase()
+    if (needle.isEmpty()) return options
+    return options.filter { option ->
+        needle in option.modelName.lowercase() ||
+            needle in option.modelId.lowercase() ||
+            needle in option.providerName.lowercase() ||
+            needle in option.providerId.lowercase()
+    }
+}
+
+/** A mention slug the parser can route: letters/digits/-/_ and not "@all". */
+fun isValidMentionSlug(slug: String): Boolean =
+    slug.matches(Regex("[\\p{L}\\p{N}_-]+")) &&
+        slug != MentionParser.ALL_SLUG_AR &&
+        !slug.equals(MentionParser.ALL_SLUG_EN, ignoreCase = true)
+
+/**
+ * True when another member of the room already answers to [slug]. Comparison
+ * ignores case so `@Ali` and `@ali` cannot both exist and confuse routing;
+ * [excludingMemberId] lets a member keep its own slug while editing.
+ */
+fun isSlugTaken(
+    members: List<MemberEntity>,
+    slug: String,
+    excludingMemberId: String? = null,
+): Boolean =
+    members.any { member ->
+        member.id != excludingMemberId &&
+            member.mentionSlug.equals(slug, ignoreCase = true)
+    }
+
+/** Config reference of today's single sign-in slot per official tool. */
+const val CONFIG_DIR_CURRENT = "current"
+
+/** Config reference of a manual member: no sign-in inside the app at all. */
+const val CONFIG_DIR_MANUAL = "manual"
+
+/** The config reference a new profile for [toolId] is saved with. */
+fun configDirRefFor(toolId: String): String = if (RoomTools.isManual(toolId)) CONFIG_DIR_MANUAL else CONFIG_DIR_CURRENT
+
+/**
+ * True only when the profile names its own isolated config directory. Until
+ * HOME isolation lands every official profile is [CONFIG_DIR_CURRENT] — the
+ * tool's one current sign-in slot — and the UI must label it not isolated
+ * rather than imply separate accounts.
+ */
+fun isProfileIsolated(profile: AccountProfileEntity): Boolean =
+    profile.configDirRef != CONFIG_DIR_CURRENT && profile.configDirRef != CONFIG_DIR_MANUAL
+
+/**
+ * Other saved descriptors that claim to be a different account of [toolId]
+ * while pointing at the same current sign-in slot. Two such profiles are the
+ * same login and the same quota, whatever their names say; the wizard warns
+ * explicitly and lets the owner proceed — it never blocks, because the owner
+ * may be mid-migration between descriptors.
+ */
+fun currentSlotConflicts(
+    profiles: List<AccountProfileEntity>,
+    toolId: String,
+    excludingProfileId: String? = null,
+): List<AccountProfileEntity> {
+    if (RoomTools.isManual(toolId)) return emptyList()
+    return profiles.filter { profile ->
+        profile.id != excludingProfileId &&
+            profile.toolId == toolId &&
+            profile.configDirRef == CONFIG_DIR_CURRENT
+    }
+}
+
+/** Members (in any room) already using [profileId], minus the one being edited. */
+fun profileUsers(
+    members: List<MemberEntity>,
+    profileId: String,
+    excludingMemberId: String? = null,
+): List<MemberEntity> = members.filter { it.accountProfileId == profileId && it.id != excludingMemberId }
+
+/**
+ * True when an edit must drop the member's session binding so the next turn
+ * opens a fresh session: the tool changed, or the account profile changed.
+ * A model-only change keeps the session — the model is named per prompt, so
+ * it simply applies from the next turn.
+ */
+fun needsNewSession(
+    oldToolId: String,
+    oldProfileId: String,
+    newToolId: String,
+    newProfileId: String,
+): Boolean = oldToolId != newToolId || oldProfileId != newProfileId
