@@ -117,6 +117,7 @@ fun SettingsScreenV2(
     onOpenAndroidNotificationAccessSettings: () -> Unit = {},
     onOpenRemoteConnection: () -> Unit,
     onOpenWorkspaces: () -> Unit,
+    onOpenScopedFolders: () -> Unit = {},
     onOpenDiagnostics: () -> Unit,
     onOpenSupport: () -> Unit = {},
     onOpenMcp: () -> Unit = {},
@@ -509,6 +510,12 @@ fun SettingsScreenV2(
                     icon = Icons.Default.Folder,
                     title = stringResource(R.string.settings_workspace_row),
                     onClick = onOpenWorkspaces,
+                )
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.Folder,
+                    title = stringResource(R.string.scoped_folders_row),
+                    onClick = onOpenScopedFolders,
                 )
             }
 

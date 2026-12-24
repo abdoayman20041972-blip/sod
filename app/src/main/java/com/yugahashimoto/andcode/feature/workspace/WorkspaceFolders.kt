@@ -137,7 +137,12 @@ object WorkspaceFolders {
      * files, would both be missing from a plain listing of "/".
      */
     fun syntheticRootNames(mounts: DeviceStorage.Mounts): List<String> =
-        listOf(displayName(WORKSPACE_ROOT)) + DeviceStorage.guestRoots(mounts).map(::displayName)
+        listOf(displayName(WORKSPACE_ROOT)) +
+            DeviceStorage.guestRoots(mounts)
+                // Scoped folders live under /mnt/<name>: the root listing shows `mnt` once,
+                // and browsing into it lists the folder names (RuntimeFolderBrowser).
+                .map { if (it.startsWith("/mnt/")) "mnt" else displayName(it) }
+                .distinct()
 
     /** [relative] resolved under [root], or null when it climbs back out of it. */
     private fun containedIn(

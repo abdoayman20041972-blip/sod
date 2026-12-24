@@ -72,6 +72,7 @@ import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.security.ConnectionQrPayload
 import com.yugahashimoto.andcode.core.storage.DeviceStorageAccess
+import com.yugahashimoto.andcode.core.storage.ScopedFolderStore
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeState
@@ -662,10 +663,18 @@ private fun FolderPickerDialog(
 private fun rememberDeviceStorageRequest(onChanged: () -> Unit): () -> Unit {
     val context = LocalContext.current
     val access = remember(context) { DeviceStorageAccess(context) }
+    val scopedFolders = remember(context) { ScopedFolderStore(context) }
+    // Reaching here means the user confirmed the all-files risk warning in the picker, so a
+    // granted system permission also turns on the labelled in-app opt-in (phase 7: the grant
+    // alone binds nothing).
+    val reportBack = {
+        if (access.isGranted()) scopedFolders.allFilesEnabled = true
+        onChanged()
+    }
     val settingsLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { onChanged() }
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { reportBack() }
     val permissionLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onChanged() }
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { reportBack() }
     return {
         val permission = access.runtimePermissions().firstOrNull()
         if (permission != null) {

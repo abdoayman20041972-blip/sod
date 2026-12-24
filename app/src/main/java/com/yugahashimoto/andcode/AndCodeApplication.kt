@@ -19,7 +19,9 @@ import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
+import com.yugahashimoto.andcode.core.security.ApprovalPolicy
 import com.yugahashimoto.andcode.core.storage.DeviceStorageAccess
+import com.yugahashimoto.andcode.core.storage.ScopedFolderStore
 import com.yugahashimoto.andcode.core.util.debounceFalseEdge
 import com.yugahashimoto.andcode.core.util.isActiveNetworkMetered
 import com.yugahashimoto.andcode.core.util.localIpv4Address
@@ -321,7 +323,11 @@ class AndCodeApplication : Application() {
         preferences = AppPreferencesRepository(settings)
         floatingTodoOverlay.start(applicationScope)
         scheduleRepository = ScheduleRepository(this).also { it.reconcileStaleRuns() }
-        deviceStorageAccess = DeviceStorageAccess(this)
+        val scopedFolderStore = ScopedFolderStore(this)
+        deviceStorageAccess = DeviceStorageAccess(this, scopedFolderStore)
+        // Read-only scoped folders: PRoot cannot bind read-only, so writes to them are
+        // classified dangerous at the approval layer instead (never auto, never remembered).
+        ApprovalPolicy.readOnlyGuestPathsProvider = { scopedFolderStore.readOnlyGuestPaths() }
         // Asked on every sandbox launch rather than captured once: the user can grant all-files
         // access from system settings and come straight back without the process restarting.
         DeviceStorage.install { deviceStorageAccess.mounts() }

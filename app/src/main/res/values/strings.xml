@@ -1696,4 +1696,27 @@
     <string name="remove_chat_quote">Remove quote</string>
     <string name="picker_continue_caption">Switching agents keeps this chat open and carries the conversation over to the new agent.</string>
     <string name="chat_error_switch_agent">Switch agent</string>
+
+    <string name="scoped_folders_row">Device folders for agents</string>
+    <string name="scoped_folders_title">Device folders</string>
+    <string name="scoped_folders_intro">By default agents cannot see any files on this device outside their own workspace. Add individual folders here and each one is available live to new agent sessions at /mnt/&lt;name&gt;. Folders are read-only unless you allow writing. Changes apply to new sessions; running agents keep what they started with.</string>
+    <string name="scoped_folders_add">Add a folder</string>
+    <string name="scoped_folders_empty">No folders added. Agents have no access to device storage.</string>
+    <string name="scoped_folders_allow_write">Allow writing</string>
+    <string name="scoped_folders_remove">Remove</string>
+    <string name="scoped_folders_status_available">Available to new agent sessions.</string>
+    <string name="scoped_folders_status_no_path">Not bound: no real folder path could be derived from this pick, so agents cannot use it live. Copy-import it as a workspace instead.</string>
+    <string name="scoped_folders_status_no_access">Not bound: Android does not let this app open this folder directly (scoped storage, or the grant was revoked). A folder pick alone is not enough on Android 11+; use the labelled all-files option below, or copy-import it as a workspace.</string>
+    <string name="scoped_folders_status_not_writable">Not bound: writing is allowed for this folder but the folder itself is not writable.</string>
+    <string name="scoped_folders_status_whole_volume">Refused: this is the whole storage volume, not one folder. Use the labelled all-files option below if that is really what you want.</string>
+    <string name="scoped_folders_readonly_limit">Read-only is enforced by the approval gate: write attempts to a read-only folder always ask and are never auto-approved or remembered. The sandbox itself cannot mount a folder read-only, so a shell command you approve for another reason could still write to it.</string>
+    <string name="scoped_folders_write_warning_title">Allow agents to write here?</string>
+    <string name="scoped_folders_write_warning_body">Agents will be able to create, change and delete real files in “%1$s” (%2$s), including anything a prompt or MCP server talks them into. Only allow this for folders you can afford to lose or restore.</string>
+    <string name="scoped_folders_write_warning_confirm">I understand, allow</string>
+    <string name="scoped_folders_all_files_title">All device files (optional)</string>
+    <string name="scoped_folders_all_files_body">Off by default. Turning this on lets agents reach all shared storage at /sdcard and /storage, not just the folders above. It also needs the system all-files grant. Leave it off unless you specifically need it.</string>
+    <string name="scoped_folders_all_files_toggle">Allow all device files</string>
+    <string name="scoped_folders_all_files_needs_grant">Turned on here, but Android has not granted all-files access yet, so nothing extra is bound.</string>
+    <string name="scoped_folders_all_files_grant">Grant in system settings</string>
+    <string name="scoped_folders_all_files_unavailable">Not available in this build: it does not declare all-files access. Scoped folders above are the only route to device files.</string>
 </resources>

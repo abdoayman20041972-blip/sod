@@ -26,6 +26,9 @@ class RuntimeFolderBrowser(
 
     fun children(path: String): List<String> {
         val mounts = deviceStorage()
+        if (WorkspaceFolders.normalize(path) == "/mnt") {
+            return mounts.folders.map { it.guestPath.substringAfterLast('/') }.sorted()
+        }
         val host =
             WorkspaceFolders.hostDirectory(rootfsHostDir, workspaceHostDir, path, mounts)
                 ?: return emptyList()

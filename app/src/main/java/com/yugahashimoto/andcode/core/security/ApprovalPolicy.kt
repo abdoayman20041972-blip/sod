@@ -46,12 +46,23 @@ object ApprovalPolicy {
         DANGEROUS,
     }
 
+    /**
+     * Guest paths of read-only scoped folders (phase 7), installed by the application.
+     * PRoot has no read-only bind, so this approval-layer guard is the enforcement: a
+     * write-shaped request touching one of these paths is dangerous — never auto-approved,
+     * never remembered. It is not a kernel guarantee; a shell command approved for another
+     * reason could still write, which the folder UI states plainly.
+     */
+    @Volatile
+    var readOnlyGuestPathsProvider: () -> List<String> = { emptyList() }
+
     fun classify(request: PermissionRequest): RiskClass {
         val permission = request.permission.lowercase()
         val text = searchableText(request)
         val lower = text.lowercase()
 
         return when {
+            writesToReadOnlyMount(permission, lower) -> RiskClass.DANGEROUS
             DANGEROUS_PATTERNS.any { it.containsMatchIn(lower) } -> RiskClass.DANGEROUS
             permission.contains("android") && DEVICE_WORDS.any { permission.contains(it) } ->
                 RiskClass.DEVICE_CONTROL
@@ -87,6 +98,43 @@ object ApprovalPolicy {
 
     /** The full action text shown to the user, with credential shapes scrubbed. */
     fun displayText(raw: String): String = SecretRedaction.redact(raw)
+
+    private fun writesToReadOnlyMount(
+        permission: String,
+        lower: String,
+    ): Boolean {
+        val mounts = runCatching { readOnlyGuestPathsProvider() }.getOrDefault(emptyList())
+        if (mounts.none { lower.contains(it.lowercase()) }) return false
+        if (WRITE_PERMISSIONS.any { permission.contains(it) }) return true
+        val isShell =
+            permission in SHELL_PERMISSIONS || lower.startsWith("bash:") || lower.startsWith("shell:")
+        if (!isShell) return false
+        // Shell: read-only inspection stays ordinary; anything else touching the mount is a
+        // potential write (redirection, mv/cp/rm, editors, git mutations, unknown verbs).
+        val command = lower.substringAfter(':', lower).trim()
+        if (READ_ONLY_COMMANDS.any { command == it || command.startsWith("$it ") }) {
+            return WRITE_SHELL_MARKERS.any { it.containsMatchIn(command) }
+        }
+        return true
+    }
+
+    private val WRITE_PERMISSIONS =
+        listOf("edit", "write", "delete", "remove", "move", "rename", "create", "patch", "apply")
+
+    private val READ_ONLY_COMMANDS =
+        listOf(
+            "ls", "cat", "head", "tail", "grep", "rg", "find", "stat", "file", "wc", "du",
+            "pwd", "echo", "printf", "test", "diff", "md5sum", "sha256sum", "git status",
+            "git log", "git diff", "git show",
+        )
+
+    private val WRITE_SHELL_MARKERS =
+        listOf(
+            Regex(""">>?\s*/mnt/"""),
+            Regex("""\b(tee|rm|mv|cp|touch|mkdir|rmdir|chmod|chown|ln|truncate|dd)\b"""),
+            Regex("""\bsed\s+-i\b"""),
+            Regex("""-delete\b|-exec\b"""),
+        )
 
     private fun searchableText(request: PermissionRequest): String =
         buildString {

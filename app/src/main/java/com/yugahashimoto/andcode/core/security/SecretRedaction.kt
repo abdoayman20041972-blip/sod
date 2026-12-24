@@ -252,14 +252,15 @@ object SecretRedaction {
                 "<redacted>",
             ),
             // Prose credentials, English: "the password is hunter2", "my api key: abc...".
-            // A separator (is/:/=) is required and common non-secret continuations are
+            // A separator (is/:/=/spaced hyphen) is required; a bare hyphen would eat
+            // identifiers like `--token-count`. and common non-secret continuations are
             // excluded, so "the token is expired" stays readable.
             Pattern(
                 SecretKind.PROSE_CREDENTIAL,
                 Regex(
                     "(?i)\\b(password|passwd|passphrase|api[ _-]?key|access token|auth token|" +
                         "secret key|private key|verification code|one[- ]time code|otp|token|secret)" +
-                        "(\\s+(?:for|of)\\s+\\S+)?\\s*(?:is|:|=|—|-)\\s*[\"']?" +
+                        "(\\s+(?:for|of)\\s+\\S+)?\\s*(?:is|:|=|—|\\s-\\s)\\s*[\"']?" +
                         "(?!(?:<redacted>|expired|invalid|missing|required|wrong|incorrect|empty|" +
                         "not|the|a|an|none|null|unknown|revoked|changed|reset)\\b)" +
                         "[^\\s,;}\"']{4,}",
@@ -272,7 +273,7 @@ object SecretRedaction {
                 Regex(
                     "(كلمة\\s+السر|كلمة\\s+المرور|الباسورد|رمز\\s+التحقق|كود\\s+التحقق|" +
                         "التوكن|المفتاح\\s+السري|السر)" +
-                        "\\s*(?:هي|هو|:|=|—|-)\\s*[\"']?" +
+                        "\\s*(?:هي|هو|:|=|—|\\s-\\s)\\s*[\"']?" +
                         "(?!(?:<redacted>|منتهي|منتهية|غير|خاطئ|خاطئة|مفقود|مطلوب|فارغ)\\b)" +
                         "[^\\s,;}\"\'،]{4,}",
                 ),
