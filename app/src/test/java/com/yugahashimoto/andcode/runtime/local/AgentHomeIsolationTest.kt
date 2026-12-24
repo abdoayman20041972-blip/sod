@@ -68,8 +68,12 @@ class AgentHomeIsolationTest {
         assertNull(AgentPaths.accountIdOf("claude-code", ref))
         assertEquals("default", AgentPaths.accountIdOf("codex", "current"))
         assertNull(AgentPaths.accountIdOf("codex", "manual"))
-        assertTrue(AgentPaths.isIsolatedRef(ref))
-        assertFalse(AgentPaths.isIsolatedRef("current"))
+        assertTrue(AgentPaths.isIsolatedRef("codex", ref))
+        assertFalse(AgentPaths.isIsolatedRef("claude-code", ref))
+        assertFalse(AgentPaths.isIsolatedRef("codex", "current"))
+        assertFalse(AgentPaths.isIsolatedRef("codex", "home:codex:../escape"))
+        assertNull(AgentPaths.accountIdOf("codex", "home:codex:"))
+        assertNull(AgentPaths.accountIdOf("codex", "home:codex:a b"))
     }
 
     @Test
@@ -161,5 +165,89 @@ class AgentHomeIsolationTest {
             File(rootfs, "root/agents/codex/default/.codex/auth.json").readText(),
         )
         assertEquals("legacy", File(rootfs, "root/.codex/auth.json").readText())
+    }
+
+    @Test
+    fun `migration replaces a journalled partial destination from the intact legacy copy`() {
+        val rootfs = temporaryFolder.newFolder("rootfs-partial")
+        File(rootfs, "root/.codex").mkdirs()
+        File(rootfs, "root/.codex/auth.json").writeText("complete-login")
+        File(rootfs, "root/.codex/config.toml").writeText("cfg")
+        // Crash mid-install: partial destination plus journal, legacy intact.
+        File(rootfs, "root/agents/codex/default/.codex").mkdirs()
+        File(rootfs, "root/agents/codex/default/.codex/auth.json").writeText("part")
+        File(rootfs, "root/agents/codex/default/.migration-journal-codex").writeText(".codex")
+
+        val report = AgentHomeMigration.migrate(rootfs, "codex")
+
+        assertTrue(report.isClean)
+        assertEquals(
+            "complete-login",
+            File(rootfs, "root/agents/codex/default/.codex/auth.json").readText(),
+        )
+        assertEquals(
+            "cfg",
+            File(rootfs, "root/agents/codex/default/.codex/config.toml").readText(),
+        )
+        assertFalse(File(rootfs, "root/.codex").exists())
+        assertFalse(File(rootfs, "root/agents/codex/default/.migration-journal-codex").exists())
+    }
+
+    @Test
+    fun `migration recovers the only copy from a leftover backup`() {
+        val rootfs = temporaryFolder.newFolder("rootfs-backup-only")
+        // Legacy gone, destination missing, backup is the sole copy.
+        File(rootfs, "root/.migration-backup-codex-123/.codex").mkdirs()
+        File(rootfs, "root/.migration-backup-codex-123/.codex/auth.json").writeText("only-copy")
+
+        val report = AgentHomeMigration.migrate(rootfs, "codex")
+
+        assertTrue(report.isClean)
+        assertEquals(
+            "only-copy",
+            File(rootfs, "root/agents/codex/default/.codex/auth.json").readText(),
+        )
+        // Backup removed only after the destination verified.
+        assertFalse(File(rootfs, "root/.migration-backup-codex-123").exists())
+    }
+
+    @Test
+    fun `migration keeps a disagreeing backup when destination cannot be verified`() {
+        val rootfs = temporaryFolder.newFolder("rootfs-backup-disagrees")
+        File(rootfs, "root/agents/codex/default/.codex").mkdirs()
+        File(rootfs, "root/agents/codex/default/.codex/auth.json").writeText("partial")
+        File(rootfs, "root/.migration-backup-codex-9/.codex").mkdirs()
+        File(rootfs, "root/.migration-backup-codex-9/.codex/auth.json").writeText("complete")
+        File(rootfs, "root/.migration-backup-codex-9/.codex/extra").writeText("x")
+
+        val report = AgentHomeMigration.migrate(rootfs, "codex")
+
+        assertTrue(report.isClean)
+        // The complete backup wins over the partial destination.
+        assertEquals(
+            "complete",
+            File(rootfs, "root/agents/codex/default/.codex/auth.json").readText(),
+        )
+        assertEquals("x", File(rootfs, "root/agents/codex/default/.codex/extra").readText())
+    }
+
+    @Test
+    fun `migration cleans staging leftovers and stays idempotent after a crash`() {
+        val rootfs = temporaryFolder.newFolder("rootfs-staging")
+        File(rootfs, "root/.codex").mkdirs()
+        File(rootfs, "root/.codex/auth.json").writeText("login")
+        File(rootfs, "root/agents/codex/default/.migration-staging-.codex").mkdirs()
+        File(rootfs, "root/agents/codex/default/.migration-staging-.codex/auth.json").writeText("junk")
+
+        val report = AgentHomeMigration.migrate(rootfs, "codex")
+
+        assertTrue(report.isClean)
+        assertEquals(
+            "login",
+            File(rootfs, "root/agents/codex/default/.codex/auth.json").readText(),
+        )
+        assertFalse(File(rootfs, "root/agents/codex/default/.migration-staging-.codex").exists())
+        val again = AgentHomeMigration.migrate(rootfs, "codex")
+        assertTrue(again.isClean && again.moved.isEmpty())
     }
 }

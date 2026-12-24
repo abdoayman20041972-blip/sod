@@ -379,9 +379,40 @@ class RuntimeRoomAgentGateway(
     private suspend fun activateMemberAccount(
         member: RoomMember,
         target: RuntimeTarget,
-    ) {
-        val profile = repository.accountProfile(member.accountProfileId) ?: return
-        val accountId = AgentPaths.accountIdOf(member.toolId, profile.configDirRef) ?: return
+    ): Preparation<Unit> {
+        // P0: resolving the member's account must never fall back to
+        // whichever account happens to be active. A deleted profile, a
+        // profile of another tool, or a malformed/manual configDirRef on an
+        // official member fails the turn explicitly before connecting, so
+        // no other account's sign-in or quota is ever consumed silently.
+        fun reject(reason: String): Preparation<Unit> =
+            Preparation.Rejected(
+                RoomTurnResult.Failure(
+                    "Cannot run @${member.mentionSlug}: $reason. " +
+                        "No account was substituted; fix the member's account profile and retry.",
+                ),
+            )
+        val profile =
+            repository.accountProfile(member.accountProfileId)
+                ?: return reject("its account profile no longer exists")
+        if (profile.id != member.accountProfileId || profile.toolId != member.toolId) {
+            return reject("its account profile belongs to a different tool")
+        }
+        val accountId =
+            AgentPaths.accountIdOf(member.toolId, profile.configDirRef)
+                ?: return reject("its account profile names no isolated ${member.toolId} home")
+        // The ref must name this profile's own home (or the legacy shared
+        // "current" slot, which is the migrated default account). A ref
+        // pointing at another profile's home would run that account.
+        val expected =
+            if (profile.configDirRef == "current") {
+                AgentPaths.DEFAULT_ACCOUNT
+            } else {
+                AgentPaths.sanitizeAccountId(profile.id)
+            }
+        if (accountId != expected) {
+            return reject("its account profile points at another account's home")
+        }
         if (AgentAccountStore.setActive(member.toolId, accountId)) {
             target.disconnect()
             audit(
@@ -391,6 +422,7 @@ class RuntimeRoomAgentGateway(
                 detail = "account:$accountId",
             )
         }
+        return Preparation.Ready(Unit)
     }
 
     /** The connected local target for [member]'s tool, or why it cannot reach it. */
@@ -407,7 +439,10 @@ class RuntimeRoomAgentGateway(
         ensureLocalRuntime()?.let { reason ->
             return Preparation.Rejected(RoomTurnResult.Failure("Local runtime is not ready: $reason"))
         }
-        activateMemberAccount(member, target)
+        when (val activated = activateMemberAccount(member, target)) {
+            is Preparation.Rejected -> return activated
+            is Preparation.Ready -> Unit
+        }
         target.connect().onFailure { error ->
             return Preparation.Rejected(
                 RoomTurnResult.Failure(

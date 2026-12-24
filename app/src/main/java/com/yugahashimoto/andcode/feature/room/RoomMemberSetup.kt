@@ -236,7 +236,10 @@ fun configDirRefFor(
  * isolated from other tools, but every legacy profile of the same tool is
  * still the same sign-in, and the UI must say so.
  */
-fun isProfileIsolated(profile: AccountProfileEntity): Boolean = AgentPaths.isIsolatedRef(profile.configDirRef)
+fun isProfileIsolated(profile: AccountProfileEntity): Boolean =
+    AgentPaths.isIsolatedRef(profile.toolId, profile.configDirRef) &&
+        AgentPaths.accountIdOf(profile.toolId, profile.configDirRef) ==
+        AgentPaths.sanitizeAccountId(profile.id)
 
 /**
  * Other saved descriptors that claim to be a different account of [toolId]
