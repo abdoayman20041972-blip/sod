@@ -100,14 +100,11 @@ object AgentPaths {
                 // id. A crafted segment ("../x", "a b", "") that only becomes
                 // valid after sanitizing could collide with another account's
                 // home, so it names no account at all.
-                if (
+                val account = parts.getOrNull(2)
+                val valid =
                     parts.size == 3 && parts[0] == "home" && parts[1] == toolId &&
-                    parts[2].isNotBlank() && parts[2] == sanitizeAccountId(parts[2])
-                ) {
-                    parts[2]
-                } else {
-                    null
-                }
+                        !account.isNullOrBlank() && account == sanitizeAccountId(account)
+                if (valid) account else null
             }
         }
 

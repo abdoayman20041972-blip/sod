@@ -430,31 +430,32 @@ class RuntimeRoomAgentGateway(
 
     /** The connected local target for [member]'s tool, or why it cannot reach it. */
     private suspend fun connectLocalTarget(member: RoomMember): Preparation<RuntimeTarget> {
-        val agent = LocalAgent.fromId(member.toolId)
-        val target =
-            agent?.let { localTargetFor(it) }
-                ?: return Preparation.Rejected(
-                    RoomTurnResult.Failure(
-                        "The local ${member.toolId} runtime is not available, so @${member.mentionSlug} cannot run. " +
-                            "A remote server is never substituted for the on-device account.",
-                    ),
+        val target = LocalAgent.fromId(member.toolId)?.let { localTargetFor(it) }
+        val failure =
+            when {
+                target == null ->
+                    "The local ${member.toolId} runtime is not available, so @${member.mentionSlug} cannot run. " +
+                        "A remote server is never substituted for the on-device account."
+                else -> ensureLocalRuntime()?.let { reason -> "Local runtime is not ready: $reason" }
+            }
+        if (target == null || failure != null) {
+            return Preparation.Rejected(RoomTurnResult.Failure(failure.orEmpty()))
+        }
+        return when (val activated = activateMemberAccount(member, target)) {
+            is Preparation.Rejected -> activated
+            is Preparation.Ready ->
+                target.connect().fold(
+                    onSuccess = { Preparation.Ready(target) },
+                    onFailure = { error ->
+                        Preparation.Rejected(
+                            RoomTurnResult.Failure(
+                                "Could not connect to the local ${member.toolId} runtime: " +
+                                    (error.message ?: error.javaClass.simpleName),
+                            ),
+                        )
+                    },
                 )
-        ensureLocalRuntime()?.let { reason ->
-            return Preparation.Rejected(RoomTurnResult.Failure("Local runtime is not ready: $reason"))
         }
-        when (val activated = activateMemberAccount(member, target)) {
-            is Preparation.Rejected -> return activated
-            is Preparation.Ready -> Unit
-        }
-        target.connect().onFailure { error ->
-            return Preparation.Rejected(
-                RoomTurnResult.Failure(
-                    "Could not connect to the local ${member.toolId} runtime: " +
-                        (error.message ?: error.javaClass.simpleName),
-                ),
-            )
-        }
-        return Preparation.Ready(target)
     }
 
     /** Records the run, executes the prepared turn, and records how it settled. */

@@ -207,13 +207,16 @@ object AgentHomeMigration {
         backups.forEach { backup ->
             if (!backup.exists() || (destination.exists() && sameContent(backup, destination))) {
                 backup.deleteRecursively()
-                // Remove the now-empty backup root as well.
-                var parent = backup.parentFile
-                while (parent != null && parent.name.startsWith(".migration-backup-")) {
-                    if (!parent.delete()) break
-                    parent = parent.parentFile
-                }
+                removeEmptyBackupParents(backup)
             }
+        }
+    }
+
+    /** Removes now-empty `.migration-backup-*` ancestors of [backup]. */
+    private fun removeEmptyBackupParents(backup: File) {
+        var parent = backup.parentFile
+        while (parent != null && parent.name.startsWith(".migration-backup-") && parent.delete()) {
+            parent = parent.parentFile
         }
     }
 
@@ -221,17 +224,17 @@ object AgentHomeMigration {
     private fun sameContent(
         a: File,
         b: File,
-    ): Boolean {
-        if (!a.exists() || !b.exists()) return false
-        if (a.isDirectory != b.isDirectory) return false
-        if (!a.isDirectory) {
-            return a.length() == b.length() && digest(a).contentEquals(digest(b))
+    ): Boolean =
+        when {
+            !a.exists() || !b.exists() || a.isDirectory != b.isDirectory -> false
+            !a.isDirectory -> a.length() == b.length() && digest(a).contentEquals(digest(b))
+            else -> {
+                val aChildren = a.listFiles().orEmpty().associateBy { it.name }
+                val bChildren = b.listFiles().orEmpty().associateBy { it.name }
+                aChildren.keys == bChildren.keys &&
+                    aChildren.all { (name, child) -> sameContent(child, bChildren.getValue(name)) }
+            }
         }
-        val aChildren = a.listFiles().orEmpty().associateBy { it.name }
-        val bChildren = b.listFiles().orEmpty().associateBy { it.name }
-        if (aChildren.keys != bChildren.keys) return false
-        return aChildren.all { (name, child) -> sameContent(child, bChildren.getValue(name)) }
-    }
 
     private fun digest(file: File): ByteArray {
         val md = MessageDigest.getInstance("SHA-256")
