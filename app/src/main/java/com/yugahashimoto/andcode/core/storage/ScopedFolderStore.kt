@@ -114,8 +114,7 @@ class ScopedFolderStore(
         }
 
     /** Guest paths of read-only mounts, for the approval layer. */
-    fun readOnlyGuestPaths(): List<String> =
-        folderMounts().filter { it.readOnly }.map { it.guestPath }
+    fun readOnlyGuestPaths(): List<String> = folderMounts().filter { it.readOnly }.map { it.guestPath }
 
     companion object {
         private const val PREFS_NAME = "sod_scoped_folders"
