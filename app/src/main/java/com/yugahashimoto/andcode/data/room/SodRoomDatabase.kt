@@ -19,8 +19,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TaskEntity::class,
         RunEntity::class,
         ApprovalRecordEntity::class,
+        RoomAuditEventEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class SodRoomDatabase : RoomDatabase() {
@@ -44,6 +45,34 @@ abstract class SodRoomDatabase : RoomDatabase() {
                     db.execSQL("ALTER TABLE room_runs ADD COLUMN kind TEXT")
                     db.execSQL(
                         "ALTER TABLE room_runs ADD COLUMN readOnly INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+            }
+
+        /**
+         * Phase 5f: the append-only audit trail. Additive only - a new table,
+         * existing rooms/members/messages/runs/approvals are untouched, and
+         * the trail simply starts empty for rooms created before 5f.
+         */
+        val MIGRATION_2_3 =
+            object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `room_audit_events` (" +
+                            "`id` TEXT NOT NULL, `roomId` TEXT NOT NULL, `type` TEXT NOT NULL, " +
+                            "`actorKind` TEXT NOT NULL, `memberId` TEXT, `memberSlug` TEXT, " +
+                            "`toolId` TEXT, `decision` TEXT, `riskClass` TEXT, " +
+                            "`redactionCount` INTEGER NOT NULL, `redactionKinds` TEXT NOT NULL, " +
+                            "`detail` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_room_audit_events_roomId_createdAtMillis` " +
+                            "ON `room_audit_events` (`roomId`, `createdAtMillis`)",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_room_audit_events_roomId_type` " +
+                            "ON `room_audit_events` (`roomId`, `type`)",
                     )
                 }
             }

@@ -18,8 +18,8 @@ interface RoomsDao {
     suspend fun upsertRoom(room: RoomEntity)
 }
 
-/** Account profiles, room members, and their agent sessions. */
-interface RoomMembersDao {
+/** Saved account-profile descriptors, reusable across rooms (5e). */
+interface AccountProfilesDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAccountProfile(profile: AccountProfileEntity)
 
@@ -28,7 +28,10 @@ interface RoomMembersDao {
 
     @Query("SELECT * FROM account_profiles WHERE id = :profileId")
     suspend fun accountProfile(profileId: String): AccountProfileEntity?
+}
 
+/** Room members themselves. */
+interface RoomMembersDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMember(member: MemberEntity)
 
@@ -64,7 +67,10 @@ interface RoomMembersDao {
         memberId: String,
         seq: Long,
     )
+}
 
+/** Member-to-session bindings. */
+interface MemberSessionsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMemberSession(session: MemberSessionEntity)
 
@@ -149,9 +155,34 @@ interface RoomRunsDao {
      */
     @Query("SELECT * FROM room_runs WHERE state IN ('sending', 'running', 'resume-claimed')")
     suspend fun unfinishedRuns(): List<RunEntity>
+}
 
+/** Approval records: written by the gateway, readable since 5f. */
+interface ApprovalRecordsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertApprovalRecord(record: ApprovalRecordEntity)
+
+    @Query("SELECT * FROM approval_records WHERE roomId = :roomId ORDER BY decidedAtMillis DESC")
+    fun observeApprovalRecords(roomId: String): Flow<List<ApprovalRecordEntity>>
+
+    @Query("SELECT * FROM approval_records WHERE roomId = :roomId ORDER BY decidedAtMillis DESC")
+    suspend fun approvalRecords(roomId: String): List<ApprovalRecordEntity>
+}
+
+/**
+ * Phase 5f audit trail: insert and read only. There is deliberately no update
+ * or delete here - the trail is append-only, and no event ever carries packet
+ * or reply text (see [RoomAuditEventEntity]).
+ */
+interface RoomAuditDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAuditEvent(event: RoomAuditEventEntity)
+
+    @Query("SELECT * FROM room_audit_events WHERE roomId = :roomId ORDER BY createdAtMillis DESC, rowid DESC")
+    fun observeAuditEvents(roomId: String): Flow<List<RoomAuditEventEntity>>
+
+    @Query("SELECT * FROM room_audit_events WHERE roomId = :roomId ORDER BY createdAtMillis ASC, rowid ASC")
+    suspend fun auditEvents(roomId: String): List<RoomAuditEventEntity>
 }
 
 /**
@@ -161,6 +192,10 @@ interface RoomRunsDao {
 @Dao
 interface RoomDao :
     RoomsDao,
+    AccountProfilesDao,
     RoomMembersDao,
+    MemberSessionsDao,
     RoomMessagesDao,
-    RoomRunsDao
+    RoomRunsDao,
+    ApprovalRecordsDao,
+    RoomAuditDao

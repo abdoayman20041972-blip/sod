@@ -249,6 +249,7 @@ private data class PendingContinuation(
     val continuation: ChatContinuation,
 )
 
+@Suppress("LongMethod", "CyclomaticComplexMethod", "ThrowsCount") // Root composition: navigation plus every top-level surface.
 @Composable
 fun AndCodeApp(
     onOpenAssistantSettings: () -> Unit,

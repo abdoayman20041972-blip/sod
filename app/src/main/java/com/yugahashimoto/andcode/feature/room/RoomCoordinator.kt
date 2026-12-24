@@ -45,7 +45,7 @@ import java.util.UUID
  * account/model when a quota runs out: the owner picks the member's account and model,
  * and a failure is reported in the room for the owner to act on.
  */
-@Suppress("LongParameterList") // App-scoped coordinator: each parameter is one injected collaborator.
+@Suppress("LongParameterList", "LargeClass", "TooManyFunctions") // App-scoped coordinator: one owner for room runs, members, and audit.
 class RoomCoordinator(
     private val context: Context,
     private val repository: RoomRepository,
@@ -105,6 +105,49 @@ class RoomCoordinator(
 
     fun isRunning(roomId: String): Boolean = roomId in mutableRunningRooms.value
 
+    /** Append-only audit event (5f); audit failure never breaks the action it records. */
+    @Suppress("LongParameterList") // One structured audit event; see RoomAuditStore.
+    private suspend fun audit(
+        roomId: String,
+        type: RoomAuditType,
+        actorKind: String,
+        memberId: String? = null,
+        memberSlug: String? = null,
+        toolId: String? = null,
+        redaction: SecretRedaction.RedactionReport? = null,
+        detail: String = "",
+    ) {
+        runCatching {
+            repository.audit.append(
+                roomId = roomId,
+                type = type.name,
+                actorKind = actorKind,
+                memberId = memberId,
+                memberSlug = memberSlug,
+                toolId = toolId,
+                redaction = redaction,
+                detail = detail,
+            )
+        }
+    }
+
+    /** [audit] from a non-suspending call site (stop, packet-redaction callback). */
+    @Suppress("LongParameterList") // Mirrors [audit].
+    private fun launchAudit(
+        roomId: String,
+        type: RoomAuditType,
+        actorKind: String,
+        memberId: String? = null,
+        memberSlug: String? = null,
+        toolId: String? = null,
+        redaction: SecretRedaction.RedactionReport? = null,
+        detail: String = "",
+    ) {
+        scope.launch {
+            audit(roomId, type, actorKind, memberId, memberSlug, toolId, redaction, detail)
+        }
+    }
+
     /**
      * Creates a room with its first member from the wizard's [setup] (5e).
      * Returns the room id, or null with [onError] naming why the member setup
@@ -151,7 +194,18 @@ class RoomCoordinator(
                 updatedAtMillis = now,
             ),
         )
-        repository.upsertMember(memberEntity(roomId, UUID.randomUUID().toString(), setup, model, profile.id))
+        val memberId = UUID.randomUUID().toString()
+        repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+        audit(roomId, RoomAuditType.ROOM_CREATED, "USER", toolId = setup.toolId)
+        audit(
+            roomId,
+            RoomAuditType.MEMBER_ADDED,
+            "USER",
+            memberId = memberId,
+            memberSlug = setup.mentionSlug,
+            toolId = setup.toolId,
+            detail = "first member",
+        )
         return roomId
     }
 
@@ -165,18 +219,36 @@ class RoomCoordinator(
         roomId: String,
         setup: MemberSetup,
     ): MemberSetupResult {
-        val model =
-            normalizeModelChoice(setup.toolId, setup.modelChoice)
-                ?: return MemberSetupResult.INVALID_MODEL_CHOICE
-        if (!isValidMentionSlug(setup.mentionSlug)) return MemberSetupResult.INVALID_SLUG
-        if (isSlugTaken(repository.members(roomId), setup.mentionSlug)) {
-            return MemberSetupResult.SLUG_TAKEN
+        val model = normalizeModelChoice(setup.toolId, setup.modelChoice)
+        val slugTaken =
+            model != null && isValidMentionSlug(setup.mentionSlug) &&
+                isSlugTaken(repository.members(roomId), setup.mentionSlug)
+        val profile =
+            if (model != null && !slugTaken && isValidMentionSlug(setup.mentionSlug)) {
+                resolveProfile(setup, model)
+            } else {
+                null
+            }
+        return when {
+            model == null -> MemberSetupResult.INVALID_MODEL_CHOICE
+            !isValidMentionSlug(setup.mentionSlug) -> MemberSetupResult.INVALID_SLUG
+            slugTaken -> MemberSetupResult.SLUG_TAKEN
+            profile == null -> profileError(setup)
+            else -> {
+                val memberId = UUID.randomUUID().toString()
+                if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
+                repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+                audit(
+                    roomId,
+                    RoomAuditType.MEMBER_ADDED,
+                    "USER",
+                    memberId = memberId,
+                    memberSlug = setup.mentionSlug,
+                    toolId = setup.toolId,
+                )
+                MemberSetupResult.SUCCESS
+            }
         }
-        val profile = resolveProfile(setup, model) ?: return profileError(setup)
-        val memberId = UUID.randomUUID().toString()
-        if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
-        repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
-        return MemberSetupResult.SUCCESS
     }
 
     /**
@@ -194,39 +266,77 @@ class RoomCoordinator(
         memberId: String,
         setup: MemberSetup,
     ): MemberSetupResult {
-        val existing = repository.member(memberId)
-        if (existing == null || existing.roomId != roomId) {
-            return MemberSetupResult.MEMBER_NOT_FOUND
-        }
-        val model =
-            normalizeModelChoice(setup.toolId, setup.modelChoice)
-                ?: return MemberSetupResult.INVALID_MODEL_CHOICE
-        if (!isValidMentionSlug(setup.mentionSlug)) return MemberSetupResult.INVALID_SLUG
-        if (isSlugTaken(repository.members(roomId), setup.mentionSlug, excludingMemberId = memberId)) {
-            return MemberSetupResult.SLUG_TAKEN
-        }
+        val existing = repository.member(memberId)?.takeIf { it.roomId == roomId }
+        val model = normalizeModelChoice(setup.toolId, setup.modelChoice)
+        val slugTaken =
+            existing != null && model != null && isValidMentionSlug(setup.mentionSlug) &&
+                isSlugTaken(repository.members(roomId), setup.mentionSlug, excludingMemberId = memberId)
         // Decide the session reset before saving anything: a refused edit
         // must not leave a new profile behind or rename a shared one. A new
         // profile always counts as a profile change.
         val prospectiveProfileId =
             (setup.profileChoice as? ProfileChoice.Existing)?.profileId ?: ""
         val sessionReset =
-            needsNewSession(
-                existing.toolId,
-                existing.accountProfileId,
-                setup.toolId,
-                prospectiveProfileId,
+            existing != null &&
+                needsNewSession(
+                    existing.toolId,
+                    existing.accountProfileId,
+                    setup.toolId,
+                    prospectiveProfileId,
+                )
+        val refused =
+            updateRefusal(
+                existing = existing,
+                model = model,
+                slug = setup.mentionSlug,
+                slugTaken = slugTaken,
+                sessionReset = sessionReset,
+                roomRunning = isRunning(roomId),
             )
-        if (sessionReset && isRunning(roomId)) return MemberSetupResult.ROOM_RUNNING
-        val profile = resolveProfile(setup, model) ?: return profileError(setup)
-        if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
-        repository.upsertMember(
-            memberEntity(roomId, memberId, setup, model, profile.id)
-                .copy(lastSeenSeq = existing.lastSeenSeq),
-        )
-        if (sessionReset) repository.deleteMemberSessions(memberId)
-        return MemberSetupResult.SUCCESS
+        val profile =
+            if (refused == null && model != null) resolveProfile(setup, model) else null
+        return when {
+            refused != null -> refused
+            profile == null || existing == null || model == null -> profileError(setup)
+            else -> {
+                if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
+                repository.upsertMember(
+                    memberEntity(roomId, memberId, setup, model, profile.id)
+                        .copy(lastSeenSeq = existing.lastSeenSeq),
+                )
+                if (sessionReset) repository.deleteMemberSessions(memberId)
+                audit(
+                    roomId,
+                    RoomAuditType.MEMBER_UPDATED,
+                    "USER",
+                    memberId = memberId,
+                    memberSlug = setup.mentionSlug,
+                    toolId = setup.toolId,
+                    detail = if (sessionReset) "session reset" else "",
+                )
+                MemberSetupResult.SUCCESS
+            }
+        }
     }
+
+    /** Why an [updateMember] edit is refused before anything is saved, or null. */
+    @Suppress("LongParameterList") // The refusal inputs, checked in order.
+    private fun updateRefusal(
+        existing: MemberEntity?,
+        model: ProviderModel?,
+        slug: String,
+        slugTaken: Boolean,
+        sessionReset: Boolean,
+        roomRunning: Boolean,
+    ): MemberSetupResult? =
+        when {
+            existing == null -> MemberSetupResult.MEMBER_NOT_FOUND
+            model == null -> MemberSetupResult.INVALID_MODEL_CHOICE
+            !isValidMentionSlug(slug) -> MemberSetupResult.INVALID_SLUG
+            slugTaken -> MemberSetupResult.SLUG_TAKEN
+            sessionReset && roomRunning -> MemberSetupResult.ROOM_RUNNING
+            else -> null
+        }
 
     /**
      * Deletes a member (5e) after the owner's confirmation in the UI. Its
@@ -244,6 +354,14 @@ class RoomCoordinator(
         }
         if (isRunning(roomId)) return MemberSetupResult.ROOM_RUNNING
         repository.deleteMember(memberId)
+        audit(
+            roomId,
+            RoomAuditType.MEMBER_DELETED,
+            "USER",
+            memberId = memberId,
+            memberSlug = existing.mentionSlug,
+            toolId = existing.toolId,
+        )
         return MemberSetupResult.SUCCESS
     }
 
@@ -417,6 +535,15 @@ class RoomCoordinator(
             if (!submissionGuard.tryClaim(roomId, fingerprint)) return false
             mutableRunningRooms.update { it + roomId }
         }
+        // The message text is never audited - only that it was submitted and
+        // how much of it the redaction boundary had to scrub.
+        launchAudit(
+            roomId,
+            RoomAuditType.MESSAGE_SUBMITTED,
+            "USER",
+            redaction = SecretRedaction.redactWithReport(text),
+            detail = if (forceReadOnly) "read-only" else "",
+        )
         val job =
             scope.launch {
                 try {
@@ -454,8 +581,10 @@ class RoomCoordinator(
 
     /** Stops the room's run now: the member's session is aborted by the gateway. */
     fun stop(roomId: String) {
+        val wasRunning = isRunning(roomId)
         synchronized(jobs) { engines[roomId] }?.stop()
         synchronized(jobs) { jobs[roomId] }?.cancel()
+        if (wasRunning) launchAudit(roomId, RoomAuditType.RUN_STOPPED, "USER")
     }
 
     private suspend fun runRoom(
@@ -495,6 +624,18 @@ class RoomCoordinator(
                 initialMessages = history,
                 initialLastSeenSeq = memberEntities.associate { it.id to it.lastSeenSeq },
                 onMessage = { message -> persistQueue.trySend(message) },
+                onPacketRedaction = { member, report ->
+                    launchAudit(
+                        roomId,
+                        RoomAuditType.REDACTION_APPLIED,
+                        "SYSTEM",
+                        memberId = member.id,
+                        memberSlug = member.mentionSlug,
+                        toolId = member.toolId,
+                        redaction = report,
+                        detail = "context-packet",
+                    )
+                },
                 forceReadOnly = forceReadOnly,
                 onTurnStart = { member, kind, readOnly ->
                     mutableTaskCards.update { cards ->
@@ -633,26 +774,41 @@ class RoomCoordinator(
      * ever double-running it.
      */
     suspend fun resumeInterrupted(runId: String): ResumeOutcome {
-        val run = repository.run(runId) ?: return ResumeOutcome.NOT_FOUND
-        if (run.state != RuntimeRoomAgentGateway.RUN_INTERRUPTED) return ResumeOutcome.BUSY
-        val room = repository.room(run.roomId) ?: return ResumeOutcome.NOT_FOUND
+        val run = repository.run(runId)
+        val room = run?.let { repository.room(it.roomId) }
         // Hold the room slot while deciding, so no other submission can race
         // the import's seq allocation or the follow-up.
-        synchronized(jobs) {
-            if (room.id in mutableRunningRooms.value) return ResumeOutcome.BUSY
-            mutableRunningRooms.update { it + room.id }
-        }
-        var slotHeld = true
-        try {
-            return resumeClaimed(run, room) {
-                slotHeld = false
-                synchronized(jobs) { mutableRunningRooms.update { it - room.id } }
+        val slotClaimed =
+            if (run != null && room != null && run.state == RuntimeRoomAgentGateway.RUN_INTERRUPTED) {
+                synchronized(jobs) {
+                    if (room.id in mutableRunningRooms.value) {
+                        false
+                    } else {
+                        mutableRunningRooms.update { it + room.id }
+                        true
+                    }
+                }
+            } else {
+                false
             }
-        } finally {
-            // Once the follow-up submission owns the slot, releasing it here
-            // would mark a running room idle; only release what we still hold.
-            if (slotHeld) {
-                synchronized(jobs) { mutableRunningRooms.update { it - room.id } }
+        return when {
+            run == null || room == null -> ResumeOutcome.NOT_FOUND
+            run.state != RuntimeRoomAgentGateway.RUN_INTERRUPTED || !slotClaimed ->
+                ResumeOutcome.BUSY
+            else -> {
+                var slotHeld = true
+                try {
+                    resumeClaimed(run, room) {
+                        slotHeld = false
+                        synchronized(jobs) { mutableRunningRooms.update { it - room.id } }
+                    }
+                } finally {
+                    // Once the follow-up submission owns the slot, releasing it here
+                    // would mark a running room idle; only release what we still hold.
+                    if (slotHeld) {
+                        synchronized(jobs) { mutableRunningRooms.update { it - room.id } }
+                    }
+                }
             }
         }
     }
@@ -669,57 +825,107 @@ class RoomCoordinator(
                 RuntimeRoomAgentGateway.RUN_INTERRUPTED,
                 RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
             )
-        if (!claimed) return ResumeOutcome.BUSY
-        try {
-            val memberEntity =
-                repository.members(room.id).firstOrNull { it.id == run.memberId && it.enabled }
-            if (memberEntity == null) {
+        return if (!claimed) {
+            ResumeOutcome.BUSY
+        } else {
+            try {
+                resumeClaimedTurn(run, room, releaseSlot)
+            } catch (cancellation: CancellationException) {
+                withContext(NonCancellable) { revertClaim(run.id) }
+                throw cancellation
+            } catch (error: Exception) {
                 revertClaim(run.id)
-                return ResumeOutcome.NOT_FOUND
+                throw error
             }
-            val member = memberEntity.toRoomMember()
-            val imported =
-                gateway(room, room.approvalTimeoutMillis).importCompletedReply(run, member)
-            if (imported != null) {
-                repository.appendMessage(
-                    roomId = room.id,
-                    authorKind = RoomAuthorKind.MEMBER.name,
-                    authorMemberId = member.id,
-                    text = imported.text,
-                )
-                repository.upsertRun(
-                    run.copy(
-                        state = RuntimeRoomAgentGateway.RUN_COMPLETED,
-                        finishedAtMillis = clock(),
-                        inputTokens = imported.inputTokens,
-                        outputTokens = imported.outputTokens,
-                        reportedCost = imported.reportedCost,
-                    ),
-                )
-                repository.appendMessage(
-                    roomId = room.id,
-                    authorKind = RoomAuthorKind.SYSTEM.name,
-                    authorMemberId = null,
-                    text =
-                        context.getString(
-                            R.string.sod_room_interrupted_imported,
-                            member.mentionSlug,
-                        ),
-                )
-                return ResumeOutcome.IMPORTED
+        }
+    }
+
+    /** Imports a completed reply if one exists, else sends one follow-up. */
+    private suspend fun resumeClaimedTurn(
+        run: RunEntity,
+        room: RoomEntity,
+        releaseSlot: () -> Unit,
+    ): ResumeOutcome {
+        val memberEntity =
+            repository.members(room.id).firstOrNull { it.id == run.memberId && it.enabled }
+        val member = memberEntity?.toRoomMember()
+        val imported =
+            member?.let { gateway(room, room.approvalTimeoutMillis).importCompletedReply(run, it) }
+        return when {
+            member == null -> {
+                revertClaim(run.id)
+                ResumeOutcome.NOT_FOUND
             }
-            // No completed reply to import. Supersede before sending (see
-            // resumeInterrupted), then release the room slot so submit can
-            // claim it under the submission guard with this run's dedup key.
-            val superseded =
-                repository.transitionRunState(
-                    run.id,
-                    RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
-                    RuntimeRoomAgentGateway.RUN_SUPERSEDED,
-                )
-            if (!superseded) return ResumeOutcome.BUSY
-            releaseSlot()
-            val sent =
+            imported != null -> {
+                importInterruptedReply(run, room, member, imported)
+                ResumeOutcome.IMPORTED
+            }
+            else -> sendInterruptedFollowUp(run, room, member, releaseSlot)
+        }
+    }
+
+    /** Lands an imported completed reply in the room and closes the run. */
+    private suspend fun importInterruptedReply(
+        run: RunEntity,
+        room: RoomEntity,
+        member: RoomMember,
+        imported: RoomTurnResult.Reply,
+    ) {
+        repository.appendMessage(
+            roomId = room.id,
+            authorKind = RoomAuthorKind.MEMBER.name,
+            authorMemberId = member.id,
+            text = imported.text,
+        )
+        repository.upsertRun(
+            run.copy(
+                state = RuntimeRoomAgentGateway.RUN_COMPLETED,
+                finishedAtMillis = clock(),
+                inputTokens = imported.inputTokens,
+                outputTokens = imported.outputTokens,
+                reportedCost = imported.reportedCost,
+            ),
+        )
+        repository.appendMessage(
+            roomId = room.id,
+            authorKind = RoomAuthorKind.SYSTEM.name,
+            authorMemberId = null,
+            text =
+                context.getString(
+                    R.string.sod_room_interrupted_imported,
+                    member.mentionSlug,
+                ),
+        )
+        audit(
+            room.id,
+            RoomAuditType.TURN_DELIVERED,
+            "USER",
+            memberId = member.id,
+            memberSlug = member.mentionSlug,
+            toolId = member.toolId,
+            detail = "interrupted-import",
+        )
+    }
+
+    /** Supersedes the interrupted run, then sends exactly one follow-up. */
+    private suspend fun sendInterruptedFollowUp(
+        run: RunEntity,
+        room: RoomEntity,
+        member: RoomMember,
+        releaseSlot: () -> Unit,
+    ): ResumeOutcome {
+        // No completed reply to import. Supersede before sending (see
+        // resumeInterrupted), then release the room slot so submit can
+        // claim it under the submission guard with this run's dedup key.
+        val superseded =
+            repository.transitionRunState(
+                run.id,
+                RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
+                RuntimeRoomAgentGateway.RUN_SUPERSEDED,
+            )
+        val sent =
+            if (superseded) {
+                releaseSlot()
                 submit(
                     roomId = room.id,
                     text =
@@ -730,24 +936,19 @@ class RoomCoordinator(
                     forceReadOnly = run.readOnly,
                     dedupKey = "resume:${run.id}",
                 )
-            if (!sent) {
-                // Room became busy or the guard refused: the card comes back
-                // and the owner can decide again. Nothing was sent.
-                repository.transitionRunState(
-                    run.id,
-                    RuntimeRoomAgentGateway.RUN_SUPERSEDED,
-                    RuntimeRoomAgentGateway.RUN_INTERRUPTED,
-                )
-                return ResumeOutcome.BUSY
+            } else {
+                false
             }
-            return ResumeOutcome.FOLLOW_UP_SENT
-        } catch (cancellation: CancellationException) {
-            withContext(NonCancellable) { revertClaim(run.id) }
-            throw cancellation
-        } catch (error: Exception) {
-            revertClaim(run.id)
-            throw error
+        if (superseded && !sent) {
+            // Room became busy or the guard refused: the card comes back
+            // and the owner can decide again. Nothing was sent.
+            repository.transitionRunState(
+                run.id,
+                RuntimeRoomAgentGateway.RUN_SUPERSEDED,
+                RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+            )
         }
+        return if (sent) ResumeOutcome.FOLLOW_UP_SENT else ResumeOutcome.BUSY
     }
 
     /** Returns a claimed resume to the interrupted card; no-op once superseded. */
@@ -774,6 +975,7 @@ class RoomCoordinator(
                 RuntimeRoomAgentGateway.RUN_DISMISSED,
             )
         if (!dismissed) return ResumeOutcome.BUSY
+        audit(run.roomId, RoomAuditType.RUN_STOPPED, "USER", memberId = run.memberId, detail = "interrupted-dismissed")
         if (!isRunning(run.roomId)) {
             runCatching {
                 repository.appendMessage(

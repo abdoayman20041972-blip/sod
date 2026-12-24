@@ -153,3 +153,43 @@ data class ApprovalRecordEntity(
     val decision: String,
     val decidedAtMillis: Long? = null,
 )
+
+/**
+ * Phase 5f append-only audit event. The DAO offers insert and read only - no
+ * update, no delete - so history cannot be rewritten from inside the app.
+ *
+ * An event records that something happened, never what was said: no context
+ * packet text, no member reply, no user message, no secret. [detail] is a
+ * short, secret-redacted, bounded label written by the app itself (for
+ * example the handoff kind), and a redaction is recorded as a count plus the
+ * kinds matched ([redactionCount]/[redactionKinds]), never the secret.
+ */
+@Entity(
+    tableName = "room_audit_events",
+    indices = [
+        Index(value = ["roomId", "createdAtMillis"]),
+        Index(value = ["roomId", "type"]),
+    ],
+)
+data class RoomAuditEventEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    /** RoomAuditType name, e.g. ROOM_CREATED, APPROVAL_DECIDED, MANUAL_IMPORTED. */
+    val type: String,
+    /** USER, MEMBER, or SYSTEM. */
+    val actorKind: String,
+    val memberId: String? = null,
+    val memberSlug: String? = null,
+    val toolId: String? = null,
+    /** Approval/manual decision name where one applies; never free text. */
+    val decision: String? = null,
+    /** ApprovalPolicy risk class name where one applies. */
+    val riskClass: String? = null,
+    /** How many secrets were scrubbed at this boundary; 0 when none were. */
+    val redactionCount: Int = 0,
+    /** Comma-joined SecretKind names with counts, e.g. "API_KEY×2,JWT×1". */
+    val redactionKinds: String = "",
+    /** Short app-written label, secret-redacted and bounded; never packet/reply text. */
+    val detail: String = "",
+    val createdAtMillis: Long,
+)

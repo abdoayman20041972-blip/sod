@@ -6,11 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -18,11 +16,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -49,22 +48,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
-import com.yugahashimoto.andcode.core.security.ApprovalPolicy
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
-import com.yugahashimoto.andcode.data.room.RoomMessageEntity
-import com.yugahashimoto.andcode.data.room.RunEntity
-import com.yugahashimoto.andcode.data.room.TaskEntity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Phase 5b/5c/5e room UI: room list, create a room, add many members (official tools
@@ -101,7 +92,7 @@ private val TOOL_LABELS =
     )
 
 @Composable
-private fun toolLabel(toolId: String): String = stringResource(TOOL_LABELS[toolId] ?: R.string.sod_room_manual_service)
+internal fun toolLabel(toolId: String): String = stringResource(TOOL_LABELS[toolId] ?: R.string.sod_room_manual_service)
 
 @Composable
 private fun sourceLabelFor(toolId: String): String =
@@ -228,7 +219,7 @@ private enum class WizardMode { CREATE_ROOM, ADD_MEMBER, EDIT_MEMBER }
  * member cannot be confirmed until a model or the account default has been
  * chosen explicitly.
  */
-@Suppress("LongMethod", "LongParameterList") // One wizard holding the whole setup state.
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod") // One wizard holding the whole setup state.
 @Composable
 private fun MemberWizardDialog(
     viewModel: RoomViewModel,
@@ -491,7 +482,7 @@ private fun setupErrorText(result: MemberSetupResult): String =
         },
     )
 
-@Suppress("LongParameterList") // Wizard step state, hoisted from the dialog.
+@Suppress("LongParameterList", "LongMethod") // Wizard step state, hoisted from the dialog.
 @Composable
 private fun WizardAccountStep(
     showRoomTitle: Boolean,
@@ -595,7 +586,7 @@ private fun WizardAccountStep(
     )
 }
 
-@Suppress("LongParameterList") // Wizard step state, hoisted from the dialog.
+@Suppress("LongParameterList", "LongMethod") // Wizard step state, hoisted from the dialog.
 @Composable
 private fun WizardMemberStep(
     memberName: String,
@@ -705,7 +696,7 @@ private fun SwitchRow(
  * found by searching the model. The account default is an explicit row,
  * always available; a catalog failure shows its real reason and a retry.
  */
-@Suppress("LongParameterList") // Wizard step state, hoisted from the dialog.
+@Suppress("LongParameterList", "LongMethod") // Wizard step state, hoisted from the dialog.
 @Composable
 private fun WizardModelStep(
     toolId: String,
@@ -929,6 +920,13 @@ private fun PickerField(
     }
 }
 
+/**
+ * Phase 5f room screen: one conversation timeline (bubbles, cards in-flow),
+ * members/usage and the audit trail in sheets from the top bar, mention
+ * completion and a pre-send secret warning in the input. See
+ * RoomConversation.kt and RoomSheets.kt.
+ */
+@Suppress("LongMethod") // Screen state collection plus timeline/sheets wiring.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoomScreen(
@@ -946,21 +944,22 @@ fun RoomScreen(
     val usage by viewModel.usage.collectAsState()
     val interruptedRuns by viewModel.interruptedRuns(room.id).collectAsState(initial = emptyList())
     val profiles by viewModel.accountProfiles.collectAsState(initial = emptyList())
+    val auditEvents by viewModel.auditEvents(room.id).collectAsState(initial = emptyList())
+    val approvalRecords by viewModel.approvalRecords(room.id).collectAsState(initial = emptyList())
     val running = room.id in runningRooms
     val roomApprovals = pendingApprovals.filter { it.roomId == room.id }
     val roomManual = pendingManual.filter { it.roomId == room.id }
 
-    var input by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(TextFieldValue("")) }
     var showAddMember by remember { mutableStateOf(false) }
+    var showMembersSheet by remember { mutableStateOf(false) }
+    var showAuditSheet by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<MemberEntity?>(null) }
     var deletingMember by remember { mutableStateOf<MemberEntity?>(null) }
     var deleteError by remember { mutableStateOf<MemberSetupResult?>(null) }
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
-    }
     // Quota refreshes when the room opens (and again as turns settle); the
-    // card shows when the figures were taken, or that quota is not reported.
+    // sheet shows when the figures were taken, or that quota is not reported.
     LaunchedEffect(room.id) {
         viewModel.refreshUsage(room.id)
     }
@@ -974,6 +973,8 @@ fun RoomScreen(
                 title = room.title,
                 onBack = onBack,
                 onAddMember = { showAddMember = true },
+                onShowMembers = { showMembersSheet = true },
+                onShowAudit = { showAuditSheet = true },
             )
         },
     ) { padding ->
@@ -981,54 +982,114 @@ fun RoomScreen(
             modifier = Modifier.padding(padding).fillMaxSize().imePadding(),
         ) {
             if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
-            MembersCard(
-                members = members,
-                profiles = profiles,
-                running = running,
-                onEdit = { editingMember = it },
-                onDelete = { deletingMember = it },
-            )
-            TaskCard(live = taskCards[room.id], last = tasks.firstOrNull())
-            UsageCard(members = members, usage = usage)
-            interruptedRuns.forEach { run ->
-                InterruptedRunCard(
-                    run = run,
-                    member = members.firstOrNull { it.id == run.memberId },
-                    running = running,
-                    onContinue = { viewModel.resumeInterrupted(run.id) },
-                    onDismiss = { viewModel.dismissInterrupted(run.id) },
+            taskCards[room.id]?.let { live ->
+                Text(
+                    text =
+                        stringResource(
+                            R.string.sod_room_task_running,
+                            live.memberSlug,
+                            toolLabel(live.toolId),
+                        ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
-            RoomTranscript(
+            RoomTimeline(
                 messages = messages,
                 members = members,
+                interruptedRuns = interruptedRuns,
+                manualTasks = roomManual,
+                approvals = roomApprovals,
+                running = running,
                 listState = listState,
+                onContinueInterrupted = { viewModel.resumeInterrupted(it.id) },
+                onDismissInterrupted = { viewModel.dismissInterrupted(it.id) },
+                onManualDecide = { task, decision -> viewModel.decideManual(task.id, decision) },
+                onManualCopied = { viewModel.recordManualCopied(it) },
+                onApprovalDecide = { approval, decision ->
+                    viewModel.decide(approval.id, decision)
+                },
                 modifier = Modifier.weight(1f),
             )
-            roomManual.forEach { task ->
-                ManualTaskCard(
-                    task = task,
-                    onDecide = { decision -> viewModel.decideManual(task.id, decision) },
-                )
-            }
-            roomApprovals.forEach { approval ->
-                RoomApprovalCard(
-                    approval = approval,
-                    onDecide = { decision -> viewModel.decide(approval.id, decision) },
-                )
-            }
             RoomInputRow(
                 input = input,
                 onInputChange = { input = it },
+                members = members,
                 running = running,
                 onStop = { viewModel.stop(room.id) },
-                onSend = {
-                    if (viewModel.submit(room.id, input.trim())) input = ""
-                },
+                onSend = { text -> viewModel.submit(room.id, text) },
             )
         }
     }
 
+    if (showMembersSheet) {
+        MembersUsageSheet(
+            members = members,
+            profiles = profiles,
+            usage = usage,
+            liveTask = taskCards[room.id],
+            lastTask = tasks.firstOrNull(),
+            running = running,
+            onEdit = {
+                showMembersSheet = false
+                editingMember = it
+            },
+            onDelete = {
+                showMembersSheet = false
+                deletingMember = it
+            },
+            onDismiss = { showMembersSheet = false },
+        )
+    }
+
+    if (showAuditSheet) {
+        RoomAuditSheet(
+            events = auditEvents,
+            approvals = approvalRecords,
+            members = members,
+            onExport = { format, filter, onExported ->
+                viewModel.exportAudit(room.id, room.title, format, filter, onExported)
+            },
+            onDismiss = { showAuditSheet = false },
+        )
+    }
+
+    RoomMemberDialogs(
+        room = room,
+        viewModel = viewModel,
+        members = members,
+        profiles = profiles,
+        showAddMember = showAddMember,
+        onDismissAdd = { showAddMember = false },
+        editingMember = editingMember,
+        onDismissEdit = { editingMember = null },
+        deletingMember = deletingMember,
+        onDismissDelete = { deletingMember = null },
+        onDeleteError = { deleteError = it },
+        deleteError = deleteError,
+        onDismissDeleteError = { deleteError = null },
+    )
+}
+
+/** Add/edit/delete member dialogs for the room screen (5e wizard, unchanged). */
+@Suppress("LongParameterList") // Dialog state hoisted from RoomScreen.
+@Composable
+private fun RoomMemberDialogs(
+    room: RoomEntity,
+    viewModel: RoomViewModel,
+    members: List<MemberEntity>,
+    profiles: List<AccountProfileEntity>,
+    showAddMember: Boolean,
+    onDismissAdd: () -> Unit,
+    editingMember: MemberEntity?,
+    onDismissEdit: () -> Unit,
+    deletingMember: MemberEntity?,
+    onDismissDelete: () -> Unit,
+    onDeleteError: (MemberSetupResult) -> Unit,
+    deleteError: MemberSetupResult?,
+    onDismissDeleteError: () -> Unit,
+) {
     if (showAddMember) {
         MemberWizardDialog(
             viewModel = viewModel,
@@ -1038,11 +1099,11 @@ fun RoomScreen(
             initialMember = null,
             initialProfile = null,
             roomMembers = members,
-            onDismiss = { showAddMember = false },
+            onDismiss = onDismissAdd,
             onConfirm = { setup, _, onResult ->
                 viewModel.addMember(room.id, setup) { result ->
                     onResult(result)
-                    if (result == MemberSetupResult.SUCCESS) showAddMember = false
+                    if (result == MemberSetupResult.SUCCESS) onDismissAdd()
                 }
             },
         )
@@ -1057,11 +1118,11 @@ fun RoomScreen(
             initialMember = member,
             initialProfile = profiles.firstOrNull { it.id == member.accountProfileId },
             roomMembers = members,
-            onDismiss = { editingMember = null },
+            onDismiss = onDismissEdit,
             onConfirm = { setup, _, onResult ->
                 viewModel.updateMember(room.id, member.id, setup) { result ->
                     onResult(result)
-                    if (result == MemberSetupResult.SUCCESS) editingMember = null
+                    if (result == MemberSetupResult.SUCCESS) onDismissEdit()
                 }
             },
         )
@@ -1069,7 +1130,7 @@ fun RoomScreen(
 
     deletingMember?.let { member ->
         AlertDialog(
-            onDismissRequest = { deletingMember = null },
+            onDismissRequest = onDismissDelete,
             title = {
                 Text(stringResource(R.string.sod_room_delete_member_title, member.mentionSlug))
             },
@@ -1078,8 +1139,8 @@ fun RoomScreen(
                 Button(
                     onClick = {
                         viewModel.deleteMember(room.id, member.id) { result ->
-                            deletingMember = null
-                            if (result != MemberSetupResult.SUCCESS) deleteError = result
+                            onDismissDelete()
+                            if (result != MemberSetupResult.SUCCESS) onDeleteError(result)
                         }
                     },
                 ) {
@@ -1087,7 +1148,7 @@ fun RoomScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingMember = null }) {
+                TextButton(onClick = onDismissDelete) {
                     Text(stringResource(R.string.sod_room_cancel))
                 }
             },
@@ -1096,11 +1157,11 @@ fun RoomScreen(
 
     deleteError?.let { result ->
         AlertDialog(
-            onDismissRequest = { deleteError = null },
+            onDismissRequest = onDismissDeleteError,
             title = { Text(stringResource(R.string.sod_room_delete_member)) },
             text = { Text(setupErrorText(result)) },
             confirmButton = {
-                TextButton(onClick = { deleteError = null }) {
+                TextButton(onClick = onDismissDeleteError) {
                     Text(stringResource(R.string.sod_room_cancel))
                 }
             },
@@ -1114,6 +1175,8 @@ private fun RoomTopBar(
     title: String,
     onBack: () -> Unit,
     onAddMember: () -> Unit,
+    onShowMembers: () -> Unit,
+    onShowAudit: () -> Unit,
 ) {
     TopAppBar(
         title = { Text(title) },
@@ -1123,6 +1186,18 @@ private fun RoomTopBar(
             }
         },
         actions = {
+            IconButton(onClick = onShowMembers) {
+                Icon(
+                    Icons.Default.Groups,
+                    contentDescription = stringResource(R.string.sod_room_members_usage),
+                )
+            }
+            IconButton(onClick = onShowAudit) {
+                Icon(
+                    Icons.Default.History,
+                    contentDescription = stringResource(R.string.sod_room_audit),
+                )
+            }
             IconButton(onClick = onAddMember) {
                 Icon(
                     Icons.Default.Add,
@@ -1131,535 +1206,4 @@ private fun RoomTopBar(
             }
         },
     )
-}
-
-@Composable
-private fun RoomTranscript(
-    messages: List<RoomMessageEntity>,
-    members: List<MemberEntity>,
-    listState: LazyListState,
-    modifier: Modifier = Modifier,
-) {
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(messages, key = { it.id }) { message ->
-            RoomMessageRow(message = message, members = members)
-        }
-    }
-}
-
-@Composable
-private fun MembersCard(
-    members: List<MemberEntity>,
-    profiles: List<AccountProfileEntity>,
-    running: Boolean,
-    onEdit: (MemberEntity) -> Unit,
-    onDelete: (MemberEntity) -> Unit,
-) {
-    if (members.isEmpty()) return
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-    ) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.sod_room_members),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            members.forEach { member ->
-                MemberLine(
-                    member = member,
-                    profile = profiles.firstOrNull { it.id == member.accountProfileId },
-                    running = running,
-                    onEdit = { onEdit(member) },
-                    onDelete = { onDelete(member) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MemberLine(
-    member: MemberEntity,
-    profile: AccountProfileEntity?,
-    running: Boolean,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val modelLabel =
-        listOfNotNull(member.providerId, member.modelId).joinToString("/")
-            .ifBlank { stringResource(R.string.sod_room_model_default) }
-    val badges = mutableListOf(toolLabel(member.toolId))
-    if (RoomTools.isManual(member.toolId)) badges += stringResource(R.string.sod_room_manual_badge)
-    if (member.isLeader) badges += stringResource(R.string.sod_room_leader_badge)
-    if (!member.enabled) badges += stringResource(R.string.sod_room_disabled_badge)
-    if (profile != null && profile.configDirRef == CONFIG_DIR_CURRENT) {
-        badges += stringResource(R.string.sod_room_profile_not_isolated)
-    }
-    Column {
-        Text(
-            text =
-                stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel) +
-                    " · " + badges.joinToString(" · ") + " · " + member.role +
-                    (profile?.let { " · ${it.displayName} · ${it.sourceLabel}" } ?: ""),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row {
-            TextButton(onClick = onEdit) {
-                Text(stringResource(R.string.sod_room_edit_member))
-            }
-            // Deleting mid-run would orphan the live turn; the coordinator
-            // refuses it too, this just says so before the tap.
-            TextButton(onClick = onDelete, enabled = !running) {
-                Text(stringResource(R.string.sod_room_delete_member))
-            }
-        }
-    }
-}
-
-@Composable
-private fun TaskCard(
-    live: RoomTaskCard?,
-    last: TaskEntity?,
-) {
-    if (live == null && last == null) return
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            ),
-    ) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.sod_room_task_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            if (live != null) {
-                Text(
-                    text =
-                        stringResource(
-                            R.string.sod_room_task_running,
-                            live.memberSlug,
-                            toolLabel(live.toolId),
-                        ),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            } else if (last != null) {
-                Text(
-                    text = last.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text =
-                        stringResource(
-                            R.string.sod_room_task_state,
-                            last.state,
-                            last.turnsUsed,
-                        ),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun UsageCard(
-    members: List<MemberEntity>,
-    usage: Map<String, MemberUsage>,
-) {
-    if (members.isEmpty()) return
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-    ) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.sod_room_usage_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            members.forEach { member ->
-                UsageLine(member = member, usage = usage[member.id])
-            }
-        }
-    }
-}
-
-@Composable
-private fun UsageLine(
-    member: MemberEntity,
-    usage: MemberUsage?,
-) {
-    val parts = mutableListOf<String>()
-    parts +=
-        stringResource(
-            R.string.sod_room_usage_turns,
-            member.mentionSlug,
-            usage?.turns ?: 0,
-        )
-    if (usage?.inputTokens != null && usage.outputTokens != null) {
-        parts +=
-            stringResource(
-                R.string.sod_room_usage_tokens,
-                usage.inputTokens,
-                usage.outputTokens,
-            )
-    }
-    usage?.reportedCost?.let { cost ->
-        parts +=
-            stringResource(
-                R.string.sod_room_usage_cost,
-                String.format(Locale.US, "%.4f", cost),
-            )
-    }
-    val quota = usage?.quotaUsedPercent
-    parts +=
-        if (quota != null) {
-            stringResource(
-                R.string.sod_room_quota_percent,
-                String.format(Locale.US, "%.0f", quota),
-            )
-        } else {
-            stringResource(R.string.sod_room_quota_not_reported)
-        }
-    usage?.quotaResetsAtEpochSeconds?.let { resetsAt ->
-        parts +=
-            stringResource(
-                R.string.sod_room_quota_resets,
-                formatQuotaTime(resetsAt * 1000),
-            )
-    }
-    val updatedAt = usage?.quotaUpdatedAtMillis
-    parts +=
-        if (updatedAt != null) {
-            stringResource(R.string.sod_room_quota_updated, formatQuotaTime(updatedAt))
-        } else {
-            stringResource(R.string.sod_room_quota_update_unknown)
-        }
-    Text(
-        text = parts.joinToString(" · "),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
-private fun ManualTaskCard(
-    task: PendingManualTask,
-    onDecide: (ManualTaskDecision) -> Unit,
-) {
-    val clipboard = LocalClipboardManager.current
-    var reply by remember(task.id) { mutableStateOf("") }
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            ),
-    ) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.sod_room_manual_task_title, task.memberSlug),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = toolLabel(RoomTools.MANUAL_PREFIX + task.preset),
-                style = MaterialTheme.typography.labelMedium,
-            )
-            Text(
-                text = stringResource(R.string.sod_room_manual_task_note),
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(
-                text = task.packet,
-                style = MaterialTheme.typography.bodySmall,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 160.dp)
-                        .verticalScroll(rememberScrollState()),
-            )
-            OutlinedButton(
-                onClick = { clipboard.setText(AnnotatedString(task.packet)) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.sod_room_manual_copy))
-            }
-            OutlinedTextField(
-                value = reply,
-                onValueChange = { reply = it },
-                label = { Text(stringResource(R.string.sod_room_manual_paste_hint)) },
-                modifier = Modifier.fillMaxWidth(),
-                maxLines = 6,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = reply.isNotBlank(),
-                    onClick = { onDecide(ManualTaskDecision.Imported(reply)) },
-                ) {
-                    Text(stringResource(R.string.sod_room_manual_import))
-                }
-                OutlinedButton(onClick = { onDecide(ManualTaskDecision.Cancelled) }) {
-                    Text(stringResource(R.string.sod_room_manual_cancel))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RoomInputRow(
-    input: String,
-    onInputChange: (String) -> Unit,
-    running: Boolean,
-    onStop: () -> Unit,
-    onSend: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedTextField(
-            value = input,
-            onValueChange = onInputChange,
-            label = { Text(stringResource(R.string.sod_room_input_hint)) },
-            modifier = Modifier.weight(1f),
-            maxLines = 4,
-        )
-        if (running) {
-            OutlinedButton(onClick = onStop) {
-                Text(stringResource(R.string.sod_room_stop))
-            }
-        } else {
-            Button(
-                enabled = input.isNotBlank(),
-                onClick = onSend,
-            ) {
-                Text(stringResource(R.string.sod_room_send))
-            }
-        }
-    }
-}
-
-@Composable
-private fun RoomMessageRow(
-    message: RoomMessageEntity,
-    members: List<MemberEntity>,
-) {
-    val author =
-        when (message.authorKind) {
-            RoomAuthorKind.USER.name -> stringResource(R.string.sod_room_author_you)
-            RoomAuthorKind.MEMBER.name ->
-                members.firstOrNull { it.id == message.authorMemberId }
-                    ?.let { "@${it.mentionSlug}" } ?: stringResource(R.string.sod_room_former_member)
-            else -> stringResource(R.string.sod_room_author_system)
-        }
-    val isSystem = message.authorKind == RoomAuthorKind.SYSTEM.name
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors =
-            if (isSystem) {
-                CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            } else {
-                CardDefaults.cardColors()
-            },
-    ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(
-                text = author,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(text = message.text, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
-private fun RoomApprovalCard(
-    approval: PendingRoomApproval,
-    onDecide: (RoomApprovalDecision) -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        colors =
-            CardDefaults.cardColors(
-                containerColor =
-                    if (approval.riskClass == ApprovalPolicy.RiskClass.DANGEROUS) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-            ),
-    ) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text =
-                    if (approval.kind == PendingRoomApproval.Kind.QUESTION) {
-                        stringResource(R.string.sod_room_question_title, approval.memberSlug)
-                    } else {
-                        stringResource(R.string.sod_room_approval_title, approval.memberSlug)
-                    },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            approval.riskClass?.let { risk ->
-                val riskText =
-                    when (risk) {
-                        ApprovalPolicy.RiskClass.DANGEROUS -> R.string.sod_room_risk_dangerous
-                        ApprovalPolicy.RiskClass.SENSITIVE -> R.string.sod_room_risk_sensitive
-                        ApprovalPolicy.RiskClass.DEVICE_CONTROL -> R.string.sod_room_risk_device
-                        ApprovalPolicy.RiskClass.NETWORK -> R.string.sod_room_risk_network
-                        ApprovalPolicy.RiskClass.SHELL -> R.string.sod_room_risk_shell
-                        ApprovalPolicy.RiskClass.STANDARD -> null
-                    }
-                if (riskText != null) {
-                    Text(
-                        text = stringResource(riskText),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            Text(text = approval.description, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = stringResource(R.string.sod_room_needs_approval),
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (approval.kind == PendingRoomApproval.Kind.QUESTION && approval.options.isNotEmpty()) {
-                approval.options.forEach { option ->
-                    OutlinedButton(
-                        onClick = { onDecide(RoomApprovalDecision.Answer(option)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(option)
-                    }
-                }
-                TextButton(onClick = { onDecide(RoomApprovalDecision.Reject) }) {
-                    Text(stringResource(R.string.sod_room_reject))
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onDecide(RoomApprovalDecision.ApproveOnce) }) {
-                        Text(stringResource(R.string.sod_room_approve_once))
-                    }
-                    OutlinedButton(onClick = { onDecide(RoomApprovalDecision.Reject) }) {
-                        Text(stringResource(R.string.sod_room_reject))
-                    }
-                }
-                Text(
-                    text = stringResource(R.string.sod_room_approval_note),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-    }
-}
-
-/** Local time for quota freshness/reset labels; the date rides along off-day. */
-private fun formatQuotaTime(millis: Long): String {
-    val pattern =
-        if (SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(millis)) ==
-            SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        ) {
-            "HH:mm"
-        } else {
-            "yyyy-MM-dd HH:mm"
-        }
-    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
-}
-
-/**
- * Phase 5d: an interrupted turn waiting on the owner. Continue first imports
- * a reply that completed after the baseline if one exists, else sends one
- * follow-up in the same session; dismiss re-sends nothing. Nothing here runs
- * automatically, and both actions claim the decision exactly once.
- */
-@Composable
-private fun InterruptedRunCard(
-    run: RunEntity,
-    member: MemberEntity?,
-    running: Boolean,
-    onContinue: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-            ),
-    ) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text =
-                    if (member != null) {
-                        stringResource(
-                            R.string.sod_room_interrupted_title_member,
-                            member.mentionSlug,
-                        )
-                    } else {
-                        stringResource(R.string.sod_room_interrupted_title)
-                    },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = stringResource(R.string.sod_room_interrupted_body),
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (run.readOnly) {
-                Text(
-                    text = stringResource(R.string.sod_room_interrupted_read_only),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = !running && member?.enabled == true,
-                    onClick = onContinue,
-                ) {
-                    Text(stringResource(R.string.sod_room_interrupted_continue))
-                }
-                OutlinedButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.sod_room_interrupted_dismiss))
-                }
-            }
-            if (running) {
-                Text(
-                    text = stringResource(R.string.sod_room_interrupted_busy),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-    }
 }

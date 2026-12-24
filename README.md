@@ -396,6 +396,30 @@ of the same tool share that tool's account with different models/roles.
 Device verification of 5b/5c (a full file task approved inside the room,
 cross-tool handoff, manual import) is still outstanding.
 
+Phase 5d added interrupted-turn resume (import a completed reply from the
+member's session, or one follow-up; never an automatic re-send), a
+double-send guard, approval/interruption notifications with room deep links,
+and GitHub sign-in. Phase 5e added the member wizard (tool/account profile,
+member, explicit model or account default), reusable account-profile
+descriptors, and member edit/delete. Phase 5f adds the audit trail and the
+conversation redesign: secret redaction now reports count and kinds and
+covers JWT, Google (`AIza`/`ya29.`), GitLab, Slack, AWS, Telegram bot, PEM
+private-key, and English/Arabic prose credential shapes; the packet header
+(member name/role) and question options are scrubbed, and the repository
+enforces redaction on every free-text write. An append-only
+`room_audit_events` table (database v3) records room/member creation, edits
+and deletion, submissions, turn delivery, stops, approval decisions with
+their risk class, manual copy/import/cancel, redactions (count/kinds only),
+and audit exports — never packet, reply, or message text. The audit sheet
+filters by category/member, shows the approval records that used to be
+write-only, and exports redacted Markdown/JSON. The conversation is one
+timeline of per-member coloured bubbles (initials, name, tool/model, time,
+delivery/redaction badges, Markdown) with cards in-flow, members/usage and
+audit in top-bar sheets, auto-scroll only when already at the bottom (with a
+new-messages button otherwise), `@mention` completion, a pre-send secret
+warning, an approval countdown, and a folded manual packet copied with the
+clipboard sensitive flag.
+
 ## Handoff (Runtime Switching Mid-Conversation)
 
 Open the model & runtime picker in a chat and choose another agent — the screen stays on the same conversation, and the next message carries the transcript context to the new agent. The same switch is offered from rate-limit, region-locked, and authentication error cards, so a chat can continue on another provider or device without retyping everything (e.g., start on-device while commuting, continue on your PC at home). The carried transcript is also kept when the new session is reopened from the drawer.

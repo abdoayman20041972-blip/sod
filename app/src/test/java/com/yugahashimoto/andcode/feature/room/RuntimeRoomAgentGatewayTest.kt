@@ -17,6 +17,7 @@ import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.ApprovalRecordEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.MemberSessionEntity
+import com.yugahashimoto.andcode.data.room.RoomAuditEventEntity
 import com.yugahashimoto.andcode.data.room.RoomDao
 import com.yugahashimoto.andcode.data.room.RoomEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
@@ -57,6 +58,7 @@ class RuntimeRoomAgentGatewayTest {
         val runs = mutableListOf<RunEntity>()
         val sessions = mutableListOf<MemberSessionEntity>()
         val approvals = mutableListOf<ApprovalRecordEntity>()
+        val auditEvents = mutableListOf<RoomAuditEventEntity>()
 
         override fun observeRooms(): Flow<List<RoomEntity>> = flowOf(emptyList())
 
@@ -133,6 +135,35 @@ class RuntimeRoomAgentGatewayTest {
         override fun observeTasks(roomId: String): Flow<List<TaskEntity>> = flowOf(emptyList())
 
         override suspend fun runs(roomId: String): List<RunEntity> = runs.toList()
+
+        // Phase 5e member/profile surface (the fake keeps no members).
+        override fun observeAllMembers(): Flow<List<MemberEntity>> = flowOf(emptyList())
+
+        override suspend fun member(memberId: String): MemberEntity? = null
+
+        override suspend fun deleteMember(memberId: String) = Unit
+
+        override suspend fun clearOtherLeaders(
+            roomId: String,
+            exceptMemberId: String,
+        ) = Unit
+
+        override suspend fun deleteMemberSessions(memberId: String) = Unit
+
+        // Phase 5f audit trail: append-only in the fake too.
+        override suspend fun insertAuditEvent(event: RoomAuditEventEntity) {
+            auditEvents += event
+        }
+
+        override fun observeAuditEvents(roomId: String): Flow<List<RoomAuditEventEntity>> =
+            flowOf(auditEvents.filter { it.roomId == roomId }.reversed())
+
+        override suspend fun auditEvents(roomId: String): List<RoomAuditEventEntity> = auditEvents.filter { it.roomId == roomId }
+
+        override fun observeApprovalRecords(roomId: String): Flow<List<ApprovalRecordEntity>> =
+            flowOf(approvals.filter { it.roomId == roomId }.reversed())
+
+        override suspend fun approvalRecords(roomId: String): List<ApprovalRecordEntity> = approvals.filter { it.roomId == roomId }
     }
 
     private class FakeTarget(

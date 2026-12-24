@@ -57,4 +57,42 @@ object MentionParser {
     }
 
     fun isFinalReply(text: String): Boolean = text.contains(FINAL_MARKER)
+
+    /**
+     * Phase 5f mention completion: the partial slug being typed at [cursor]
+     * (the text after the last token-start '@' up to the cursor), or null when
+     * the cursor is not inside a mention. An empty string means a bare '@'
+     * was just typed. Emails never complete: the '@' must start a token.
+     */
+    fun completionQuery(
+        text: String,
+        cursor: Int,
+    ): String? {
+        val end = cursor.coerceIn(0, text.length)
+        var start = end
+        while (start > 0 && isSlugChar(text[start - 1])) start--
+        if (start == 0 || text[start - 1] != '@') return null
+        val at = start - 1
+        if (at > 0 && !text[at - 1].isWhitespace()) return null
+        return text.substring(start, end)
+    }
+
+    /**
+     * Replaces the partial mention at [cursor] with `@slug ` and returns the
+     * new text plus the cursor position after the inserted space. Returns the
+     * input unchanged when the cursor is not inside a mention.
+     */
+    fun applyCompletion(
+        text: String,
+        cursor: Int,
+        slug: String,
+    ): Pair<String, Int> {
+        val query = completionQuery(text, cursor) ?: return text to cursor
+        val end = cursor.coerceIn(0, text.length)
+        val at = end - query.length - 1
+        val inserted = "@$slug "
+        return text.substring(0, at) + inserted + text.substring(end) to at + inserted.length
+    }
+
+    private fun isSlugChar(char: Char): Boolean = char.isLetterOrDigit() || char == '_' || char == '-'
 }

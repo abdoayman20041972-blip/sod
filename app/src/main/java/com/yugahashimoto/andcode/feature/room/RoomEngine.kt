@@ -19,6 +19,7 @@ import java.security.MessageDigest
  * The engine knows nothing about Android, runtimes, or accounts. A
  * [RoomAgentGateway] runs one member turn; Phase 5a tests drive it with fakes.
  */
+@Suppress("LongParameterList") // Engine wiring: members, policy, gateway, and callbacks.
 class RoomEngine(
     members: List<RoomMember>,
     private val policy: RoomPolicy = RoomPolicy(),
@@ -39,6 +40,12 @@ class RoomEngine(
      * write turn just because it names one member.
      */
     private val forceReadOnly: Boolean = false,
+    /**
+     * Called when building a member's packet scrubbed secrets out of it (5f),
+     * so the caller can audit the redaction (count/kinds only). The packet
+     * itself is already scrubbed either way.
+     */
+    private val onPacketRedaction: (RoomMember, SecretRedaction.RedactionReport) -> Unit = { _, _ -> },
 ) {
     private val membersBySlug: Map<String, RoomMember>
     private val membersById: Map<String, RoomMember>
@@ -218,8 +225,8 @@ class RoomEngine(
     /** Builds the member's delta context packet and advances its cursor. */
     private fun buildContextPacket(item: WorkItem): String {
         val delta = messages.filter { it.seq > (lastSeenSeq[item.member.id] ?: 0L) }
-        val packet =
-            RoomContextBuilder.build(
+        val built =
+            RoomContextBuilder.buildWithReport(
                 member = item.member,
                 roomSummary = roomSummary,
                 delta = delta,
@@ -228,8 +235,9 @@ class RoomEngine(
                 kind = item.kind,
                 charBudget = policy.contextCharBudget,
             )
+        if (built.redaction.hasSecrets) onPacketRedaction(item.member, built.redaction)
         lastSeenSeq[item.member.id] = messages.lastOrNull()?.seq ?: 0L
-        return packet
+        return built.text
     }
 
     /** Runs one gateway turn under the per-turn timeout; null means it timed out. */

@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.room
 
 import com.yugahashimoto.andcode.core.security.ApprovalPolicy
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,10 @@ data class PendingRoomApproval(
     val riskClass: ApprovalPolicy.RiskClass? = null,
     /** Answer options for a question, empty for a permission request. */
     val options: List<String> = emptyList(),
+    /** When the card appeared; the UI counts down from here (5f). */
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    /** How long the owner has before silence rejects; shown as a countdown (5f). */
+    val timeoutMillis: Long = RoomPolicy().approvalTimeoutMillis,
 ) {
     enum class Kind { PERMISSION, QUESTION }
 }
@@ -52,7 +57,16 @@ class RoomApprovalBroker {
 
     private val waiters = mutableMapOf<String, CompletableDeferred<RoomApprovalDecision>>()
 
-    suspend fun awaitDecision(item: PendingRoomApproval): RoomApprovalDecision {
+    suspend fun awaitDecision(rawItem: PendingRoomApproval): RoomApprovalDecision {
+        // Enforced here (5f), not left to callers: the description, every
+        // question option, and the member name are secret-redacted before the
+        // card can render or a notification can quote them.
+        val item =
+            rawItem.copy(
+                memberName = SecretRedaction.redact(rawItem.memberName),
+                description = SecretRedaction.redact(rawItem.description),
+                options = rawItem.options.map(SecretRedaction::redact),
+            )
         val deferred = CompletableDeferred<RoomApprovalDecision>()
         synchronized(waiters) { waiters[item.id] = deferred }
         mutablePending.update { it + item }

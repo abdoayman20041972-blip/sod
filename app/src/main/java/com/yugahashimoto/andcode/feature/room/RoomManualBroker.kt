@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.room
 
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +28,9 @@ data class PendingManualTask(
     val kind: HandoffKind,
     /** Secret-redacted task packet for the owner to copy/send by hand. */
     val packet: String,
+    /** Secrets scrubbed out of the packet before it was shown (5f); count/kinds for the card. */
+    val redactionCount: Int = 0,
+    val redactionKinds: String = "",
 )
 
 sealed interface ManualTaskDecision {
@@ -48,7 +52,19 @@ class RoomManualBroker {
 
     private val waiters = mutableMapOf<String, CompletableDeferred<ManualTaskDecision>>()
 
-    suspend fun awaitDecision(task: PendingManualTask): ManualTaskDecision {
+    suspend fun awaitDecision(rawTask: PendingManualTask): ManualTaskDecision {
+        // Enforced here (5f): the packet the owner copies is secret-redacted
+        // even if a caller handed over raw context, and the card can say how
+        // much was scrubbed. The original count is kept when the caller
+        // already scrubbed (a second pass would report zero).
+        val report = SecretRedaction.redactWithReport(rawTask.packet)
+        val task =
+            rawTask.copy(
+                memberName = SecretRedaction.redact(rawTask.memberName),
+                packet = report.text,
+                redactionCount = maxOf(rawTask.redactionCount, report.totalCount),
+                redactionKinds = rawTask.redactionKinds.ifBlank { report.kindsSummary() },
+            )
         val deferred = CompletableDeferred<ManualTaskDecision>()
         synchronized(waiters) { waiters[task.id] = deferred }
         mutablePending.update { it + task }

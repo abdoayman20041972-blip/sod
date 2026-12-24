@@ -111,6 +111,22 @@ class RuntimeRoomAgentGateway(
                 readOnly = request.readOnly,
             )
         repository.upsertRun(run)
+        val packetReport = SecretRedaction.redactWithReport(request.contextPacket)
+        audit(
+            RoomAuditType.TURN_DELIVERED,
+            member,
+            actorKind = "SYSTEM",
+            detail = "manual:${RoomTools.manualPreset(member.toolId) ?: "manual"} ${request.kind.name}",
+        )
+        if (packetReport.hasSecrets) {
+            audit(
+                RoomAuditType.REDACTION_APPLIED,
+                member,
+                actorKind = "SYSTEM",
+                redaction = packetReport,
+                detail = "manual-packet",
+            )
+        }
         return try {
             val decision =
                 manual.awaitDecision(
@@ -122,12 +138,23 @@ class RuntimeRoomAgentGateway(
                         memberName = member.displayName,
                         preset = RoomTools.manualPreset(member.toolId) ?: "manual",
                         kind = request.kind,
-                        packet = SecretRedaction.redact(request.contextPacket),
+                        packet = packetReport.text,
+                        redactionCount = packetReport.totalCount,
+                        redactionKinds = packetReport.kindsSummary(),
                     ),
                 )
             when (decision) {
                 is ManualTaskDecision.Imported -> {
                     val reply = decision.reply.trim()
+                    // The reply itself is never audited - only that it was
+                    // imported and how much of it had to be scrubbed.
+                    audit(
+                        RoomAuditType.MANUAL_IMPORTED,
+                        member,
+                        actorKind = "USER",
+                        redaction = SecretRedaction.redactWithReport(reply),
+                        detail = if (reply.isEmpty()) "empty" else "reply",
+                    )
                     if (reply.isEmpty()) {
                         repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
                         RoomTurnResult.Failure("Manual reply for @${member.mentionSlug} was empty; nothing was imported.")
@@ -137,6 +164,7 @@ class RuntimeRoomAgentGateway(
                     }
                 }
                 ManualTaskDecision.Cancelled -> {
+                    audit(RoomAuditType.MANUAL_CANCELLED, member, actorKind = "USER")
                     repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
                     RoomTurnResult.Failure("Manual task for @${member.mentionSlug} was cancelled by the owner.")
                 }
@@ -425,23 +453,42 @@ class RuntimeRoomAgentGateway(
         run: RunEntity,
         member: RoomMember,
     ): RoomTurnResult.Reply? {
-        if (RoomTools.isManual(member.toolId)) return null
-        val sessionId = run.sessionId ?: return null
+        val sessionId = run.sessionId.takeUnless { RoomTools.isManual(member.toolId) }
         val baselineIds =
             run.baselineMessageIds?.split("\n")?.filter { it.isNotEmpty() }?.toSet()
-                ?: return null
-        val target =
-            when (val connected = connectLocalTarget(member)) {
-                is Preparation.Rejected -> return null
-                is Preparation.Ready -> connected.value
+        val target: RuntimeTarget? =
+            if (sessionId != null && baselineIds != null) {
+                when (val connected = connectLocalTarget(member)) {
+                    is Preparation.Ready -> connected.value
+                    is Preparation.Rejected -> null
+                }
+            } else {
+                null
             }
-        val messages = runCatching { target.listMessages(sessionId) }.getOrNull() ?: return null
-        val newAssistant = newAssistantMessages(messages, baselineIds) ?: return null
-        val last = newAssistant.last()
-        if (last.info.time.completed == null || last.info.error != null) return null
+        val messages =
+            if (target != null && sessionId != null) {
+                runCatching { target.listMessages(sessionId) }.getOrNull()
+            } else {
+                null
+            }
+        val newAssistant =
+            if (messages != null && baselineIds != null) {
+                newAssistantMessages(messages, baselineIds)
+            } else {
+                null
+            }
+        val last = newAssistant?.lastOrNull()
         val text =
-            newAssistant.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n")
-        return finishedResult(text, last) as? RoomTurnResult.Reply
+            newAssistant
+                ?.map { it.text.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.joinToString("\n\n")
+                .orEmpty()
+        return if (last != null && last.info.time.completed != null && last.info.error == null) {
+            finishedResult(text, last) as? RoomTurnResult.Reply
+        } else {
+            null
+        }
     }
 
     private suspend fun executeTurn(
@@ -489,6 +536,12 @@ class RuntimeRoomAgentGateway(
                     ),
                 )
                 repository.upsertRun(run.copy(state = RUN_RUNNING))
+                audit(
+                    RoomAuditType.TURN_DELIVERED,
+                    member,
+                    actorKind = "SYSTEM",
+                    detail = "${request.kind.name}${if (request.readOnly) " read-only" else ""}",
+                )
                 awaitReply(target, member, sessionId, baselineIds, state)
             } finally {
                 // Drain before cancelling the watcher: the reply can settle by
@@ -625,16 +678,18 @@ class RuntimeRoomAgentGateway(
         permission: PermissionRequest,
         readOnly: Boolean,
     ) {
-        val description =
-            SecretRedaction.redact(
+        val report =
+            SecretRedaction.redactWithReport(
                 buildString {
                     append(permission.permission)
                     permission.patterns.forEach { append('\n').append(it) }
                 },
             )
+        val description = report.text
+        val risk = ApprovalPolicy.classify(permission)
         if (readOnly) {
             respond(target, permission, PermissionResponse.REJECT)
-            recordApproval(member, description, DECISION_REJECTED_READ_ONLY)
+            recordApproval(member, description, DECISION_REJECTED_READ_ONLY, risk, "SYSTEM", report)
             return
         }
         val item =
@@ -646,16 +701,18 @@ class RuntimeRoomAgentGateway(
                 memberName = member.displayName,
                 kind = PendingRoomApproval.Kind.PERMISSION,
                 description = description,
-                riskClass = ApprovalPolicy.classify(permission),
+                riskClass = risk,
+                createdAtMillis = clock(),
+                timeoutMillis = approvalTimeoutMillis,
             )
         val decision = withTimeoutOrNull(approvalTimeoutMillis) { approvals.awaitDecision(item) }
         when (decision) {
             RoomApprovalDecision.ApproveOnce -> {
                 respond(target, permission, PermissionResponse.ONCE)
-                recordApproval(member, description, DECISION_APPROVED_ONCE)
+                recordApproval(member, description, DECISION_APPROVED_ONCE, risk, "USER", report)
             }
             RoomApprovalDecision.AnsweredElsewhere ->
-                recordApproval(member, description, DECISION_ANSWERED_ELSEWHERE)
+                recordApproval(member, description, DECISION_ANSWERED_ELSEWHERE, risk, "SYSTEM", report)
             else -> {
                 // Reject, an answer that makes no sense for a permission, or timeout:
                 // silence never approves.
@@ -664,6 +721,9 @@ class RuntimeRoomAgentGateway(
                     member,
                     description,
                     if (decision == null) DECISION_TIMEOUT_REJECTED else DECISION_REJECTED,
+                    risk,
+                    if (decision == null) "SYSTEM" else "USER",
+                    report,
                 )
             }
         }
@@ -675,7 +735,14 @@ class RuntimeRoomAgentGateway(
         question: QuestionRequest,
     ) {
         val prompt = question.questions.firstOrNull()
-        val description = SecretRedaction.redact(prompt?.question ?: "Question from @${member.mentionSlug}")
+        // Question text and every option are scrubbed before the card (5f);
+        // the broker enforces it again, this pass keeps the count for audit.
+        val descriptionReport =
+            SecretRedaction.redactWithReport(prompt?.question ?: "Question from @${member.mentionSlug}")
+        val optionReports =
+            prompt?.options?.map { SecretRedaction.redactWithReport(it.label) }.orEmpty()
+        val description = descriptionReport.text
+        val report = mergeReports(listOf(descriptionReport) + optionReports)
         val item =
             PendingRoomApproval(
                 id = question.id,
@@ -685,7 +752,9 @@ class RuntimeRoomAgentGateway(
                 memberName = member.displayName,
                 kind = PendingRoomApproval.Kind.QUESTION,
                 description = description,
-                options = prompt?.options?.map { it.label }.orEmpty(),
+                options = optionReports.map { it.text },
+                createdAtMillis = clock(),
+                timeoutMillis = approvalTimeoutMillis,
             )
         val decision = withTimeoutOrNull(approvalTimeoutMillis) { approvals.awaitDecision(item) }
         when (decision) {
@@ -693,16 +762,20 @@ class RuntimeRoomAgentGateway(
                 runCatching {
                     target.answerQuestion(question.id, listOf(listOf(decision.option)), question.directory)
                 }
-                recordApproval(member, description, DECISION_ANSWERED)
+                recordApproval(member, description, DECISION_ANSWERED, null, "USER", report, "question")
             }
             RoomApprovalDecision.AnsweredElsewhere ->
-                recordApproval(member, description, DECISION_ANSWERED_ELSEWHERE)
+                recordApproval(member, description, DECISION_ANSWERED_ELSEWHERE, null, "SYSTEM", report, "question")
             else -> {
                 runCatching { target.rejectQuestion(question.id, question.directory) }
                 recordApproval(
                     member,
                     description,
                     if (decision == null) DECISION_TIMEOUT_REJECTED else DECISION_REJECTED,
+                    null,
+                    if (decision == null) "SYSTEM" else "USER",
+                    report,
+                    "question",
                 )
             }
         }
@@ -719,10 +792,21 @@ class RuntimeRoomAgentGateway(
         }
     }
 
+    /**
+     * Records an approval/question outcome twice over (5f): the approval
+     * record (redacted description, readable in the audit sheet) and an
+     * append-only audit event carrying the decision and risk class - never
+     * the description text itself.
+     */
+    @Suppress("LongParameterList") // One decided approval, recorded whole.
     private suspend fun recordApproval(
         member: RoomMember,
         description: String,
         decision: String,
+        riskClass: ApprovalPolicy.RiskClass?,
+        actorKind: String,
+        redaction: SecretRedaction.RedactionReport,
+        detail: String = "permission",
     ) {
         runCatching {
             repository.upsertApprovalRecord(
@@ -736,6 +820,61 @@ class RuntimeRoomAgentGateway(
                 ),
             )
         }
+        audit(
+            RoomAuditType.APPROVAL_DECIDED,
+            member,
+            actorKind = actorKind,
+            decision = decision,
+            riskClass = riskClass?.name,
+            redaction = redaction,
+            detail = detail,
+        )
+        if (redaction.hasSecrets) {
+            audit(
+                RoomAuditType.REDACTION_APPLIED,
+                member,
+                actorKind = "SYSTEM",
+                redaction = redaction,
+                detail = "approval-$detail",
+            )
+        }
+    }
+
+    /** Append-only audit event for this room; audit failure never breaks a turn. */
+    @Suppress("LongParameterList") // One structured audit event; see RoomAuditStore.
+    private suspend fun audit(
+        type: RoomAuditType,
+        member: RoomMember,
+        actorKind: String,
+        decision: String? = null,
+        riskClass: String? = null,
+        redaction: SecretRedaction.RedactionReport? = null,
+        detail: String = "",
+    ) {
+        runCatching {
+            repository.audit.append(
+                roomId = roomId,
+                type = type.name,
+                actorKind = actorKind,
+                memberId = member.id,
+                memberSlug = member.mentionSlug,
+                toolId = member.toolId,
+                decision = decision,
+                riskClass = riskClass,
+                redaction = redaction,
+                detail = detail,
+            )
+        }
+    }
+
+    private fun mergeReports(reports: List<SecretRedaction.RedactionReport>): SecretRedaction.RedactionReport {
+        val merged =
+            reports.fold(emptyMap<SecretRedaction.SecretKind, Int>()) { acc, report ->
+                report.countsByKind.entries.fold(acc) { inner, (kind, count) ->
+                    inner + (kind to (inner[kind] ?: 0) + count)
+                }
+            }
+        return SecretRedaction.RedactionReport("", merged)
     }
 
     /**

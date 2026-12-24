@@ -5,14 +5,23 @@ import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
 /**
- * Thin repository over [RoomDao]. Message text is secret-redacted before it is
- * stored, so a credential a member printed never persists or crosses to another
- * member. Seq allocation is per room and monotonic.
+ * Thin repository over [RoomDao]. Phase 5f: redaction is enforced here, at the
+ * storage boundary, for every free-text field a caller can write - room
+ * title/summary, profile name/source label, member name/role, task
+ * title/brief/result, approval description, and message text - so a
+ * credential a member printed (or one pasted into a name or role) never
+ * persists or crosses to another member even if a caller forgot to scrub.
+ * A scrubbed message/task/member/room also lands a REDACTION_APPLIED audit
+ * event (count and kinds only). Seq allocation is per room and monotonic.
  */
+@Suppress("TooManyFunctions") // Thin facade over the DAO areas; audit lives in [RoomAuditStore].
 class RoomRepository(
     private val dao: RoomDao,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    /** Append-only audit trail and approval-record reads (5f). */
+    val audit: RoomAuditStore = RoomAuditStore(dao, clock)
+
     fun observeRooms(): Flow<List<RoomEntity>> = dao.observeRooms()
 
     fun observeMembers(roomId: String): Flow<List<MemberEntity>> = dao.observeMembers(roomId)
@@ -40,11 +49,28 @@ class RoomRepository(
         exceptMemberId: String,
     ) = dao.clearOtherLeaders(roomId, exceptMemberId)
 
-    suspend fun upsertRoom(room: RoomEntity) = dao.upsertRoom(room)
+    suspend fun upsertRoom(room: RoomEntity) {
+        val title = SecretRedaction.redactWithReport(room.title)
+        val summary = SecretRedaction.redactWithReport(room.summary)
+        dao.upsertRoom(room.copy(title = title.text, summary = summary.text))
+        recordRedaction(room.id, "SYSTEM", null, null, "room", title, summary)
+    }
 
-    suspend fun upsertAccountProfile(profile: AccountProfileEntity) = dao.upsertAccountProfile(profile)
+    suspend fun upsertAccountProfile(profile: AccountProfileEntity) {
+        dao.upsertAccountProfile(
+            profile.copy(
+                displayName = SecretRedaction.redact(profile.displayName),
+                sourceLabel = SecretRedaction.redact(profile.sourceLabel),
+            ),
+        )
+    }
 
-    suspend fun upsertMember(member: MemberEntity) = dao.upsertMember(member)
+    suspend fun upsertMember(member: MemberEntity) {
+        val name = SecretRedaction.redactWithReport(member.displayName)
+        val role = SecretRedaction.redactWithReport(member.role)
+        dao.upsertMember(member.copy(displayName = name.text, role = role.text))
+        recordRedaction(member.roomId, "SYSTEM", member.id, member.mentionSlug, "member", name, role)
+    }
 
     suspend fun appendMessage(
         roomId: String,
@@ -53,6 +79,7 @@ class RoomRepository(
         text: String,
         handoffDepth: Int = 0,
     ): RoomMessageEntity {
+        val report = SecretRedaction.redactWithReport(text)
         val message =
             RoomMessageEntity(
                 id = UUID.randomUUID().toString(),
@@ -60,11 +87,12 @@ class RoomRepository(
                 seq = dao.maxSeq(roomId) + 1,
                 authorKind = authorKind,
                 authorMemberId = authorMemberId,
-                text = SecretRedaction.redact(text),
+                text = report.text,
                 handoffDepth = handoffDepth,
                 createdAtMillis = clock(),
             )
         dao.insertMessage(message)
+        recordRedaction(roomId, authorKind, authorMemberId, null, "message", report)
         return message
     }
 
@@ -98,6 +126,7 @@ class RoomRepository(
         handoffDepth: Int,
         createdAtMillis: Long,
     ) {
+        val report = SecretRedaction.redactWithReport(text)
         dao.insertMessage(
             RoomMessageEntity(
                 id = UUID.randomUUID().toString(),
@@ -105,11 +134,12 @@ class RoomRepository(
                 seq = seq,
                 authorKind = authorKind,
                 authorMemberId = authorMemberId,
-                text = SecretRedaction.redact(text),
+                text = report.text,
                 handoffDepth = handoffDepth,
                 createdAtMillis = createdAtMillis,
             ),
         )
+        recordRedaction(roomId, authorKind, authorMemberId, null, "message", report)
     }
 
     suspend fun updateLastSeenSeq(
@@ -123,13 +153,25 @@ class RoomRepository(
 
     suspend fun upsertRun(run: RunEntity) = dao.upsertRun(run)
 
-    suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) = dao.upsertApprovalRecord(record)
+    suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) {
+        dao.upsertApprovalRecord(
+            record.copy(description = SecretRedaction.redact(record.description)),
+        )
+    }
 
     // --- Phase 5c: task cards and the honest usage counter ---
 
     fun observeTasks(roomId: String): Flow<List<TaskEntity>> = dao.observeTasks(roomId)
 
-    suspend fun upsertTask(task: TaskEntity) = dao.upsertTask(task)
+    suspend fun upsertTask(task: TaskEntity) {
+        val title = SecretRedaction.redactWithReport(task.title)
+        val brief = SecretRedaction.redactWithReport(task.brief)
+        val result = SecretRedaction.redactWithReport(task.resultSummary)
+        dao.upsertTask(
+            task.copy(title = title.text, brief = brief.text, resultSummary = result.text),
+        )
+        recordRedaction(task.roomId, "SYSTEM", task.assigneeMemberId, null, "task", title, brief, result)
+    }
 
     suspend fun runs(roomId: String): List<RunEntity> = dao.runs(roomId)
 
@@ -149,4 +191,37 @@ class RoomRepository(
         fromState: String,
         toState: String,
     ): Boolean = dao.transitionRunState(runId, fromState, toState) == 1
+
+    /**
+     * Lands one REDACTION_APPLIED audit event when any of [reports] scrubbed a
+     * secret: count and kinds only, never the secret or the surrounding text.
+     * Audit failure never blocks the write it describes.
+     */
+    private suspend fun recordRedaction(
+        roomId: String,
+        actorKind: String,
+        memberId: String?,
+        memberSlug: String?,
+        boundary: String,
+        vararg reports: SecretRedaction.RedactionReport,
+    ) {
+        val merged =
+            reports.fold(emptyMap<SecretRedaction.SecretKind, Int>()) { acc, report ->
+                report.countsByKind.entries.fold(acc) { inner, (kind, count) ->
+                    inner + (kind to (inner[kind] ?: 0) + count)
+                }
+            }
+        if (merged.isEmpty()) return
+        runCatching {
+            audit.append(
+                roomId = roomId,
+                type = "REDACTION_APPLIED",
+                actorKind = actorKind,
+                memberId = memberId,
+                memberSlug = memberSlug,
+                redaction = SecretRedaction.RedactionReport("", merged),
+                detail = boundary,
+            )
+        }
+    }
 }

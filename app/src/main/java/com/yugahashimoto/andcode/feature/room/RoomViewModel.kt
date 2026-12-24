@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
+import com.yugahashimoto.andcode.data.room.ApprovalRecordEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
+import com.yugahashimoto.andcode.data.room.RoomAuditEventEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
@@ -141,6 +143,66 @@ class RoomViewModel(
             // refresh fails, instead of blanking them into a false "nothing".
             runCatching { coordinator.usage(roomId) }
                 .onSuccess { mutableUsage.value = it }
+        }
+    }
+
+    /** Append-only audit trail for the room, newest first (5f). */
+    fun auditEvents(roomId: String): Flow<List<RoomAuditEventEntity>> = repository.audit.observe(roomId)
+
+    /** Approval records for the room, newest first; readable since 5f. */
+    fun approvalRecords(roomId: String): Flow<List<ApprovalRecordEntity>> = repository.audit.observeApprovals(roomId)
+
+    /**
+     * Records that the owner copied a manual packet to carry it out by hand
+     * (5f). The packet text is never recorded - only the copy, the member,
+     * and how much had been scrubbed out of the packet.
+     */
+    fun recordManualCopied(task: PendingManualTask) {
+        viewModelScope.launch {
+            runCatching {
+                repository.audit.append(
+                    roomId = task.roomId,
+                    type = RoomAuditType.MANUAL_COPIED.name,
+                    actorKind = "USER",
+                    memberId = task.memberId,
+                    memberSlug = task.memberSlug,
+                    toolId = RoomTools.MANUAL_PREFIX + task.preset,
+                    detail = "packet copied",
+                )
+            }
+        }
+    }
+
+    /**
+     * Builds the secret-redacted audit export for [filter] and records the
+     * export itself in the trail (5f). The returned text contains structured
+     * event fields only - never packet or reply text.
+     */
+    fun exportAudit(
+        roomId: String,
+        roomTitle: String,
+        format: RoomAuditExportFormat,
+        filter: RoomAuditFilter,
+        onExported: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val events = filter.apply(repository.audit.list(roomId))
+            val text =
+                RoomAuditExport.export(
+                    format = format,
+                    roomTitle = roomTitle,
+                    events = events,
+                    exportedAtMillis = System.currentTimeMillis(),
+                )
+            runCatching {
+                repository.audit.append(
+                    roomId = roomId,
+                    type = RoomAuditType.AUDIT_EXPORTED.name,
+                    actorKind = "USER",
+                    detail = "${format.name.lowercase()} ${events.size} event(s)",
+                )
+            }
+            onExported(text)
         }
     }
 
