@@ -308,6 +308,7 @@ class AgentMcpConfig(
         val BUILT_IN = setOf("and-code-android", "and-code-browser", "and-code-schedule", "and-code-settings")
 
         private val NAME_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
+
         // Phase 8: each tool's MCP config lives in its active account home.
         private val CONFIG_PATH: Map<String, String>
             get() =

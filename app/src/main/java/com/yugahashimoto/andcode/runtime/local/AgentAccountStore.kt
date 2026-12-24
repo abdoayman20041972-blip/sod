@@ -40,8 +40,7 @@ object AgentAccountStore {
     }
 
     /** The account id [toolId] processes must launch with right now. */
-    fun activeAccount(toolId: String): String =
-        synchronized(lock) { active[toolId] ?: AgentPaths.DEFAULT_ACCOUNT }
+    fun activeAccount(toolId: String): String = synchronized(lock) { active[toolId] ?: AgentPaths.DEFAULT_ACCOUNT }
 
     /**
      * Records the owner's manual pick for [toolId]. Returns true when the

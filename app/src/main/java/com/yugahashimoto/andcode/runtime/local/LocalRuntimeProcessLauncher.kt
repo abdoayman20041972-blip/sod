@@ -361,8 +361,9 @@ internal fun localRuntimeEnvironment(
  * system-prompt preset the user selected (see [applyOpenCodeSystemPrompt]).
  */
 private fun openCodeConfigContent(accountId: String?): String {
-    val configDir = AgentPaths.guestHome("opencode", accountId ?: AgentAccountStore.activeAccount("opencode")) +
-        "/.config/opencode"
+    val configDir =
+        AgentPaths.guestHome("opencode", accountId ?: AgentAccountStore.activeAccount("opencode")) +
+            "/.config/opencode"
     return "{\"instructions\":[\"$configDir/and-code-context.md\"," +
         "\"$configDir/and-code-system-prompt.md\"]}"
 }
