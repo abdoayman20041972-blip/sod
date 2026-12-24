@@ -392,27 +392,30 @@ class RuntimeRoomAgentGateway(
                         "No account was substituted; fix the member's account profile and retry.",
                 ),
             )
-        val profile =
-            repository.accountProfile(member.accountProfileId)
-                ?: return reject("its account profile no longer exists")
-        if (profile.id != member.accountProfileId || profile.toolId != member.toolId) {
-            return reject("its account profile belongs to a different tool")
-        }
-        val accountId =
-            AgentPaths.accountIdOf(member.toolId, profile.configDirRef)
-                ?: return reject("its account profile names no isolated ${member.toolId} home")
+        val profile = repository.accountProfile(member.accountProfileId)
         // The ref must name this profile's own home (or the legacy shared
         // "current" slot, which is the migrated default account). A ref
         // pointing at another profile's home would run that account.
-        val expected =
-            if (profile.configDirRef == "current") {
-                AgentPaths.DEFAULT_ACCOUNT
-            } else {
-                AgentPaths.sanitizeAccountId(profile.id)
-            }
-        if (accountId != expected) {
-            return reject("its account profile points at another account's home")
-        }
+        val accountId =
+            profile
+                ?.takeIf { it.id == member.accountProfileId && it.toolId == member.toolId }
+                ?.let { AgentPaths.accountIdOf(member.toolId, it.configDirRef) }
+                ?.takeIf { resolved ->
+                    val expected =
+                        if (profile.configDirRef == "current") {
+                            AgentPaths.DEFAULT_ACCOUNT
+                        } else {
+                            AgentPaths.sanitizeAccountId(profile.id)
+                        }
+                    resolved == expected
+                }
+                ?: return reject(
+                    when {
+                        profile == null -> "its account profile no longer exists"
+                        profile.toolId != member.toolId -> "its account profile belongs to a different tool"
+                        else -> "its account profile names no isolated ${member.toolId} home of its own"
+                    },
+                )
         if (AgentAccountStore.setActive(member.toolId, accountId)) {
             target.disconnect()
             audit(
