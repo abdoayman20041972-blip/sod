@@ -18,8 +18,6 @@ AndCodeは以下の第三者サービスと連携します。AndCodeは利用者
 | **Alpine Linux**（`dl-cdn.alpinelinux.org`） | 端末内ランタイムが動作する最小Linuxルートファイルシステム | 該当なし（認証不要のダウンロード） | アプリが公式Alpine minirootfsアーカイブをHTTPS経由でダウンロードし、その後サンドボックス内の`apk`がAlpineのリポジトリからパッケージを取得する（Claude Codeのインストールまたは更新時を含む） | 該当なし | いいえ | [Alpine Linuxのライセンス条件](https://alpinelinux.org/)（パッケージごと） | ローカルランタイムを削除 | 独立したオープンソースプロジェクト |
 | **Debian**（`deb.debian.org`、`security.debian.org`） | glibcに依存するAntigravity CLI専用のBookworm rootfs | 該当なし（認証不要の`apt`ミラー） | Debian rootfs内の`apt`が、設定されたミラーからパッケージを取得 | 該当なし | いいえ | [Debianのライセンス](https://www.debian.org/legal/)（パッケージごと） | ローカルランタイムを削除 | 独立したオープンソースプロジェクト |
 | **Termuxパッケージミラー**（`packages.termux.dev`） | ビルド時にAPKへ同梱される`proot`、`libandroid-shmem`、`libtalloc`バイナリの取得元 | 該当なし（ビルド時のダウンロードで、ハッシュにより固定） | ビルドマシンのみ。実行時にエンドユーザーの端末が通信するわけではない | 該当なし | いいえ | 配布元のライセンスは各種 — [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)を参照 | 該当なし（ビルド時に同梱） | 独立したオープンソースプロジェクト |
-| **Firebase Crashlytics**（Google） | リリースビルドにおけるクラッシュおよび非致命的エラーの報告 | 該当なし（アプリレベルのFirebaseプロジェクトで、エンドユーザーのログインはなし） | アプリがクラッシュレポートと小さな診断情報をFirebaseへ直接送信。AndCode自身のコードが追加するカスタムログ行／キーはベストエフォートでマスキングされる（PRIVACY.md §7参照）が、Crashlytics SDK自身による致命的クラッシュの自動収集はこのマスキング処理を経由しない。ランタイムのセッションエラーは固定カテゴリ（ランタイムID＋エラー種別）のみを報告し、プロバイダーの生メッセージは送信しない | 該当なし（利用者の資格情報はなし。アプリレベルのFirebase設定のみ） | これはGoogleが運用する収集サービス**そのもの**であり、AndCodeのサーバーではありません | [Firebaseの利用規約](https://firebase.google.com/terms) / [Googleのプライバシーポリシー](https://policies.google.com/privacy) | 既定では無効（デバッグビルドでは常に無効）。設定から有効化／同意の撤回が可能 | 独立したGoogleのサービス。上記のAIエージェント連携とは無関係 |
-| **Firebase Analytics**（Google） | 任意（オプトイン）の、匿名のアプリ起動／セッションおよびランタイム結果の指標 | 該当なし（アプリレベルのFirebaseプロジェクトで、エンドユーザーのログインはなし） | Firebase SDKがテレメトリを直接Firebaseへ送信。AndCodeはプロンプト、コード、応答、トークン、ワークスペースのパスを送信対象から除外している | 該当なし（利用者の資格情報はなし。アプリレベルのFirebase設定のみ） | これはGoogleが運用する収集サービス**そのもの**であり、AndCodeのサーバーではありません | [Firebaseの利用規約](https://firebase.google.com/terms) / [Googleのプライバシーポリシー](https://policies.google.com/privacy) | 既定では無効。設定から有効化／同意の撤回が可能 | 独立したGoogleのサービス。上記のAIエージェント連携とは無関係 |
 
 ## OpenCodeの資格情報経路
 
@@ -32,7 +30,6 @@ AndCodeは以下の第三者サービスと連携します。AndCodeは利用者
 ## 補足
 
 - 「AndCode独自サーバーを経由するか」は、CrashlyticsとAnalyticsを除くすべての行で「いいえ」です。CrashlyticsとAnalyticsはテレメトリの収集経路であり、プロンプト・ファイル・資格情報を中継するプロキシではありません。
-- **Firebase Crashlytics**と**Firebase Analytics**の行が当てはまるのは`github`ビルドフレーバー（GitHubで配布されるリリースAPK。セルフホストのF-Droidリポジトリも同じAPKを配信します）だけです。`fdroid`フレーバーにはFirebaseのコードが含まれず、どちらのサービスにも何も送信しません。詳細はPRIVACY.md §7を参照してください。
 - Claude Code、Codex、Antigravity、OpenCodeの各行は、AndCodeが再実装したものではなく、*公式*CLI自身のネットワークおよび資格情報の挙動を説明したものです。詳細は[docs/AUTHENTICATION_AND_DATA_FLOW.md](docs/AUTHENTICATION_AND_DATA_FLOW.md)を参照してください。
 - **GitHubのリリースダウンロード**、**npmレジストリ**、**Anthropicパッケージリポジトリ**の各行は性質が異なります。これらは、新しいエージェントCLIを見つけてダウンロードするために、AndCode自身（またはAndCodeがサンドボックス内で実行するインストール用ツール）が行う問い合わせです。プロンプト、コード、トークン、アカウントのデータは含まれません。送信される内容と実行のタイミングの詳細は、[リリースと更新の問い合わせ](docs/AUTHENTICATION_AND_DATA_FLOW.md#release-and-update-lookups)を参照してください。
 - AndCodeとともに利用しているサービスがここに記載されていない場合（例：OpenCode経由で接続した別のMCPサーバーやモデルプロバイダー）でも、そのサービスにはAndCodeの規約ではなく、そのサービス自身の規約が適用されます。
