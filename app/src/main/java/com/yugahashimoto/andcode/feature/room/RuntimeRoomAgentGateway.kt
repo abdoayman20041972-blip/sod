@@ -552,14 +552,15 @@ class RuntimeRoomAgentGateway(
      * anything else (no baseline recorded, session gone, reply still in
      * flight, manual member) returns null and the owner chooses a follow-up.
      * This reads the transcript only — it sends nothing.
+     *
+     * Reading the session switches the tool to this member's account, so it
+     * queues on the same gate as a turn: it must never switch the account
+     * under another member's live turn.
      */
     suspend fun importCompletedReply(
         run: RunEntity,
         member: RoomMember,
     ): RoomTurnResult.Reply? =
-        // Reading the session switches the tool to this member's account,
-        // so it queues on the same gate as a turn: it must never switch
-        // the account under another member's live turn.
         turnGate.withTurn(member.identity) { importCompletedReplyLocked(run, member) }
 
     private suspend fun importCompletedReplyLocked(

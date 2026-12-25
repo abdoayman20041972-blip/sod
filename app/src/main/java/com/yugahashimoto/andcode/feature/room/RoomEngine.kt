@@ -307,7 +307,10 @@ class RoomEngine(
                     "Waiting for your approval for @${item.member.mentionSlug}.",
                 )
             }
-            is RoomTurnResult.Failure -> handleFailure(item, result, queue, state)
+            is RoomTurnResult.Failure -> {
+                handleFailure(item, result, queue, state)
+                null
+            }
             is RoomTurnResult.Reply -> {
                 handleReply(item, result, queue, state)
                 null
@@ -327,7 +330,7 @@ class RoomEngine(
         result: RoomTurnResult.Failure,
         queue: ArrayDeque<WorkItem>,
         state: RunState,
-    ): RoomRunOutcome? {
+    ) {
         append(
             RoomAuthorKind.SYSTEM,
             null,
@@ -335,7 +338,6 @@ class RoomEngine(
             item.depth,
         )
         recordMemberFailure(item, queue, state)
-        return null
     }
 
     /** Counts one failure against [item]'s member only; trips only that member. */
