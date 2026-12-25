@@ -89,8 +89,7 @@ class RoomPhase10Test {
         assertEquals(listOf("m3"), parsed.mentions.map { it.slug })
         assertTrue(parsed.unknownSlugs.isEmpty())
         // Slugs that differ only by case are one member too many.
-        val clash =
-            listOf(member(1), member(2).copy(mentionSlug = "M1"))
+        val clash = listOf(member(1), member(2).copy(mentionSlug = "M1"))
         assertTrue(rosterProblem(clash) != null)
     }
 
@@ -101,8 +100,7 @@ class RoomPhase10Test {
             val gateway =
                 RecordingGateway(
                     mapOf(
-                        "member-3" to
-                            RoomTurnResult.Failure("quota exhausted for this account"),
+                        "member-3" to RoomTurnResult.Failure("quota exhausted for this account"),
                     ),
                 )
             val engine =
@@ -120,9 +118,7 @@ class RoomPhase10Test {
                 listOf("acct-1", "acct-2", "acct-3", "acct-4", "acct-5"),
                 gateway.requests.map { it.member.accountProfileId },
             )
-            assertTrue(
-                engine.transcript().any { it.text.contains("@m3 failed") },
-            )
+            assertTrue(engine.transcript().any { it.text.contains("@m3 failed") })
         }
 
     @Test

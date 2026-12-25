@@ -428,15 +428,16 @@ class RoomCoordinator(
         setup: MemberSetup,
         model: ProviderModel,
         profileId: String,
-    ): MemberEntity =
-        MemberEntity(
+    ): MemberEntity {
+        // Phase 10: the member's name is its mention name; a blank role
+        // derives from it too.
+        val auto = withAutoNames(setup)
+        return MemberEntity(
             id = memberId,
             roomId = roomId,
-            // Phase 10: the member's name is its mention name; a blank
-            // role derives from it too (see withAutoNames).
-            displayName = setup.mentionSlug,
-            mentionSlug = setup.mentionSlug,
-            role = setup.role.trim().ifBlank { setup.mentionSlug },
+            displayName = auto.memberName,
+            mentionSlug = auto.mentionSlug,
+            role = auto.role.trim(),
             accountProfileId = profileId,
             toolId = setup.toolId,
             providerId = model.providerId,
@@ -445,6 +446,7 @@ class RoomCoordinator(
             isLeader = setup.isLeader,
             enabled = setup.enabled,
         )
+    }
 
     /**
      * Connected providers/models from [toolId]'s local account, for member setup.

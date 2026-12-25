@@ -569,11 +569,11 @@ class RuntimeRoomAgentGateway(
         // Phase 10: a run recorded under another member/account/tool is
         // never read back under this member's account. Legacy runs without
         // a recorded identity still require the same member id.
-        if (run.memberId != member.id) return null
-        if (run.accountProfileId != null && run.accountProfileId != member.accountProfileId) {
-            return null
-        }
-        if (run.toolId != null && run.toolId != member.toolId) return null
+        val foreignRun =
+            run.memberId != member.id ||
+                (run.accountProfileId != null && run.accountProfileId != member.accountProfileId) ||
+                (run.toolId != null && run.toolId != member.toolId)
+        if (foreignRun) return null
         val sessionId = run.sessionId.takeUnless { RoomTools.isManual(member.toolId) }
         val baselineIds =
             run.baselineMessageIds?.split("\n")?.filter { it.isNotEmpty() }?.toSet()
@@ -1158,6 +1158,7 @@ class RuntimeRoomAgentGateway(
      * A binding whose session no longer answers is replaced (generation + 1); the context
      * packet's delta carries continuity, and the replacement is visible in the binding.
      */
+    @Suppress("ComplexCondition") // Every identity field must match before a session resumes.
     private suspend fun resolveSession(
         target: RuntimeTarget,
         member: RoomMember,

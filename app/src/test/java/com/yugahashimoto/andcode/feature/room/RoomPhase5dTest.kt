@@ -90,7 +90,10 @@ class RoomPhase5dTest {
 
         val reported =
             RoomUsage.summarize(
-                "member-1", null, runs, snapshot,
+                "member-1",
+                null,
+                runs,
+                snapshot,
                 quotaCheckedAtMillis = 9_000L,
                 accountProfileId = "acct-1",
                 toolId = "codex",
@@ -103,7 +106,10 @@ class RoomPhase5dTest {
 
         val notReported =
             RoomUsage.summarize(
-                "member-1", null, runs, null,
+                "member-1",
+                null,
+                runs,
+                null,
                 quotaCheckedAtMillis = 9_000L,
                 accountProfileId = "acct-1",
                 toolId = "codex",
