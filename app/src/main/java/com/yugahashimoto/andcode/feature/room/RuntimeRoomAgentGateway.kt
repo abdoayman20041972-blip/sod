@@ -90,6 +90,10 @@ class RuntimeRoomAgentGateway(
     /** Null when the local PRoot runtime is ready, else a user-readable reason. */
     private val ensureLocalRuntime: suspend () -> String?,
     private val approvalTimeoutMillis: Long = RoomPolicy().approvalTimeoutMillis,
+    /** Phase 12 external setup resolver; null means no external member can run. */
+    private val externalConfig: ExternalConfigProvider? = null,
+    /** Phase 12 transports by preset; a missing preset fails loudly, never fakes a reply. */
+    private val externalTransports: Map<ExternalPreset, ExternalTransport> = emptyMap(),
     private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     /**
@@ -114,6 +118,8 @@ class RuntimeRoomAgentGateway(
                 runWebTurn(request)
             } else if (RoomTools.isGlmApi(request.member.toolId)) {
                 runGlmApiTurn(request)
+            } else if (RoomTools.isExternal(request.member.toolId)) {
+                runExternalTurn(request)
             } else {
                 when (val preparation = prepareTurn(request)) {
                     is Preparation.Rejected -> preparation.failure
@@ -367,6 +373,207 @@ class RuntimeRoomAgentGateway(
             kind = request.kind.name,
             readOnly = request.readOnly,
         )
+
+    /**
+     * A Phase 12 external turn (external:muse via local mused ACP, or
+     * external:instinct via the Telegram relay), bound to the member's
+     * dedicated account profile. The packet is secret-redacted, the human
+     * approves the external send once on the in-room card, and only then does
+     * the transport run — inside the engine's sequential queue, so the room
+     * still has one writer. An unconfigured member or unbound transport
+     * fails loudly with guidance; the reply is redacted and bounded before
+     * the room sees it, and it can never grant approval.
+     */
+    private suspend fun runExternalTurn(request: RoomTurnRequest): RoomTurnResult =
+        when (val resolved = resolveExternal(request.member)) {
+            is ExternalResolution.Failed -> resolved.failure
+            is ExternalResolution.Ready -> executeExternalTurn(request, resolved)
+        }
+
+    /** External preflight outcome: ready to send, or the failure to report as-is. */
+    private sealed interface ExternalResolution {
+        data class Ready(
+            val preset: ExternalPreset,
+            val config: ExternalMemberConfig,
+            val transport: ExternalTransport,
+        ) : ExternalResolution
+
+        data class Failed(val failure: RoomTurnResult.Failure) : ExternalResolution
+    }
+
+    private fun resolveExternal(member: RoomMember): ExternalResolution {
+        val preset = ExternalPreset.fromToolId(member.toolId)
+        val state = preset?.let { externalConfig?.configFor(member) }
+        val transport = preset?.let { externalTransports[it] }
+        return when {
+            preset == null ->
+                ExternalResolution.Failed(
+                    RoomTurnResult.Failure(
+                        "Member @${member.mentionSlug} uses unknown external tool '${member.toolId}'; nothing was sent.",
+                    ),
+                )
+            state is ExternalConfigState.NotConfigured ->
+                ExternalResolution.Failed(RoomTurnResult.Failure(state.guidance))
+            state !is ExternalConfigState.Ready || transport == null ->
+                ExternalResolution.Failed(
+                    RoomTurnResult.Failure(ExternalBoundary.unboundGuidance(preset)),
+                )
+            else -> ExternalResolution.Ready(preset, state.config, transport)
+        }
+    }
+
+    private suspend fun executeExternalTurn(
+        request: RoomTurnRequest,
+        resolved: ExternalResolution.Ready,
+    ): RoomTurnResult {
+        val member = request.member
+        val run =
+            RunEntity(
+                id = UUID.randomUUID().toString(),
+                roomId = roomId,
+                memberId = member.id,
+                state = RUN_RUNNING,
+                startedAtMillis = clock(),
+                sendFingerprint = RoomFingerprints.turn(roomId, member.id, request.contextPacket),
+                kind = request.kind.name,
+                readOnly = true,
+            )
+        repository.upsertRun(run)
+        val packetReport = SecretRedaction.redactWithReport(request.contextPacket)
+        if (packetReport.hasSecrets) {
+            audit(
+                RoomAuditType.REDACTION_APPLIED,
+                member,
+                actorKind = "SYSTEM",
+                redaction = packetReport,
+                detail = "external-packet",
+            )
+        }
+        return try {
+            // Sending room context to an external account is an external
+            // action: it needs the human's approve-once card every turn.
+            // Silence, timeout, or any member message never approves it.
+            val sendApproved =
+                askHumanExternal(
+                    member,
+                    "Send this turn's secret-redacted packet to @${member.mentionSlug} " +
+                        "(${member.toolId}, dedicated account) and import its reply as untrusted data?",
+                    detail = "external-send",
+                )
+            if (!sendApproved) {
+                repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                RoomTurnResult.Failure(
+                    "External send to @${member.mentionSlug} was not approved; nothing was sent.",
+                )
+            } else {
+                exchangeExternal(request, resolved, run, packetReport.text)
+            }
+        } catch (cancellation: CancellationException) {
+            runCatching {
+                repository.upsertRun(run.copy(state = RUN_INTERRUPTED, finishedAtMillis = clock()))
+            }
+            throw cancellation
+        }
+    }
+
+    /** Runs the approved external exchange and settles the run record. */
+    private suspend fun exchangeExternal(
+        request: RoomTurnRequest,
+        resolved: ExternalResolution.Ready,
+        run: RunEntity,
+        packet: String,
+    ): RoomTurnResult {
+        val member = request.member
+        audit(
+            RoomAuditType.TURN_DELIVERED,
+            member,
+            actorKind = "SYSTEM",
+            detail = "external:${resolved.preset.presetId} ${request.kind.name}",
+        )
+        val result =
+            resolved.transport.exchange(
+                ExternalExchangeRequest(
+                    member = member,
+                    config = resolved.config,
+                    packet = packet,
+                    kind = request.kind,
+                    readOnly = true,
+                    askHuman = { description ->
+                        askHumanExternal(member, description, detail = "external-action")
+                    },
+                ),
+            )
+        return when (result) {
+            is ExternalExchangeResult.Reply -> {
+                val replyReport = SecretRedaction.redactWithReport(result.text)
+                if (replyReport.hasSecrets) {
+                    audit(
+                        RoomAuditType.REDACTION_APPLIED,
+                        member,
+                        actorKind = "SYSTEM",
+                        redaction = replyReport,
+                        detail = "external-reply",
+                    )
+                }
+                val reply = ExternalBoundary.sanitizeReply(result.text)
+                if (reply.isEmpty()) {
+                    repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                    RoomTurnResult.Failure(
+                        "External member @${member.mentionSlug} returned an empty reply; nothing was imported.",
+                    )
+                } else {
+                    repository.upsertRun(run.copy(state = RUN_COMPLETED, finishedAtMillis = clock()))
+                    RoomTurnResult.Reply(text = reply)
+                }
+            }
+            is ExternalExchangeResult.Failure -> {
+                repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                RoomTurnResult.Failure(result.message)
+            }
+        }
+    }
+
+    /**
+     * The human approve-once card for an external send or an action an
+     * external agent asked to perform. Records the decision like every room
+     * approval; only an explicit ApproveOnce returns true.
+     */
+    private suspend fun askHumanExternal(
+        member: RoomMember,
+        description: String,
+        detail: String,
+    ): Boolean {
+        val report = SecretRedaction.redactWithReport(description)
+        val item =
+            PendingRoomApproval(
+                id = UUID.randomUUID().toString(),
+                roomId = roomId,
+                memberId = member.id,
+                memberSlug = member.mentionSlug,
+                memberName = member.displayName,
+                kind = PendingRoomApproval.Kind.PERMISSION,
+                description = report.text,
+                riskClass = ApprovalPolicy.RiskClass.NETWORK,
+                createdAtMillis = clock(),
+                timeoutMillis = approvalTimeoutMillis,
+            )
+        val decision = withTimeoutOrNull(approvalTimeoutMillis) { approvals.awaitDecision(item) }
+        val approved = decision == RoomApprovalDecision.ApproveOnce
+        recordApproval(
+            member,
+            report.text,
+            when {
+                approved -> DECISION_APPROVED_ONCE
+                decision == null -> DECISION_TIMEOUT_REJECTED
+                else -> DECISION_REJECTED
+            },
+            ApprovalPolicy.RiskClass.NETWORK,
+            if (decision == null) "SYSTEM" else "USER",
+            report,
+            detail,
+        )
+        return approved
+    }
 
     /** A turn that passed every preflight check: the connected target and its session. */
     private data class PreparedTurn(
@@ -735,7 +942,10 @@ class RuntimeRoomAgentGateway(
             run.accountProfileId != null && run.accountProfileId != member.accountProfileId
         val foreignTool = run.toolId != null && run.toolId != member.toolId
         if (run.memberId != member.id || foreignAccount || foreignTool) return null
-        val sessionId = run.sessionId.takeUnless { isExperimentalTool(member.toolId) }
+        val sessionId =
+            run.sessionId.takeUnless {
+                isExperimentalTool(member.toolId) || RoomTools.isExternal(member.toolId)
+            }
         val baselineIds =
             run.baselineMessageIds?.split("\n")?.filter { it.isNotEmpty() }?.toSet()
         val target: RuntimeTarget? =

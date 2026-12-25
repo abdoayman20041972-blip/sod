@@ -144,6 +144,7 @@ internal fun MemberLine(
     if (RoomTools.isWeb(member.toolId) || RoomTools.isGlmApi(member.toolId)) {
         badges += stringResource(R.string.sod_room_web_badge)
     }
+    if (RoomTools.isExternal(member.toolId)) badges += stringResource(R.string.sod_room_external_badge)
     if (member.isLeader) badges += stringResource(R.string.sod_room_leader_badge)
     if (!member.enabled) badges += stringResource(R.string.sod_room_disabled_badge)
     if (profile != null && profile.configDirRef == CONFIG_DIR_CURRENT) {

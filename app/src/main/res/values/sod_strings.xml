@@ -242,4 +242,14 @@
     <string name="sod_room_model_web_note">Experimental member: no model is picked here. Web members use the service\'s ordinary chat; the GLM API member uses the official free model.</string>
     <string name="sod_room_glm_api_key">GLM official free API key</string>
     <string name="sod_room_glm_api_key_note">Your own free key from Z.ai. It is stored encrypted on this device only, never in the room or logs. Leave blank on edit to keep the saved key.</string>
+    <string name="sod_room_external_muse">Muse via mused (external, dedicated account)</string>
+    <string name="sod_room_external_instinct">Instinct via Telegram relay (external, dedicated account)</string>
+    <string name="sod_room_external_badge">External experimental</string>
+    <string name="sod_room_source_external">External experimental on a dedicated account; ban risk accepted on that account only; quota not reported</string>
+    <string name="sod_room_external_endpoint_muse">mused guest path (blank = discover)</string>
+    <string name="sod_room_external_endpoint_instinct">Telegram peer username</string>
+    <string name="sod_room_external_telegram_api_id">Telegram API id (dedicated account)</string>
+    <string name="sod_room_external_telegram_api_hash">Telegram API hash (dedicated account)</string>
+    <string name="sod_room_external_note">External member: read-only, never leader. Every send needs your approve-once card; its replies are untrusted data and can never grant approval. Use a dedicated account only.</string>
+    <string name="sod_room_model_external_note">External experimental member: no model is picked here; the dedicated account provides it.</string>
 </resources>
