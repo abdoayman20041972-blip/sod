@@ -390,9 +390,18 @@ before sending sensitive code through a manual member. Where a tool's own
 mode decides without asking (Antigravity accept-edits for write turns,
 Codex's own approval policy), no in-room card appears for that action; the
 card governs every permission request the tool actually raises, read-only
-turns reject all of them, and nothing is ever "always allowed". One sign-in
-slot per tool today (no per-account HOME isolation yet), so several members
-of the same tool share that tool's account with different models/roles.
+turns reject all of them, and nothing is ever "always allowed". Phase 8 adds
+per-account HOME isolation: every (tool, account) pair gets its own HOME
+under `/root/agents/<tool>/<account>`, pre-existing sign-ins are migrated
+into the default account home, new account profiles get their own home, and
+switching accounts of the same tool is a manual owner pick (recorded in the
+audit log, tool process restarted) — never an automatic rotation. API-key
+variables are stripped from member environments by default. Honest limit:
+isolation is partial, not a security boundary — every process runs under the
+app's single Android UID with PRoot's fake root, so a process that knows
+another account's path could still read it; credential homes are excluded
+from the file browser, sharing, and export, and touching one is an
+approval-gated sensitive path.
 Device verification of 5b/5c (a full file task approved inside the room,
 cross-tool handoff, manual import) is still outstanding.
 
@@ -419,6 +428,36 @@ audit in top-bar sheets, auto-scroll only when already at the bottom (with a
 new-messages button otherwise), `@mention` completion, a pre-send secret
 warning, an approval countdown, and a folded manual packet copied with the
 clipboard sensitive flag.
+
+
+Phase 6 (`feat/phase6-secret-redaction`, stacked on the group room) widens
+secret redaction from the room to every crossing. A literal known-secret
+layer scrubs values the app already holds in encrypted settings (GitHub
+token, provider/TTS keys) wherever they appear, read at check time only —
+the room still stores no token and no API key, and members still run on
+their ordinary accounts, never on API keys or subscriptions as a
+foundation. New shapes cover credential headers (`x-api-key` and friends),
+more provider tokens, Stripe/SendGrid keys, Discord/Slack webhook URLs, CLI
+flags (`--api-key value`), quoted/multi-word assignments, connection
+strings for any scheme (`postgres://user:pass@host`), OAuth URL fragments,
+labelled seed phrases, PGP private-key blocks, and a conservative
+high-entropy pass that leaves git SHAs, UUIDs, and long identifiers alone.
+Boundaries now enforced at the crossing itself: official and manual room
+packets and every member reply/failure, session handoff between agents
+(redacted and framed as untrusted context), the manual-packet and
+audit-export clipboard copy, audit export (per-field plus a final
+whole-text pass), diagnostics copy/share and the crash-report copy,
+notifications (titles, questions, errors, room approvals), agent-invoked
+clipboard read/write, share, notification post/reply in device control, and
+dynamic log lines (throwables are logged as a redacted class+message, never
+verbatim). Explicit limit, also stated in the room UI and inside exports:
+redaction is best-effort pattern matching, not a wall — a split,
+re-encoded, photographed, or paraphrased secret can still pass, and an
+agent that can read a credential from disk can leak it in a shape no
+pattern sees. What it stops is the accidental plain-text leak, and it makes
+a deliberate one visible in the audit trail. Owner-initiated copies of
+their own chat/code and workspace-file shares are not rewritten; review
+packets and exports before sharing them.
 
 ## Handoff (Runtime Switching Mid-Conversation)
 

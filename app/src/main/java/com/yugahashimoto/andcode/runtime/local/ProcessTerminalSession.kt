@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.runtime.local
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,7 +194,7 @@ class ProcessTerminalSession(
         if (System.nanoTime() >= resizeDeadlineNanos) {
             pendingResize = null
             resizeTask = null
-            Log.w(TAG, "Could not resize the terminal", resizeFailure)
+            Log.w(TAG, SecretRedaction.logMessage("Could not resize the terminal", resizeFailure))
             return
         }
         scheduleResize(pipe, resizeRetryIntervalMillis)
@@ -230,7 +231,7 @@ class ProcessTerminalSession(
                     // something else, and its children are no longer found by walking from it.
                     if (process.isAlive) killTree(process)
                 } catch (e: RuntimeException) {
-                    Log.w(TAG, "Could not end the shell's process tree", e)
+                    Log.w(TAG, SecretRedaction.logMessage("Could not end the shell's process tree", e))
                 } finally {
                     // Whatever the tree walk managed, the root must not outlive the session.
                     process.destroyForcibly()

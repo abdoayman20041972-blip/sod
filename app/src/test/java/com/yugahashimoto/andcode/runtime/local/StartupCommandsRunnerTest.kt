@@ -124,7 +124,7 @@ class StartupCommandsRunnerTest {
         runner.runAll(installedRuntime())
 
         val environment = launches.single().environment
-        assertEquals("/root", environment["HOME"])
+        assertEquals("/root/agents/shell/default", environment["HOME"])
         assertFalse(environment.containsKey("OPENCODE_GITHUB_TOKEN"))
         assertFalse(environment.containsKey("GH_TOKEN"))
         assertEquals(

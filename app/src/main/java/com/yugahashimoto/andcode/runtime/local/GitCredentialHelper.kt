@@ -17,10 +17,14 @@ class GitCredentialHelper(
 ) {
     private val helperFile
         get() = File(rootfs, "usr/local/bin/git-credential-opencode")
+
+    // Phase 8: git's global config/credentials live in the shell home, shared
+    // by every agent HOME through GIT_CONFIG_GLOBAL (localRuntimeEnvironment),
+    // never inside one account's isolated home.
     private val gitConfigFile
-        get() = File(rootfs, "root/.gitconfig")
+        get() = File(rootfs, AgentPaths.activeRelative("shell", ".gitconfig"))
     private val gitCredentialsFile
-        get() = File(rootfs, "root/.git-credentials")
+        get() = File(rootfs, AgentPaths.activeRelative("shell", ".git-credentials"))
 
     fun install(): File {
         helperFile.parentFile?.mkdirs()

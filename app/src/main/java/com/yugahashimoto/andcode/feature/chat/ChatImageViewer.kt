@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -181,7 +182,7 @@ suspend fun decodeImageUri(
             context.contentResolver.openInputStream(uri)?.use(::readLimited)
                 ?.let(::decodeAttachmentBitmap)
         } catch (e: Exception) {
-            android.util.Log.w("ChatImage", "Failed to load image", e)
+            android.util.Log.w("ChatImage", SecretRedaction.logMessage("Failed to load image", e))
             null
         }
     }

@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.BuildConfig
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.runtime.local.RuntimeCacheGuard
 import com.yugahashimoto.andcode.runtime.local.RuntimeStorageUsage
 import com.yugahashimoto.andcode.ui.components.LabelValueRow
@@ -93,45 +94,52 @@ fun DiagnosticsSheet(
     }
     val usage = runtimeUsage?.getOrNull()
 
+    // Phase 6: diagnostics are an export (copy/share), so the assembled report
+    // is secret-redacted as a whole - connection/runtime status and the crash
+    // record can echo provider text. Best-effort, stated in the report itself.
     val markdown =
-        buildString {
-            appendLine("# AndCode Diagnostics")
-            appendLine()
-            appendLine("## App")
-            appendLine("- Version: $appVersion")
-            appendLine("- Build type: $buildType")
-            appendLine()
-            appendLine("## Device")
-            appendLine("- Model: $deviceModel")
-            appendLine("- Android: $androidVersion")
-            appendLine()
-            appendLine("## Connection")
-            appendLine("- Status: $connectionStatus")
-            appendLine("- Runtime: $runtimeStatus")
-            appendLine()
-            appendLine("## Memory")
-            appendLine("- Total: ${totalMemoryMb}MB")
-            appendLine("- Free: ${freeMemoryMb}MB")
-            appendLine("- Max: ${maxMemoryMb}MB")
-            appendLine()
-            appendLine("## Storage")
-            appendLine("- Available: ${formatBytes(availableBytes)}")
-            appendLine("- Total: ${formatBytes(totalBytes)}")
-            if (usage != null) {
-                appendLine("- Linux environments: ${formatBytes(usage.environment)}")
-                appendLine("- Workspace: ${formatBytes(usage.workspace)}")
-                appendLine("- Download cache: ${formatBytes(usage.cache)}")
-                appendLine("- Logs: ${formatBytes(usage.logs)}")
-                appendLine("- Temporary files: ${formatBytes(usage.temp)}")
-            }
-            if (lastCrash != null) {
+        SecretRedaction.redact(
+            buildString {
+                appendLine("# AndCode Diagnostics")
                 appendLine()
-                appendLine("## Last crash")
-                appendLine("```")
-                appendLine(lastCrash)
-                appendLine("```")
-            }
-        }
+                appendLine("## App")
+                appendLine("- Version: $appVersion")
+                appendLine("- Build type: $buildType")
+                appendLine()
+                appendLine("## Device")
+                appendLine("- Model: $deviceModel")
+                appendLine("- Android: $androidVersion")
+                appendLine()
+                appendLine("## Connection")
+                appendLine("- Status: $connectionStatus")
+                appendLine("- Runtime: $runtimeStatus")
+                appendLine()
+                appendLine("## Memory")
+                appendLine("- Total: ${totalMemoryMb}MB")
+                appendLine("- Free: ${freeMemoryMb}MB")
+                appendLine("- Max: ${maxMemoryMb}MB")
+                appendLine()
+                appendLine("## Storage")
+                appendLine("- Available: ${formatBytes(availableBytes)}")
+                appendLine("- Total: ${formatBytes(totalBytes)}")
+                if (usage != null) {
+                    appendLine("- Linux environments: ${formatBytes(usage.environment)}")
+                    appendLine("- Workspace: ${formatBytes(usage.workspace)}")
+                    appendLine("- Download cache: ${formatBytes(usage.cache)}")
+                    appendLine("- Logs: ${formatBytes(usage.logs)}")
+                    appendLine("- Temporary files: ${formatBytes(usage.temp)}")
+                }
+                if (lastCrash != null) {
+                    appendLine()
+                    appendLine("## Last crash")
+                    appendLine("```")
+                    appendLine(lastCrash)
+                    appendLine("```")
+                }
+                appendLine()
+                appendLine("Secret redaction is best-effort pattern matching, not a guarantee; review before sharing.")
+            },
+        )
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(

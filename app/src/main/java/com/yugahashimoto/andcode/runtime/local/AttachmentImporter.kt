@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Log
 import com.yugahashimoto.andcode.core.api.PromptAttachment
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import java.io.ByteArrayOutputStream
 import java.io.File
 
@@ -138,7 +139,7 @@ class AttachmentImporter(
         } catch (e: IllegalArgumentException) {
             throw e
         } catch (e: Exception) {
-            Log.w("AttachmentImporter", "Failed to extract video frames", e)
+            Log.w("AttachmentImporter", SecretRedaction.logMessage("Failed to extract video frames", e))
             throw IllegalArgumentException("Could not extract images from video", e)
         } finally {
             runCatching { retriever.release() }

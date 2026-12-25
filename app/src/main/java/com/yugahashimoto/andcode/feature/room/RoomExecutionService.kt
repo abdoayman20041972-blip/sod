@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.yugahashimoto.andcode.MainActivity
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 
 /**
  * Foreground presence while a room member is working (Phase 5b), on the schedule
@@ -56,7 +57,7 @@ class RoomExecutionService : Service() {
 
     private fun enterForeground(): Boolean =
         runCatching { startForeground(NOTIFICATION_ID, notification()) }
-            .onFailure { error -> Log.w(TAG, "Could not enter the foreground", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not enter the foreground", error)) }
             .isSuccess
 
     private fun createChannel() {
@@ -120,7 +121,7 @@ class RoomExecutionService : Service() {
                 ContextCompat.startForegroundService(context, intent)
                 true
             } catch (error: Exception) {
-                Log.w(TAG, "Foreground start refused for room $roomId", error)
+                Log.w(TAG, SecretRedaction.logMessage("Foreground start refused for room $roomId", error))
                 false
             }
         }

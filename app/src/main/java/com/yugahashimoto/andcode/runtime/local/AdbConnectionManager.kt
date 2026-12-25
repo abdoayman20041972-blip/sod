@@ -6,6 +6,7 @@ import android.os.Build
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -244,20 +245,20 @@ class AdbConnectionManager(
                         serviceInfo: NsdServiceInfo,
                         errorCode: Int,
                     ) {
-                        Log.w(TAG, "Resolving ${serviceInfo.serviceName} failed with error $errorCode")
+                        Log.w(TAG, SecretRedaction.logMessage("Resolving ${serviceInfo.serviceName} failed with error $errorCode"))
                     }
 
                     override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                         if (serviceInfo.port > 0) {
                             publishDiscovered(serviceInfo.port, serviceInfo.serviceName)
                         } else {
-                            Log.w(TAG, "Resolved ${serviceInfo.serviceName} still has no port")
+                            Log.w(TAG, SecretRedaction.logMessage("Resolved ${serviceInfo.serviceName} still has no port"))
                         }
                     }
                 },
             )
         }.onFailure { error ->
-            Log.w(TAG, "Could not resolve the discovered ADB service", error)
+            Log.w(TAG, SecretRedaction.logMessage("Could not resolve the discovered ADB service", error))
         }
     }
 
@@ -269,7 +270,9 @@ class AdbConnectionManager(
             mutableState.value = AdbConnectionState.Pairing(pairingPort)
             val host =
                 runCatching { localAddressProvider() }
-                    .onFailure { error -> Log.w(TAG, "Could not read a LAN address; pairing over loopback", error) }
+                    .onFailure { error ->
+                        Log.w(TAG, SecretRedaction.logMessage("Could not read a LAN address; pairing over loopback", error))
+                    }
                     .getOrNull()
                     ?.takeIf(String::isNotBlank)
                     ?: LOOPBACK_HOST
@@ -366,7 +369,7 @@ class AdbConnectionManager(
             val result = runtimeWork.withLease(ADB_LEASE_TAG) { shellRunner.runShell("adb devices", timeoutSeconds = 10L) }
             result.output.takeIf { result.exitCode == 0 }
         } catch (error: java.io.IOException) {
-            Log.w(TAG, "Could not list ADB devices", error)
+            Log.w(TAG, SecretRedaction.logMessage("Could not list ADB devices", error))
             null
         }
 

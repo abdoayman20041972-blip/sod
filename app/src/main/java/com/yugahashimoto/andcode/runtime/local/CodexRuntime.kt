@@ -10,6 +10,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.QuestionRequest
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import kotlinx.coroutines.CancellationException
@@ -627,7 +628,7 @@ class CodexRuntime(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            Log.w(TAG, "Could not backfill Codex history before sending for $sessionId", error)
+            Log.w(TAG, SecretRedaction.logMessage("Could not backfill Codex history before sending for $sessionId", error))
         }
     }
 
@@ -660,7 +661,7 @@ class CodexRuntime(
             true
         }.getOrElse { error ->
             if (error is CancellationException) throw error
-            Log.w(TAG, "Codex rejected turn/interrupt for $sessionId (turn $turnId)", error)
+            Log.w(TAG, SecretRedaction.logMessage("Codex rejected turn/interrupt for $sessionId (turn $turnId)", error))
             false
         }
     }
@@ -742,7 +743,14 @@ class CodexRuntime(
     }
 
     fun stopAll() {
-        scope.launch { stopServer() }
+        // Fire-and-forget form for synchronous disconnect; the awaited
+        // form below is the strict one account switching uses.
+        scope.launch { runCatching { stopServer() } }
+    }
+
+    /** Stops the app-server and waits: account switches must not race it. */
+    suspend fun stopAllAwait() {
+        stopServer()
     }
 
     /**
@@ -762,9 +770,14 @@ class CodexRuntime(
 
     /** Assumes [serverLock] is already held - [ensureServer] calls this directly to avoid deadlocking on its own lock. */
     private fun stopServerLocked() {
-        server?.let { current ->
+        val current = server ?: return
+        run {
             current.readerJob.cancel()
-            if (current.process.isAlive) current.process.destroyForcibly()
+            // P0: destroyForcibly alone does not prove death. Verify
+            // !isAlive; if it survives, settle pending calls below and
+            // then throw, keeping [server] set so a retry can stop it
+            // and no new account launches beside it.
+            val deathFailure = runCatching { ensureProcessDead(current.process, "Codex") }.exceptionOrNull()
             // Unlike onServerEnded's crash path, a deliberate stop skips launchCodexReaderLoop's
             // onEnded entirely (see its own doc comment), so nothing else fails a call left
             // suspended in CodexJsonRpcClient.pending - without this, a coroutine awaiting a reply
@@ -776,6 +789,7 @@ class CodexRuntime(
             // or sign-in it cut short kept needsForeground true, and CodexKeepAliveService and its
             // notification stayed up until the process died.
             settleServerGone(messages.stopped)
+            if (deathFailure != null) throw deathFailure
         }
         server = null
     }
@@ -801,7 +815,10 @@ class CodexRuntime(
     private suspend fun ensureServerProcess(): ServerProcess =
         serverLock.withLock {
             val existing = server
-            if (existing != null && existing.process.isAlive) return existing
+            if (existing != null && existing.process.isAlive && existing.readerJob.isActive) return existing
+            // A survivor whose reader ended must be verified dead by the
+            // strict stop before a replacement launches beside it.
+            if (existing != null) stopServerLocked()
 
             val runtime = installedRuntimeProvider() ?: error(messages.runtimeMissing)
             require(CodexInstaller.isInstalledIn(runtime.rootfs)) { messages.notInstalled }
@@ -862,9 +879,17 @@ class CodexRuntime(
         // takes, needed because turn/start itself already returned before the actual work streamed
         // in via later notifications.
         settleServerGone(error)
-        scope.launch {
-            serverLock.withLock {
-                if (server?.process === process) server = null
+        // Reader EOF is not proof the process died: verify death, and
+        // only forget the server once it is dead. A survivor stays
+        // registered so the strict stop (account switch, or the next
+        // ensureServerProcess) retries instead of launching a new
+        // account's server beside it.
+        scope.launch(Dispatchers.IO) {
+            runCatching { ensureProcessDead(process, "Codex") }
+            if (!process.isAlive) {
+                serverLock.withLock {
+                    if (server?.process === process && !process.isAlive) server = null
+                }
             }
         }
     }

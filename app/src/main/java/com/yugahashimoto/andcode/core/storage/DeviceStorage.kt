@@ -27,13 +27,24 @@ object DeviceStorage {
      */
     const val GUEST_VOLUMES_ROOT = "/storage"
 
-    /** The host directories the sandbox may reach; null means "not granted, or not present". */
+    /** One user-picked scoped folder bound live at [guestPath] (`/mnt/<name>`). */
+    data class FolderMount(
+        val hostDir: File,
+        val guestPath: String,
+        val readOnly: Boolean = true,
+    )
+
+    /**
+     * The host directories the sandbox may reach. [sharedStorage]/[volumes] are the labelled
+     * all-files opt-in only; [folders] are the phase-7 scoped folders. Default: nothing.
+     */
     data class Mounts(
         val sharedStorage: File? = null,
         val volumes: File? = null,
+        val folders: List<FolderMount> = emptyList(),
     ) {
         val isEmpty: Boolean
-            get() = sharedStorage == null && volumes == null
+            get() = sharedStorage == null && volumes == null && folders.isEmpty()
 
         companion object {
             val None = Mounts()
@@ -70,6 +81,12 @@ object DeviceStorage {
                 add("-b")
                 add("${it.absolutePath}:$GUEST_SHARED_ROOT")
             }
+            // Scoped folders bind last, each at its own /mnt/<name>. PRoot has no read-only
+            // bind; read-only folders are guarded at the approval layer (see ScopedFolders).
+            mounts.folders.forEach { folder ->
+                add("-b")
+                add("${folder.hostDir.absolutePath}:${folder.guestPath}")
+            }
         }
 
     /** The guest roots to offer as browsable entries, ordered as they should be shown. */
@@ -77,6 +94,7 @@ object DeviceStorage {
         buildList {
             mounts.sharedStorage?.let { add(GUEST_SHARED_ROOT) }
             mounts.volumes?.let { add(GUEST_VOLUMES_ROOT) }
+            mounts.folders.forEach { add(it.guestPath) }
         }
 
     /** True when [path] names device storage rather than something inside the Linux rootfs. */
@@ -90,11 +108,12 @@ object DeviceStorage {
         mounts: Mounts,
         path: String,
     ): File? {
-        val root = guestRootOf(path) ?: return null
+        val root = guestRootOf(path, mounts) ?: return null
         val host =
             when (root) {
                 GUEST_SHARED_ROOT -> mounts.sharedStorage
-                else -> mounts.volumes
+                GUEST_VOLUMES_ROOT -> mounts.volumes
+                else -> mounts.folders.firstOrNull { it.guestPath == root }?.hostDir
             } ?: return null
         val relative = path.removePrefix(root).trim('/')
         val base = host.absoluteFile.normalize()
@@ -103,7 +122,19 @@ object DeviceStorage {
         return resolved.takeIf { it.path.startsWith(base.path + File.separator) }
     }
 
-    private fun guestRootOf(path: String): String? =
-        listOf(GUEST_SHARED_ROOT, GUEST_VOLUMES_ROOT)
-            .firstOrNull { path == it || path.startsWith("$it/") }
+    private fun guestRootOf(
+        path: String,
+        mounts: Mounts? = null,
+    ): String? {
+        // /mnt is reserved for scoped folders; with no mounts at hand any /mnt/<name> counts as
+        // device storage so it never falls through to a rootfs directory of the same name.
+        val folderRoots = mounts?.folders?.map { it.guestPath } ?: emptyList()
+        val roots = listOf(GUEST_SHARED_ROOT, GUEST_VOLUMES_ROOT) + folderRoots
+        roots.firstOrNull { path == it || path.startsWith("$it/") }?.let { return it }
+        if (mounts == null && path.startsWith("${ScopedFolder.GUEST_MNT_ROOT}/")) {
+            val name = path.removePrefix("${ScopedFolder.GUEST_MNT_ROOT}/").substringBefore('/')
+            if (name.isNotEmpty()) return "${ScopedFolder.GUEST_MNT_ROOT}/$name"
+        }
+        return null
+    }
 }

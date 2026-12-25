@@ -10,6 +10,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.QuestionRequest
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.core.util.pollWhileActive
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
@@ -66,11 +67,30 @@ class ClaudeCodeRuntime(
     private val events = MutableSharedFlow<OpenCodeEvent>(extraBufferCapacity = 256)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val messageStore = ClaudeMessageStore(File(runtimeDirectory, "claude-messages.json"), json)
-    internal var transcriptStore =
-        ClaudeTranscriptStore(
-            claudeHomeDir = File(runtimeDirectory, "$ACTIVE_ROOTFS/root/.claude"),
-            json = json,
-        )
+    private var transcriptStoreOverride: ClaudeTranscriptStore? = null
+
+    /**
+     * Bound to the account active *at access time*, never re-pointed by
+     * stopAll: disconnect runs before setActive during a switch, so a
+     * store captured then would keep reading the previous account's
+     * transcripts after the switch. Computing it per access makes the
+     * previous account unreachable once the new pick is recorded, and a
+     * malformed pick throws here instead of reading a substituted home.
+     * Tests may still assign an explicit store.
+     */
+    internal var transcriptStore: ClaudeTranscriptStore
+        get() =
+            transcriptStoreOverride ?: ClaudeTranscriptStore(
+                claudeHomeDir =
+                    File(
+                        runtimeDirectory,
+                        "$ACTIVE_ROOTFS/" + AgentPaths.activeRelative("claude-code", ".claude"),
+                    ),
+                json = json,
+            )
+        set(value) {
+            transcriptStoreOverride = value
+        }
     internal val permissionBridge =
         ClaudePermissionBridge(File(runtimeDirectory, ClaudePermissionBridge.HOST_DIR_NAME))
     private var bridgeWatchJob: Job? = null
@@ -165,7 +185,7 @@ class ClaudeCodeRuntime(
         val workspaceRoot = File(runtimeDirectory, "workspace")
         val project = directory.removePrefix("/workspace").trim('/')
         return listOfNotNull(
-            File(rootfs, "root/.claude"),
+            File(rootfs, AgentPaths.activeRelative("claude-code", ".claude")),
             File(if (project.isEmpty()) workspaceRoot else File(workspaceRoot, project), ".claude"),
         ).filter(File::isDirectory)
     }
@@ -186,7 +206,12 @@ class ClaudeCodeRuntime(
      * Claude Code's login inside the guest home. Its last-modified time identifies the credentials
      * a cached model list was fetched under, so a sign-in from the terminal also invalidates it.
      */
-    private val credentialsFile = File(runtimeDirectory, "$ACTIVE_ROOTFS/root/.claude/.credentials.json")
+    private val credentialsFile: File
+        get() =
+            File(
+                runtimeDirectory,
+                "$ACTIVE_ROOTFS/" + AgentPaths.activeRelative("claude-code", ".claude/.credentials.json"),
+            )
     private val modelCatalog =
         ClaudeModelCatalog(
             file = File(runtimeDirectory, "claude-models.json"),
@@ -423,17 +448,44 @@ class ClaudeCodeRuntime(
     /** Stops the process backing [sessionId]; the next send resumes the same Claude conversation. */
     @Synchronized
     fun stop(sessionId: String) {
-        unregisterSession(sessionId)?.let { session ->
+        // Verified death before forgetting: a survivor stays registered
+        // for a retry (and for stopAllAwait at account switch) instead
+        // of being forgotten alive under the previous account's HOME.
+        sessions[sessionId]?.let { session ->
             session.readerJob.cancel()
-            if (session.process.isAlive) session.process.destroyForcibly()
+            ensureProcessDead(session.process, "Claude Code")
+            unregisterSession(sessionId, onlyProcess = session.process)
         }
         messageStore.flush()
     }
 
     @Synchronized
     fun stopAll() {
-        sessions.keys.toList().forEach(::stop)
-        auth.cancel()
+        // Synchronous best-effort form; disconnectAwait uses the strict
+        // form. Deliberately no transcriptStore re-pointing here: it is
+        // bound to the active account at access time (see its getter),
+        // and stopAll runs before setActive during a switch.
+        runCatching { stopAllAwait() }
+    }
+
+    /**
+     * Strict stop for account switching: every Claude process must be
+     * verified dead (!isAlive), or this throws and the switch is
+     * rejected. Sessions whose process survives stay registered so a
+     * retry can stop them; none is silently forgotten while alive.
+     */
+    @Synchronized
+    fun stopAllAwait() {
+        val failures = mutableListOf<Throwable>()
+        sessions.entries.toList().forEach { (sessionId, session) ->
+            session.readerJob.cancel()
+            runCatching { ensureProcessDead(session.process, "Claude Code") }
+                .onSuccess { unregisterSession(sessionId) }
+                .onFailure { failures += it }
+        }
+        runCatching { auth.cancelAwait() }.onFailure { failures += it }
+        messageStore.flush()
+        failures.firstOrNull()?.let { throw it }
     }
 
     /**
@@ -528,6 +580,7 @@ class ClaudeCodeRuntime(
         // a change to any of them means the process has to be replaced rather than reused.
         if (existing != null &&
             existing.process.isAlive &&
+            existing.readerJob.isActive &&
             existing.permissionMode == permissionMode &&
             existing.directory == directory &&
             existing.model == model &&
@@ -594,7 +647,13 @@ class ClaudeCodeRuntime(
                     }.exceptionOrNull()
                         .takeUnless { it is CancellationException }
                 messageStore.flush()
-                unregisterSession(sessionId, onlyProcess = process)
+                // Reader EOF is not proof the process died: verify
+                // death, and only unregister once it is dead. A survivor
+                // stays registered so stopAllAwait (account switch)
+                // retries instead of forgetting it alive under the
+                // previous account's HOME.
+                runCatching { ensureProcessDead(process, "Claude Code") }
+                if (!process.isAlive) unregisterSession(sessionId, onlyProcess = process)
                 // stop() cancels this job; the abort path owns the state transitions, and an idle
                 // emitted here would announce the killed run as completed.
                 if (!isActive) return@launch
@@ -1028,7 +1087,7 @@ class ClaudeCodeRuntime(
                     }
                     .start()
             }.onFailure { error ->
-                Log.w(TAG, "Could not start Claude Code to list models", error)
+                Log.w(TAG, SecretRedaction.logMessage("Could not start Claude Code to list models", error))
             }.getOrNull() ?: return null
 
         var timedOut = false
@@ -1050,7 +1109,7 @@ class ClaudeCodeRuntime(
                     flush()
                 }
             }.onFailure { error ->
-                Log.w(TAG, "Could not send initialize request to Claude Code", error)
+                Log.w(TAG, SecretRedaction.logMessage("Could not send initialize request to Claude Code", error))
                 return null
             }
             val reader = process.inputStream.bufferedReader()
@@ -1087,13 +1146,13 @@ class ClaudeCodeRuntime(
                 val note = outcome.note
                 when {
                     note == null -> Unit
-                    timedOut -> Log.w(TAG, "Timed out after ${MODEL_LIST_TIMEOUT_MILLIS}ms: $note")
-                    else -> Log.w(TAG, note)
+                    timedOut -> Log.w(TAG, SecretRedaction.logMessage("Timed out after ${MODEL_LIST_TIMEOUT_MILLIS}ms: $note"))
+                    else -> Log.w(TAG, SecretRedaction.logMessage(note))
                 }
                 outcome.models
             }
             is ClaudeModelListExchange.Outcome.Failed -> {
-                Log.w(TAG, "Claude Code model list failed: ${outcome.reason}")
+                Log.w(TAG, SecretRedaction.logMessage("Claude Code model list failed: ${outcome.reason}"))
                 null
             }
             ClaudeModelListExchange.Outcome.Ended -> {

@@ -21,6 +21,7 @@ import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.diagnostics.StallDiagnosis
 import com.yugahashimoto.andcode.core.diagnostics.explain
 import com.yugahashimoto.andcode.core.security.ApprovalPolicy
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.feature.room.RoomDeepLink
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 
@@ -56,13 +57,20 @@ class RuntimeNotificationHelper(private val context: Context) {
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(
                     context.getString(R.string.notification_approval_title) + " · " +
-                        (chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat)),
+                        SecretRedaction.redact(
+                            chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat),
+                        ),
                 )
-                .setContentText(request.permission)
+                .setContentText(ApprovalPolicy.displayText(request.permission))
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
                         buildString {
-                            append(chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat))
+                            append(
+                                SecretRedaction.redact(
+                                    chatTitle?.takeIf(String::isNotBlank)
+                                        ?: context.getString(R.string.new_chat),
+                                ),
+                            )
                             append('\n')
                             append(ApprovalPolicy.displayText(request.permission))
                             if (request.patterns.isNotEmpty()) {
@@ -101,19 +109,28 @@ class RuntimeNotificationHelper(private val context: Context) {
                         EXTRA_RUNTIME_ID to runtimeId,
                     ),
             )
-        val prompt = request.questions.firstOrNull()?.question?.takeIf(String::isNotBlank)
+        val prompt =
+            request.questions.firstOrNull()?.question?.takeIf(String::isNotBlank)
+                ?.let(SecretRedaction::redact)
         val notification =
             NotificationCompat.Builder(context, CHANNEL_APPROVALS)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(
                     context.getString(R.string.notification_question_title) + " · " +
-                        (chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat)),
+                        SecretRedaction.redact(
+                            chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat),
+                        ),
                 )
                 .setContentText(prompt ?: context.getString(R.string.notification_question_body))
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
                         buildString {
-                            append(chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat))
+                            append(
+                                SecretRedaction.redact(
+                                    chatTitle?.takeIf(String::isNotBlank)
+                                        ?: context.getString(R.string.new_chat),
+                                ),
+                            )
                             if (prompt != null) {
                                 append('\n')
                                 append(prompt)
@@ -153,7 +170,9 @@ class RuntimeNotificationHelper(private val context: Context) {
                 .setContentText(
                     context.getString(
                         R.string.notification_complete_body,
-                        chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat),
+                        SecretRedaction.redact(
+                            chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat),
+                        ),
                     ),
                 )
                 .setContentIntent(intent)
@@ -183,7 +202,7 @@ class RuntimeNotificationHelper(private val context: Context) {
             NotificationCompat.Builder(context, CHANNEL_STATUS)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(R.string.notification_error_title))
-                .setContentText(message ?: context.getString(R.string.notification_error_body))
+                .setContentText(message?.let(SecretRedaction::redact) ?: context.getString(R.string.notification_error_body))
                 .setContentIntent(intent)
                 .setAutoCancel(true)
                 .build()
@@ -213,10 +232,20 @@ class RuntimeNotificationHelper(private val context: Context) {
             NotificationCompat.Builder(context, CHANNEL_STATUS)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(R.string.notification_schedule_not_started_title))
-                .setContentText(context.getString(R.string.notification_schedule_not_started_body, scheduleName, reason))
+                .setContentText(
+                    context.getString(
+                        R.string.notification_schedule_not_started_body,
+                        SecretRedaction.redact(scheduleName),
+                        SecretRedaction.redact(reason),
+                    ),
+                )
                 // Every miss carries the same title, so the schedule has to be named in the
                 // expanded text too or two of them are indistinguishable in the shade.
-                .setStyle(NotificationCompat.BigTextStyle().bigText("$scheduleName\n$reason"))
+                .setStyle(
+                    NotificationCompat.BigTextStyle().bigText(
+                        "${SecretRedaction.redact(scheduleName)}\n${SecretRedaction.redact(reason)}",
+                    ),
+                )
                 .setContentIntent(intent)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -245,8 +274,9 @@ class RuntimeNotificationHelper(private val context: Context) {
                         EXTRA_RUNTIME_ID to runtimeId,
                     ),
             )
-        val reason = diagnosis.explain(context)
-        val title = chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat)
+        val reason = SecretRedaction.redact(diagnosis.explain(context))
+        val title =
+            SecretRedaction.redact(chatTitle?.takeIf(String::isNotBlank) ?: context.getString(R.string.new_chat))
         val notification =
             NotificationCompat.Builder(context, CHANNEL_STATUS)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -392,7 +422,8 @@ class RuntimeNotificationHelper(private val context: Context) {
      * Phase 5d: a room member is waiting on the owner's approval card. Tapping
      * opens that room (deep link), where the once-only card decides — the
      * notification itself carries no approve/reject action, so nothing is
-     * decided from the shade. [description] is already secret-redacted.
+     * decided from the shade. [description] is re-scrubbed here (phase 6) even
+     * though the broker already redacted it.
      */
     fun notifyRoomApproval(
         approvalId: String,
@@ -404,9 +435,9 @@ class RuntimeNotificationHelper(private val context: Context) {
         val notification =
             NotificationCompat.Builder(context, CHANNEL_APPROVALS)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(context.getString(R.string.sod_room_approval_title, memberSlug))
-                .setContentText(description)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(description))
+                .setContentTitle(context.getString(R.string.sod_room_approval_title, SecretRedaction.redact(memberSlug)))
+                .setContentText(SecretRedaction.redact(description))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(SecretRedaction.redact(description)))
                 .setContentIntent(roomPendingIntent(roomId, "room-approval:$approvalId"))
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

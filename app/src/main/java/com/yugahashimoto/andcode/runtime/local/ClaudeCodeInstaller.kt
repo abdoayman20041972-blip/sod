@@ -364,7 +364,7 @@ object ClaudeCodeInstaller {
                 )
                 .apply {
                     environment().clear()
-                    environment().putAll(localRuntimeEnvironment(suite.environment(), prootTmp))
+                    environment().putAll(localRuntimeEnvironment(suite.environment(), prootTmp, toolId = "claude-code"))
                 }
                 .start()
         if (!process.waitFor(timeoutMinutes, TimeUnit.MINUTES)) {

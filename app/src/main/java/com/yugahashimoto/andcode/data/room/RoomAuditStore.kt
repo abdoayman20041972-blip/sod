@@ -18,6 +18,7 @@ import java.util.UUID
 class RoomAuditStore(
     private val dao: RoomDao,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val knownSecrets: () -> Collection<String> = { emptyList() },
 ) {
     @Suppress("LongParameterList") // One structured audit event; see class doc.
     suspend fun append(
@@ -39,13 +40,13 @@ class RoomAuditStore(
                 type = type,
                 actorKind = actorKind,
                 memberId = memberId,
-                memberSlug = memberSlug?.let(SecretRedaction::redact),
+                memberSlug = memberSlug?.let { SecretRedaction.redact(it, knownSecrets()) },
                 toolId = toolId,
                 decision = decision,
                 riskClass = riskClass,
                 redactionCount = redaction?.totalCount ?: 0,
                 redactionKinds = redaction?.kindsSummary().orEmpty(),
-                detail = SecretRedaction.redact(detail).take(MAX_DETAIL_CHARS),
+                detail = SecretRedaction.redact(detail, knownSecrets()).take(MAX_DETAIL_CHARS),
                 createdAtMillis = clock(),
             )
         dao.insertAuditEvent(event)

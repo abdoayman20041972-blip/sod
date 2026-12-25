@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.yugahashimoto.andcode.AndCodeApplication
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -70,7 +71,7 @@ class PermissionActionReceiver : BroadcastReceiver() {
                         }
                     }
                     .onFailure { error ->
-                        Log.w(TAG, "Failed to answer permission $permissionId", error)
+                        Log.w(TAG, SecretRedaction.logMessage("Failed to answer permission $permissionId", error))
                     }
             } finally {
                 runCatching { pending.finish() }
@@ -83,7 +84,7 @@ class PermissionActionReceiver : BroadcastReceiver() {
         private const val RESPONSE_TIMEOUT_MS = 8_000L
         private val handler =
             CoroutineExceptionHandler { _, error ->
-                Log.e(TAG, "Unhandled permission response failure", error)
+                Log.e(TAG, SecretRedaction.logMessage("Unhandled permission response failure", error))
             }
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + handler)
     }

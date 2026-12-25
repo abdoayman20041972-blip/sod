@@ -34,14 +34,14 @@ class LocalProviderCredentialStoreTest {
         val payload = Json.parseToJsonElement(authFile.readText()).jsonObject
         assertEquals("api", payload["openai"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         assertEquals("sk-123", payload["openai"]!!.jsonObject["key"]!!.jsonPrimitive.content)
-        assertEquals(File(rootfs, "root/.local/share/opencode/auth.json").absolutePath, authFile.absolutePath)
+        assertEquals(File(rootfs, "root/agents/opencode/default/.local/share/opencode/auth.json").absolutePath, authFile.absolutePath)
     }
 
     @Test
     fun `sync preserves unmanaged OAuth and API entries`() {
         val rootfs = temp.newFolder("preserve-rootfs")
         val authFile =
-            File(rootfs, "root/.local/share/opencode/auth.json").apply {
+            File(rootfs, "root/agents/opencode/default/.local/share/opencode/auth.json").apply {
                 parentFile.mkdirs()
                 writeText(
                     """
@@ -67,7 +67,7 @@ class LocalProviderCredentialStoreTest {
     fun `cleared managed credential is removed without deleting unmanaged entries`() {
         val rootfs = temp.newFolder("clear-rootfs")
         val authFile =
-            File(rootfs, "root/.local/share/opencode/auth.json").apply {
+            File(rootfs, "root/agents/opencode/default/.local/share/opencode/auth.json").apply {
                 parentFile.mkdirs()
                 writeText(
                     """
@@ -104,7 +104,7 @@ class LocalProviderCredentialStoreTest {
     fun `unmanage provider preserves encrypted key but stops runtime overwrite`() {
         val rootfs = temp.newFolder("oauth-rootfs")
         val authFile =
-            File(rootfs, "root/.local/share/opencode/auth.json").apply {
+            File(rootfs, "root/agents/opencode/default/.local/share/opencode/auth.json").apply {
                 parentFile.mkdirs()
                 writeText("""{"openai":{"type":"oauth","access":"oauth-token"}}""")
             }
@@ -152,7 +152,7 @@ class LocalProviderCredentialStoreTest {
     fun `malformed existing auth file is preserved and sync fails`() {
         val rootfs = temp.newFolder("malformed-rootfs")
         val authFile =
-            File(rootfs, "root/.local/share/opencode/auth.json").apply {
+            File(rootfs, "root/agents/opencode/default/.local/share/opencode/auth.json").apply {
                 parentFile.mkdirs()
                 writeText("not-json")
             }

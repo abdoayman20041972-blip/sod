@@ -8,6 +8,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -62,7 +63,7 @@ class SpeechRecognizerManager(private val context: Context) {
                     rec.cancel()
                     rec.destroy()
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to clean up previous recognizer", e)
+                    Log.w(TAG, SecretRedaction.logMessage("Failed to clean up previous recognizer", e))
                 }
                 recognizer = null
             }
@@ -193,7 +194,7 @@ class SpeechRecognizerManager(private val context: Context) {
                             newRecognizer.cancel()
                             newRecognizer.destroy()
                         } catch (e: Exception) {
-                            Log.w(TAG, "Failed to destroy recognizer", e)
+                            Log.w(TAG, SecretRedaction.logMessage("Failed to destroy recognizer", e))
                         }
                         if (recognizer == newRecognizer) {
                             recognizer = null
@@ -223,7 +224,7 @@ class SpeechRecognizerManager(private val context: Context) {
         try {
             recognizer?.destroy()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to destroy recognizer", e)
+            Log.w(TAG, SecretRedaction.logMessage("Failed to destroy recognizer", e))
         }
         recognizer = null
     }

@@ -117,10 +117,9 @@ object AntigravitySandboxLauncher {
         tmp: File,
         githubToken: String? = null,
     ): Map<String, String> =
-        localRuntimeEnvironment(runtime.commandSuite.environment(), tmp) +
+        localRuntimeEnvironment(runtime.commandSuite.environment(), tmp, toolId = "antigravity") +
             mapOf(
                 "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin",
-                "HOME" to "/root",
                 "TERM" to "xterm-256color",
                 "AGY_CLI_DISABLE_AUTO_UPDATE" to "1",
                 "AGY_CLI_HIDE_ACCOUNT_INFO" to "1",

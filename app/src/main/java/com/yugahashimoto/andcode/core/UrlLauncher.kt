@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import java.util.Locale
 
 /**
@@ -67,7 +68,7 @@ object UrlLauncher {
             context.startActivity(intent)
             true
         }.onFailure { error ->
-            Log.w(TAG, "Unable to open URL", error)
+            Log.w(TAG, SecretRedaction.logMessage("Unable to open URL", error))
         }.getOrDefault(false)
     }
 }

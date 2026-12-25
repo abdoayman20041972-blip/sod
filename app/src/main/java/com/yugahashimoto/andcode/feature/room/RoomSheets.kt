@@ -268,6 +268,11 @@ internal fun RoomAuditSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = stringResource(R.string.sod_room_redaction_limit),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -447,6 +452,7 @@ private fun auditTypeLabel(type: RoomAuditType): Int =
         RoomAuditType.MEMBER_ADDED -> R.string.sod_room_audit_type_member_added
         RoomAuditType.MEMBER_UPDATED -> R.string.sod_room_audit_type_member_updated
         RoomAuditType.MEMBER_DELETED -> R.string.sod_room_audit_type_member_deleted
+        RoomAuditType.ACCOUNT_SWITCHED -> R.string.sod_room_audit_type_account_switched
         RoomAuditType.MESSAGE_SUBMITTED -> R.string.sod_room_audit_type_message_submitted
         RoomAuditType.TURN_DELIVERED -> R.string.sod_room_audit_type_turn_delivered
         RoomAuditType.RUN_STOPPED -> R.string.sod_room_audit_type_run_stopped

@@ -151,7 +151,7 @@ class CodexInstallerTest {
         CodexInstaller.INSTALLED_BINARIES.forEach { name ->
             File(rootfs, "usr/local/bin/$name").apply { parentFile?.mkdirs() }.writeText("binary")
         }
-        val auth = File(rootfs, "root/.codex/auth.json").apply { parentFile?.mkdirs() }
+        val auth = File(rootfs, "root/agents/codex/default/.codex/auth.json").apply { parentFile?.mkdirs() }
         auth.writeText("{}")
 
         CodexInstaller.uninstallFrom(rootfs)

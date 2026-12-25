@@ -138,6 +138,8 @@
     <string name="sod_room_profile_name_hint">e.g. My main account</string>
     <string name="sod_room_profile_reuse_note">Saved profiles can be reused in any room. Editing the name or source label updates the shared profile everywhere it is used. No token or key is ever stored in a profile.</string>
     <string name="sod_room_profile_not_isolated">Not isolated yet: current sign-in slot</string>
+    <string name="sod_room_profile_isolated">Isolated account home: this profile has its own sign-in folder. Switching accounts is manual only.</string>
+    <string name="sod_room_isolation_limit">Honest limit: isolation is partial, not a security boundary. All tools run under the app\'s single Android UID, so a process that knows another account\'s path could still read it. Deliberate access needs your approval.</string>
     <string name="sod_room_profile_manual_no_signin">No sign-in inside the app</string>
     <string name="sod_room_profile_current_conflict">Warning: %1$d other saved profile(s) for this tool point at the same current sign-in slot, so they are the same login and the same quota despite different names. You can still continue.</string>
     <string name="sod_room_profile_shared_users">This profile is already used by %1$d other member(s); they share the same account and quota.</string>
@@ -189,6 +191,7 @@
     <string name="sod_room_audit_type_member_added">Member added</string>
     <string name="sod_room_audit_type_member_updated">Member updated</string>
     <string name="sod_room_audit_type_member_deleted">Member deleted</string>
+    <string name="sod_room_audit_type_account_switched">অ্যাকাউন্ট বদলানো হয়েছে</string>
     <string name="sod_room_audit_type_message_submitted">Message submitted</string>
     <string name="sod_room_audit_type_turn_delivered">Turn delivered</string>
     <string name="sod_room_audit_type_run_stopped">Run stopped</string>
@@ -213,4 +216,5 @@
     <string name="sod_room_manual_packet_hide">Hide packet</string>
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
+    <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
 </resources>

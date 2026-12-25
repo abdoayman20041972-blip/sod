@@ -13,14 +13,24 @@ import java.util.UUID
  * persists or crosses to another member even if a caller forgot to scrub.
  * A scrubbed message/task/member/room also lands a REDACTION_APPLIED audit
  * event (count and kinds only). Seq allocation is per room and monotonic.
+ *
+ * Phase 6: [knownSecrets] supplies, at check time only, literal values the app
+ * already holds elsewhere (GitHub token, provider/TTS keys from encrypted
+ * settings) so they are scrubbed wherever they appear, in any shape. The room
+ * stores none of them; the provider is read per write and nothing is retained.
  */
 @Suppress("TooManyFunctions") // Thin facade over the DAO areas; audit lives in [RoomAuditStore].
 class RoomRepository(
     private val dao: RoomDao,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val knownSecrets: () -> Collection<String> = { emptyList() },
 ) {
     /** Append-only audit trail and approval-record reads (5f). */
-    val audit: RoomAuditStore = RoomAuditStore(dao, clock)
+    val audit: RoomAuditStore = RoomAuditStore(dao, clock, knownSecrets)
+
+    private fun report(text: String) = SecretRedaction.redactWithReport(text, knownSecrets())
+
+    private fun scrub(text: String): String = SecretRedaction.redact(text, knownSecrets())
 
     fun observeRooms(): Flow<List<RoomEntity>> = dao.observeRooms()
 
@@ -50,8 +60,8 @@ class RoomRepository(
     ) = dao.clearOtherLeaders(roomId, exceptMemberId)
 
     suspend fun upsertRoom(room: RoomEntity) {
-        val title = SecretRedaction.redactWithReport(room.title)
-        val summary = SecretRedaction.redactWithReport(room.summary)
+        val title = report(room.title)
+        val summary = report(room.summary)
         dao.upsertRoom(room.copy(title = title.text, summary = summary.text))
         recordRedaction(room.id, "SYSTEM", null, null, "room", title, summary)
     }
@@ -59,15 +69,15 @@ class RoomRepository(
     suspend fun upsertAccountProfile(profile: AccountProfileEntity) {
         dao.upsertAccountProfile(
             profile.copy(
-                displayName = SecretRedaction.redact(profile.displayName),
-                sourceLabel = SecretRedaction.redact(profile.sourceLabel),
+                displayName = scrub(profile.displayName),
+                sourceLabel = scrub(profile.sourceLabel),
             ),
         )
     }
 
     suspend fun upsertMember(member: MemberEntity) {
-        val name = SecretRedaction.redactWithReport(member.displayName)
-        val role = SecretRedaction.redactWithReport(member.role)
+        val name = report(member.displayName)
+        val role = report(member.role)
         dao.upsertMember(member.copy(displayName = name.text, role = role.text))
         recordRedaction(member.roomId, "SYSTEM", member.id, member.mentionSlug, "member", name, role)
     }
@@ -79,7 +89,7 @@ class RoomRepository(
         text: String,
         handoffDepth: Int = 0,
     ): RoomMessageEntity {
-        val report = SecretRedaction.redactWithReport(text)
+        val report = report(text)
         val message =
             RoomMessageEntity(
                 id = UUID.randomUUID().toString(),
@@ -126,7 +136,7 @@ class RoomRepository(
         handoffDepth: Int,
         createdAtMillis: Long,
     ) {
-        val report = SecretRedaction.redactWithReport(text)
+        val report = report(text)
         dao.insertMessage(
             RoomMessageEntity(
                 id = UUID.randomUUID().toString(),
@@ -155,7 +165,7 @@ class RoomRepository(
 
     suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) {
         dao.upsertApprovalRecord(
-            record.copy(description = SecretRedaction.redact(record.description)),
+            record.copy(description = scrub(record.description)),
         )
     }
 
@@ -164,9 +174,9 @@ class RoomRepository(
     fun observeTasks(roomId: String): Flow<List<TaskEntity>> = dao.observeTasks(roomId)
 
     suspend fun upsertTask(task: TaskEntity) {
-        val title = SecretRedaction.redactWithReport(task.title)
-        val brief = SecretRedaction.redactWithReport(task.brief)
-        val result = SecretRedaction.redactWithReport(task.resultSummary)
+        val title = report(task.title)
+        val brief = report(task.brief)
+        val result = report(task.resultSummary)
         dao.upsertTask(
             task.copy(title = title.text, brief = brief.text, resultSummary = result.text),
         )

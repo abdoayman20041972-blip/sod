@@ -94,7 +94,7 @@ object LocalTerminalLauncher {
         runtime: LocalRuntimeInstaller.InstalledRuntime,
         prootTmp: File,
     ): Map<String, String> =
-        localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp) +
+        localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp, toolId = "shell") +
             mapOf(
                 "TERM" to "xterm-256color",
                 "COLORTERM" to "truecolor",

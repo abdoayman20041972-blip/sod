@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.runtime.local
 import android.util.Log
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodePart
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
@@ -43,7 +44,7 @@ internal class AntigravityMessageStore(
                                 message.withBoundedToolOutput().also { if (it !== message) dirty = true }
                             }.toMutableList()
                 }
-            }.onFailure { Log.w(TAG, "Could not read the Antigravity history", it) }
+            }.onFailure { Log.w(TAG, SecretRedaction.logMessage("Could not read the Antigravity history", it)) }
                 .isSuccess
         // Shrink the file now rather than at the next turn boundary: someone who only reads their
         // history would otherwise decode the full oversized file on every launch. Only a history
@@ -120,7 +121,7 @@ internal class AntigravityMessageStore(
                 error("Could not replace ${file.name}")
             }
             dirty = false
-        }.onFailure { Log.w(TAG, "Could not write the Antigravity history", it) }
+        }.onFailure { Log.w(TAG, SecretRedaction.logMessage("Could not write the Antigravity history", it)) }
     }
 
     private companion object {

@@ -164,4 +164,17 @@ class SessionHandoffTest {
 
         assertEquals("Also keep $marker in my prompt", stripHandoffContext(prompt))
     }
+
+    @Test
+    fun `handoff context redacts secrets and frames transcript as untrusted`() {
+        val messages =
+            listOf(
+                userMessage("my key is hf_ABCDEFGHIJKLMNOPQRSTUV please use it"),
+                assistantMessage("postgres://alice:hunter2pass@db.example.com/app"),
+            )
+        val context = buildHandoffContext(messages, sourceLabel = "Codex hf_ABCDEFGHIJKLMNOPQRSTUV")
+        assertFalse(context.contains("hf_ABCDEFGHIJKLMNOPQRSTUV"))
+        assertFalse(context.contains("hunter2pass"))
+        assertTrue(context.contains("untrusted prior context"))
+    }
 }

@@ -10,6 +10,7 @@ import android.service.voice.VoiceInteractionSession
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.yugahashimoto.andcode.AndCodeApplication
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelCatalog
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelLanguage
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordService
@@ -85,7 +86,7 @@ class AndCodeVoiceInteractionService : VoiceInteractionService() {
                 VoiceInteractionSession.SHOW_WITH_ASSIST,
             )
         }.onFailure {
-            Log.e(TAG, "Unable to show assistant", it)
+            Log.e(TAG, SecretRedaction.logMessage("Unable to show assistant", it))
             requestId?.let(WakeWordService::resumeAfterSession)
         }
     }

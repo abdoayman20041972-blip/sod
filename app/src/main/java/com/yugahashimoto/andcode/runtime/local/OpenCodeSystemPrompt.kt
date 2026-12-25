@@ -15,7 +15,8 @@ import java.nio.file.StandardOpenOption
  * blurb at `and-code-context.md`: that one is a file the user may take over and edit, which
  * [installAndCodeAgentContext] then stops managing, while this one is rewritten on every switch.
  */
-internal const val OPENCODE_SYSTEM_PROMPT_PATH = "root/.config/opencode/and-code-system-prompt.md"
+internal val OPENCODE_SYSTEM_PROMPT_PATH: String
+    get() = AgentPaths.activeRelative("opencode", ".config/opencode/and-code-system-prompt.md")
 
 /**
  * Puts the selected system-prompt preset where OpenCode will read it.
