@@ -97,14 +97,16 @@ The workflow retains the latest 100 non-draft, non-prerelease GitHub releases.
 The self-hosted repository above only republishes the GitHub-signed APK; it does
 not put AndCode in the official F-Droid catalog (browsable by category, e.g.
 "AI Chat"). That requires F-Droid's own build server to compile the app from
-source, which does not accept Firebase/Google Play services.
+source, which does not accept proprietary analytics or crash-reporting SDKs.
 
 The `app` module has a `distribution` flavor dimension for this:
 
-- `github` — current behavior, includes Firebase Analytics/Crashlytics.
-- `fdroid` — no Firebase code at all (`app/src/fdroid/.../diagnostics/`
-  provides no-op `AnalyticsReporter`/`CrashReporter` in place of
-  `app/src/github/.../diagnostics/`, which keeps the Firebase-backed ones).
+- `github` — distributed via GitHub Releases (and the self-hosted F-Droid repo).
+- `fdroid` — built from source by F-Droid's build server.
+
+No flavor includes an analytics or crash-reporting SDK: every flavor's
+`AnalyticsReporter`/`CrashReporter` (`app/src/<flavor>/.../diagnostics/`) is a
+no-op, so no flavor needs a services config file or a skip flag to build.
 
 Build it locally with:
 
@@ -119,16 +121,18 @@ bash scripts/build_android_runtime_native_debs.sh --setup --output-dir build/ter
 `andcode.sourceNativeLibs=true` makes the asset step extract the `.deb` files under
 `build/termux-debs` instead of downloading the pinned mirror packages; without it the build
 uses the mirror path (which is what normal CI and day-to-day `assembleGithubDebug` do, so no
-NDK is needed). `Pandcode.fdroidBuild=true` additionally skips applying the
-`com.google.gms.google-services` / `com.google.firebase.crashlytics` Gradle plugins outright
-(they process `google-services.json` project-wide regardless of flavor, so leaving them
-applied would still embed inert Google project identifiers in the fdroid build).
+NDK is needed). The `-Pandcode.fdroidBuild=true` property in the command above (and the
+`-Pandcode.noFirebase=true` property some workflows still pass) is a legacy no-op: it used to
+skip the analytics/crash-reporting Gradle plugins, which no longer exist in the build, and
+Gradle simply ignores the unused property.
 
 Submitting to the official catalog means opening a merge request against
 [fdroiddata](https://gitlab.com/fdroid/fdroiddata). This has been done:
 [!48005](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/48005). The
 metadata below is a snapshot of the branch at the time of writing (v1.2.28);
-the live copy is the MR itself.
+the live copy is the MR itself. The snapshot predates the removal of the
+analytics/crash-reporting SDKs, so its `prebuild` sed lines and the
+`andcode.fdroidBuild` gradleprop are no longer needed for current source.
 
 ```yaml
 AntiFeatures:
@@ -205,8 +209,8 @@ officially-published binary and diff it against what it builds from source,
 as a supply-chain check.
 
 The `Binaries:` URL points at a `-fdroid-release.apk` asset, not the plain
-`-release.apk` one — the latter is the `github` flavor (Firebase included)
-and will never byte-diff-match a `fdroid` flavor build. The Release workflow
+`-release.apk` one — the latter is the `github` flavor, a different flavor
+build that will never byte-diff-match a `fdroid` flavor build. The Release workflow
 (`.github/workflows/release.yml`) compiles the native runtime payload from the
 pinned Termux recipes and then runs
 `./gradlew -Pandcode.fdroidBuild=true -Pandcode.sourceNativeLibs=true :app:assembleFdroidRelease`

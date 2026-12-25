@@ -3,9 +3,9 @@ package com.yugahashimoto.andcode.core.diagnostics
 import android.content.Context
 
 /**
- * No-op stand-in for the `github` flavor's Firebase Analytics reporter.
+ * No-op analytics reporter.
  *
- * Sōd's `standard` flavor excludes Firebase entirely, so it collects no usage
+ * Sōd ships no analytics SDK in any flavor, so the `standard` flavor collects no usage
  * analytics at all rather than sending them anywhere else.
  */
 object AnalyticsReporter {

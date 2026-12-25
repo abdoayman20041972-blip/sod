@@ -8,28 +8,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
     id("androidx.baselineprofile")
-    id("com.google.gms.google-services") apply false
-    id("com.google.firebase.crashlytics") apply false
 }
 
-// The fdroid flavor's dependencies already exclude Firebase (see the "githubImplementation"
-// entries below), but the google-services/crashlytics Gradle plugins process google-services.json
-// project-wide regardless of flavor, so they must be skipped outright rather than merely left off
-// a flavor's classpath. F-Droid's own build server builds with -Pandcode.fdroidBuild=true (see the
-// `gradleprops` field this project's future fdroiddata metadata will declare) to produce a build
-// with no Firebase/Google Play services code at all.
-val isFdroidBuild = providers.gradleProperty("andcode.fdroidBuild").orNull.toBoolean()
-
-// The Sōd `standard`/`full` flavors ship no Firebase code (no-op reporters, like `fdroid`), and
-// google-services.json still names the upstream package, so their builds skip the Firebase
-// plugins outright with -Pandcode.noFirebase=true instead of merely leaving Firebase off the
-// flavor classpath.
-val skipFirebasePlugins =
-    isFdroidBuild || providers.gradleProperty("andcode.noFirebase").orNull.toBoolean()
-if (!skipFirebasePlugins) {
-    apply(plugin = "com.google.gms.google-services")
-    apply(plugin = "com.google.firebase.crashlytics")
-}
+// No flavor ships analytics or crash-reporting SDKs: every flavor's AnalyticsReporter and
+// CrashReporter are no-ops, so no build needs a skip flag or a services config file. Legacy
+// -P properties that older workflows still pass are accepted by Gradle and simply unused.
 
 // When set, the native runtime payload (proot, libtalloc, libandroid-shmem) is built from
 // source by scripts/build_android_runtime_native_debs.sh before Gradle runs, and this build
@@ -183,13 +166,11 @@ android {
     flavorDimensions += "distribution"
     productFlavors {
         // Distributed via GitHub Releases (and the self-hosted F-Droid repo built from those
-        // release APKs). Includes Firebase Analytics/Crashlytics.
+        // release APKs).
         create("github") {
             dimension = "distribution"
         }
         // Built from source by F-Droid's own build server for the official F-Droid catalog.
-        // Firebase is excluded entirely; see the isFdroidBuild guard above and the
-        // "githubImplementation" dependencies below.
         create("fdroid") {
             dimension = "distribution"
         }
@@ -206,8 +187,7 @@ android {
         // Sōd's default distributed build: like `play` it strips the Accessibility and
         // Notification Listener services and all-files access (app/src/standard/AndroidManifest.xml),
         // so sideloading it does not trip Play Protect's restricted-services block, but without
-        // Play's other constraints (targetSdk stays at the default). No Firebase code; build with
-        // -Pandcode.noFirebase=true.
+        // Play's other constraints (targetSdk stays at the default).
         create("standard") {
             dimension = "distribution"
             isDefault = true
@@ -218,7 +198,6 @@ android {
         // Accessibility and Notification Listener services and all-files access exactly as
         // upstream declares them. Play Protect may block sideloading it for declaring those
         // services. The applicationId suffix lets it coexist with `standard` on one device.
-        // No Firebase code; build with -Pandcode.noFirebase=true.
         create("full") {
             dimension = "distribution"
             applicationIdSuffix = ".full"
@@ -359,17 +338,6 @@ dependencies {
     // Core Android
     implementation("androidx.core:core-ktx:1.15.0")
 
-    // Firebase (github flavor only - the fdroid flavor ships with no Firebase/Google Play
-    // services code so it can be built from source by F-Droid's own build server).
-    // 34.17.0 pulls Play Services Measurement compiled with Kotlin 2.2 metadata, while this
-    // project is currently on Kotlin 2.0/KSP 2.0. Keep the Firebase stack on the compatible
-    // 33.6 line until the Android build toolchain is upgraded together.
-    "githubImplementation"(platform("com.google.firebase:firebase-bom:33.6.0"))
-    "githubImplementation"("com.google.firebase:firebase-analytics")
-    "githubImplementation"("com.google.firebase:firebase-crashlytics")
-    "playImplementation"(platform("com.google.firebase:firebase-bom:33.6.0"))
-    "playImplementation"("com.google.firebase:firebase-analytics")
-    "playImplementation"("com.google.firebase:firebase-crashlytics")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
