@@ -28,6 +28,10 @@ interface AccountProfilesDao {
 
     @Query("SELECT * FROM account_profiles WHERE id = :profileId")
     suspend fun accountProfile(profileId: String): AccountProfileEntity?
+
+    /** Every saved profile; Phase 10 usage attribution resolves each member's own. */
+    @Query("SELECT * FROM account_profiles ORDER BY displayName ASC")
+    suspend fun accountProfiles(): List<AccountProfileEntity>
 }
 
 /** Room members themselves. */

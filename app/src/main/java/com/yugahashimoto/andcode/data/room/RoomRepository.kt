@@ -123,6 +123,8 @@ class RoomRepository(
 
     suspend fun accountProfile(profileId: String): AccountProfileEntity? = dao.accountProfile(profileId)
 
+    suspend fun accountProfiles(): List<AccountProfileEntity> = dao.accountProfiles()
+
     /**
      * Stores a message with the seq the engine allocated, so the persisted transcript and the
      * engine's in-memory seq (and every member's delta cursor) stay the same numbering.

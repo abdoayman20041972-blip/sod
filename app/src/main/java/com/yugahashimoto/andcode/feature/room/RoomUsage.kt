@@ -19,6 +19,9 @@ import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
  */
 data class MemberUsage(
     val memberId: String,
+    /** Phase 10: the account/tool this usage belongs to; quota is only ever this account's. */
+    val accountProfileId: String? = null,
+    val toolId: String? = null,
     val turns: Int,
     val inputTokens: Long?,
     val outputTokens: Long?,
@@ -42,21 +45,51 @@ object RoomUsage {
         runs: List<RunEntity>,
         rateLimits: SubscriptionRateLimit?,
         quotaCheckedAtMillis: Long? = null,
+        accountProfileId: String? = null,
+        toolId: String? = null,
+        /**
+         * Phase 10: the account profile [rateLimits] was actually read from.
+         * The snapshot is shown only when it is this member's own profile;
+         * a snapshot from the tool's currently active account is never
+         * attributed to a member bound to a different account. Null (the
+         * source account is unknown or another member's) shows no quota.
+         */
+        quotaAccountProfileId: String? = null,
     ): MemberUsage {
-        val mine = runs.filter { it.memberId == memberId }
-        val group = rateLimits?.primaryGroup(modelId)
+        // Runs recorded with an identity (Phase 10) count only for that
+        // identity; legacy runs without one count by member id as before.
+        val mine =
+            runs.filter { run ->
+                val accountMatches =
+                    run.accountProfileId == null || run.accountProfileId == accountProfileId
+                val toolMatches = run.toolId == null || run.toolId == toolId
+                run.memberId == memberId && accountMatches && toolMatches
+            }
+        val ownRateLimits =
+            rateLimits?.takeIf {
+                accountProfileId != null && quotaAccountProfileId == accountProfileId
+            }
+        val group = ownRateLimits?.primaryGroup(modelId)
         val peakWindow =
             listOfNotNull(group?.fiveHour, group?.weekly)
                 .maxByOrNull { it.usedPercent }
         return MemberUsage(
             memberId = memberId,
+            accountProfileId = accountProfileId,
+            toolId = toolId,
             turns = mine.count { it.state == RuntimeRoomAgentGateway.RUN_COMPLETED || it.state == RuntimeRoomAgentGateway.RUN_FAILED },
             inputTokens = mine.mapNotNull { it.inputTokens }.takeIf { it.isNotEmpty() }?.sum(),
             outputTokens = mine.mapNotNull { it.outputTokens }.takeIf { it.isNotEmpty() }?.sum(),
             reportedCost = mine.mapNotNull { it.reportedCost }.takeIf { it.isNotEmpty() }?.sum(),
             quotaUsedPercent = peakWindow?.usedPercent,
             quotaResetsAtEpochSeconds = peakWindow?.resetsAtEpochSeconds,
-            quotaUpdatedAtMillis = rateLimits?.updatedAtMs ?: quotaCheckedAtMillis,
+            // Freshness is claimed only for this member's own snapshot or a
+            // check that actually read this member's account.
+            quotaUpdatedAtMillis =
+                ownRateLimits?.updatedAtMs
+                    ?: quotaCheckedAtMillis?.takeIf {
+                        accountProfileId != null && quotaAccountProfileId == accountProfileId
+                    },
         )
     }
 }

@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ApprovalRecordEntity::class,
         RoomAuditEventEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class SodRoomDatabase : RoomDatabase() {
@@ -74,6 +74,25 @@ abstract class SodRoomDatabase : RoomDatabase() {
                         "CREATE INDEX IF NOT EXISTS `index_room_audit_events_roomId_type` " +
                             "ON `room_audit_events` (`roomId`, `type`)",
                     )
+                }
+            }
+
+        /**
+         * Phase 10: member identity (account profile + tool) recorded on
+         * session bindings and runs, plus the session identity fingerprint.
+         * Additive only. Existing bindings keep null identity, which the
+         * gateway treats as unproven: it opens a fresh session under the
+         * member's own account instead of resuming a session whose account
+         * is unknown. No room, member, message, or run is rewritten.
+         */
+        val MIGRATION_3_4 =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE member_sessions ADD COLUMN accountProfileId TEXT")
+                    db.execSQL("ALTER TABLE member_sessions ADD COLUMN toolId TEXT")
+                    db.execSQL("ALTER TABLE member_sessions ADD COLUMN identityFingerprint TEXT")
+                    db.execSQL("ALTER TABLE room_runs ADD COLUMN accountProfileId TEXT")
+                    db.execSQL("ALTER TABLE room_runs ADD COLUMN toolId TEXT")
                 }
             }
     }

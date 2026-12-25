@@ -246,8 +246,10 @@ private fun MemberWizardDialog(
     var sourceLabel by remember(initialMember?.id, initialProfile?.id) {
         mutableStateOf(initialProfile?.sourceLabel ?: defaultSources["opencode"].orEmpty())
     }
-    var memberName by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.displayName ?: "") }
     var slug by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.mentionSlug ?: "") }
+    var slugTouched by remember(initialMember?.id, initialProfile?.id) {
+        mutableStateOf(initialMember != null)
+    }
     var role by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.role ?: "") }
     var permission by remember(initialMember?.id, initialProfile?.id) {
         mutableStateOf(
@@ -276,12 +278,24 @@ private fun MemberWizardDialog(
         if (!RoomTools.isManual(toolId)) viewModel.loadCatalog(toolId)
     }
 
+    // Phase 10 auto naming: the member's name is its mention name, derived
+    // from the account the owner picked (الأول، الثاني، ...) until the
+    // owner edits the slug by hand.
+    LaunchedEffect(profileName, slugTouched) {
+        if (!slugTouched) {
+            suggestedSlugForAccountName(
+                profileName,
+                roomMembers.filter { it.id != initialMember?.id }.map { it.mentionSlug },
+            )?.let { slug = it }
+        }
+    }
+
     val slugValid = isValidMentionSlug(slug)
     val slugTaken = slug.isNotEmpty() && isSlugTaken(roomMembers, slug, initialMember?.id)
     val stepValid =
         when (step) {
             0 -> profileName.isNotBlank() && sourceLabel.isNotBlank()
-            1 -> memberName.isNotBlank() && slugValid && !slugTaken && role.isNotBlank()
+            1 -> slugValid && !slugTaken
             else -> RoomTools.isManual(toolId) || modelChoice != ModelChoice.Undecided
         }
     val stepTitle =
@@ -363,10 +377,11 @@ private fun MemberWizardDialog(
                         )
                     1 ->
                         WizardMemberStep(
-                            memberName = memberName,
-                            onMemberNameChange = { memberName = it },
                             slug = slug,
-                            onSlugChange = { slug = it.trim() },
+                            onSlugChange = {
+                                slug = it.trim()
+                                slugTouched = true
+                            },
                             slugValid = slugValid,
                             slugTaken = slugTaken,
                             role = role,
@@ -409,9 +424,10 @@ private fun MemberWizardDialog(
                     onClick = {
                         val setup =
                             MemberSetup(
-                                memberName = memberName.trim(),
+                                // Auto-derived: member name = mention name.
+                                memberName = slug,
                                 mentionSlug = slug,
-                                role = role.trim(),
+                                role = role.trim().ifBlank { slug },
                                 toolId = toolId,
                                 modelChoice = modelChoice,
                                 profileChoice =
@@ -592,8 +608,6 @@ private fun WizardAccountStep(
 @Suppress("LongParameterList", "LongMethod") // Wizard step state, hoisted from the dialog.
 @Composable
 private fun WizardMemberStep(
-    memberName: String,
-    onMemberNameChange: (String) -> Unit,
     slug: String,
     onSlugChange: (String) -> Unit,
     slugValid: Boolean,
@@ -608,13 +622,6 @@ private fun WizardMemberStep(
     onLeaderChange: (Boolean) -> Unit,
     leaderTransfer: Boolean,
 ) {
-    OutlinedTextField(
-        value = memberName,
-        onValueChange = onMemberNameChange,
-        label = { Text(stringResource(R.string.sod_room_member_name)) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
     OutlinedTextField(
         value = slug,
         onValueChange = onSlugChange,

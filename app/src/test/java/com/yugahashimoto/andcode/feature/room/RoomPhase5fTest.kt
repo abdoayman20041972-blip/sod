@@ -333,6 +333,8 @@ class RoomPhase5fTest {
 
         override fun observeAccountProfiles(): Flow<List<AccountProfileEntity>> = flowOf(emptyList())
 
+        override suspend fun accountProfiles(): List<AccountProfileEntity> = emptyList()
+
         override suspend fun accountProfile(profileId: String): AccountProfileEntity? = null
 
         override suspend fun upsertMember(member: MemberEntity) {

@@ -18,6 +18,7 @@ import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -427,13 +428,16 @@ class RoomCoordinator(
         setup: MemberSetup,
         model: ProviderModel,
         profileId: String,
-    ): MemberEntity =
-        MemberEntity(
+    ): MemberEntity {
+        // Phase 10: the member's name is its mention name; a blank role
+        // derives from it too.
+        val auto = withAutoNames(setup)
+        return MemberEntity(
             id = memberId,
             roomId = roomId,
-            displayName = setup.memberName.trim(),
-            mentionSlug = setup.mentionSlug,
-            role = setup.role.trim(),
+            displayName = auto.memberName,
+            mentionSlug = auto.mentionSlug,
+            role = auto.role.trim(),
             accountProfileId = profileId,
             toolId = setup.toolId,
             providerId = model.providerId,
@@ -442,6 +446,7 @@ class RoomCoordinator(
             isLeader = setup.isLeader,
             enabled = setup.enabled,
         )
+    }
 
     /**
      * Connected providers/models from [toolId]'s local account, for member setup.
@@ -482,7 +487,26 @@ class RoomCoordinator(
     suspend fun usage(roomId: String): Map<String, MemberUsage> {
         val members = repository.members(roomId)
         val runs = repository.runs(roomId)
-        return members.associate { member ->
+        val profilesById = repository.accountProfiles().associateBy { it.id }
+        // Phase 10: a tool's quota snapshot belongs to whichever account
+        // that tool is currently signed in as — one account per tool, not
+        // per member. With several members of the same tool on different
+        // accounts, the snapshot is shown only to the member(s) bound to
+        // that active account; every other member honestly shows no quota
+        // instead of another account's numbers. Usage never switches the
+        // active account to go read another member's quota.
+        val refreshedTools = mutableSetOf<String>()
+        val checkedAtByTool = mutableMapOf<String, Long>()
+        return members.associate { memberEntity ->
+            val member = memberEntity.toRoomMember()
+            val profile = profilesById[member.accountProfileId]
+            val activeAccountId =
+                if (RoomTools.isManual(member.toolId)) {
+                    null
+                } else {
+                    runCatching { AgentAccountStore.activeAccount(member.toolId) }.getOrNull()
+                }
+            val quotaIsMembersOwn = quotaBelongsToMember(member, profile, activeAccountId)
             val agent = LocalAgent.fromId(member.toolId)
             val target =
                 agent?.let { wanted ->
@@ -492,23 +516,28 @@ class RoomCoordinator(
                             it.kind == BackendKind.LOCAL
                     }
                 }
-            // Refresh on demand (the room screen asks on open): a successful
-            // refresh stamps the check time even when the tool still reports
-            // no quota, so "not reported" is dated, not implied fresh. A
-            // failed refresh stamps nothing and the snapshot keeps its own
-            // older timestamp.
-            var checkedAtMillis: Long? = null
-            if (target != null && target.canRefreshRateLimits) {
-                runCatching { target.refreshRateLimits() }
-                    .onSuccess { checkedAtMillis = clock() }
+            // Refresh on demand (the room screen asks on open), once per
+            // tool and only when the snapshot would be some member's own:
+            // a successful refresh stamps the check time even when the tool
+            // still reports no quota, so "not reported" is dated, not
+            // implied fresh. A failed refresh stamps nothing.
+            val refreshTarget = target?.takeIf { quotaIsMembersOwn && it.canRefreshRateLimits }
+            if (refreshTarget != null && refreshedTools.add(member.toolId)) {
+                runCatching { refreshTarget.refreshRateLimits() }
+                    .onSuccess { checkedAtByTool[member.toolId] = clock() }
             }
             member.id to
                 RoomUsage.summarize(
                     memberId = member.id,
                     modelId = member.modelId,
                     runs = runs,
-                    rateLimits = target?.rateLimits?.value,
-                    quotaCheckedAtMillis = checkedAtMillis,
+                    rateLimits = if (quotaIsMembersOwn) target?.rateLimits?.value else null,
+                    quotaCheckedAtMillis =
+                        if (quotaIsMembersOwn) checkedAtByTool[member.toolId] else null,
+                    accountProfileId = member.accountProfileId,
+                    toolId = member.toolId,
+                    quotaAccountProfileId =
+                        if (quotaIsMembersOwn) member.accountProfileId else null,
                 )
         }
     }
