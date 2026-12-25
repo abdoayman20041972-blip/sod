@@ -42,7 +42,7 @@ object AgentAccountStore {
                     file.readLines().forEach { line ->
                         val parts = line.split("=", limit = 2)
                         if (parts.size == 2 && AgentPaths.isOfficialTool(parts[0].trim())) {
-                            val toolId = parts[0].trim()
+                            val toolId = AgentPaths.baseToolId(parts[0].trim())
                             val accountId = parts[1].trim()
                             if (isStrictAccountId(accountId)) {
                                 active[toolId] = accountId
@@ -70,13 +70,16 @@ object AgentAccountStore {
      * when the persisted pick was malformed: launching under a substituted
      * account would consume that account's sign-in and quota silently.
      */
-    fun activeAccount(toolId: String): String =
-        synchronized(lock) {
-            check(toolId !in invalid) {
-                "persisted account pick for $toolId is malformed; pick an account again"
+    fun activeAccount(toolId: String): String {
+        // Phase 13: ACP and direct doors of one tool share one account pick.
+        val baseToolId = AgentPaths.baseToolId(toolId)
+        return synchronized(lock) {
+            check(baseToolId !in invalid) {
+                "persisted account pick for $baseToolId is malformed; pick an account again"
             }
-            active[toolId] ?: AgentPaths.DEFAULT_ACCOUNT
+            active[baseToolId] ?: AgentPaths.DEFAULT_ACCOUNT
         }
+    }
 
     /**
      * Records the owner's manual pick for [toolId]. Returns true when the
@@ -92,8 +95,9 @@ object AgentAccountStore {
     ): Boolean {
         require(AgentPaths.isOfficialTool(toolId)) { "not an official tool: $toolId" }
         require(isStrictAccountId(accountId)) { "malformed account id for $toolId" }
+        val baseToolId = AgentPaths.baseToolId(toolId)
         synchronized(lock) {
-            val changed = toolId in invalid || active[toolId] != accountId
+            val changed = baseToolId in invalid || active[baseToolId] != accountId
             if (changed) {
                 // Persist first, mutate memory only on success: if the
                 // write fails the turn is rejected AND memory still names
@@ -101,11 +105,11 @@ object AgentAccountStore {
                 // under the new account while a restart would revert to
                 // the old one.
                 val next = active.toMutableMap()
-                next[toolId] = accountId
+                next[baseToolId] = accountId
                 persistLocked(next)
                 active.clear()
                 active.putAll(next)
-                invalid -= toolId
+                invalid -= baseToolId
             }
             return changed
         }

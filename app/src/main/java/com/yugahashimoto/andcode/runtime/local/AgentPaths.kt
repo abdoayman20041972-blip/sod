@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.core.acp.OfficialAcpMembers
 import java.io.File
 
 /**
@@ -35,9 +36,20 @@ object AgentPaths {
     const val AGENTS_RELATIVE_ROOT = "root/agents"
 
     /** Tool ids that get an isolated home. Manual members have no sign-in. */
-    val OFFICIAL_TOOLS = listOf("opencode", "claude-code", "codex", "antigravity")
+    val OFFICIAL_TOOLS = listOf("opencode", "claude-code", "codex", "antigravity", "muse-code")
 
-    fun isOfficialTool(toolId: String): Boolean = toolId in OFFICIAL_TOOLS
+    /**
+     * Phase 13: an ACP member (`acp:claude-code`, `acp:codex`,
+     * `acp:muse-code`) shares its base tool's account homes and sign-in —
+     * the ACP door and the direct door of one account are the same account.
+     * Every path/env/ref decision below therefore resolves through the base
+     * tool, so `home:claude-code:<account>` names the same HOME whichever
+     * door the member uses. Muse Code is Meta's coding agent, not the
+     * owner's personal Muse (that stays the manual member).
+     */
+    fun baseToolId(toolId: String): String = OfficialAcpMembers.baseToolId(toolId)
+
+    fun isOfficialTool(toolId: String): Boolean = baseToolId(toolId) in OFFICIAL_TOOLS
 
     /**
      * A filesystem-safe account id derived from a profile id. Profile ids are
@@ -56,13 +68,13 @@ object AgentPaths {
     fun guestHome(
         toolId: String,
         accountId: String? = null,
-    ): String = "$AGENTS_GUEST_ROOT/$toolId/${sanitizeAccountId(accountId)}"
+    ): String = "$AGENTS_GUEST_ROOT/${baseToolId(toolId)}/${sanitizeAccountId(accountId)}"
 
     /** Rootfs-relative HOME of [accountId]'s sign-in for [toolId]. */
     fun relativeHome(
         toolId: String,
         accountId: String? = null,
-    ): String = "$AGENTS_RELATIVE_ROOT/$toolId/${sanitizeAccountId(accountId)}"
+    ): String = "$AGENTS_RELATIVE_ROOT/${baseToolId(toolId)}/${sanitizeAccountId(accountId)}"
 
     /** Host directory of [accountId]'s HOME inside [rootfs]. */
     fun hostHome(
@@ -79,7 +91,7 @@ object AgentPaths {
     fun configDirRef(
         toolId: String,
         accountId: String,
-    ): String = "home:$toolId:${sanitizeAccountId(accountId)}"
+    ): String = "home:${baseToolId(toolId)}:${sanitizeAccountId(accountId)}"
 
     /**
      * The account id a persisted [configDirRef] names for [toolId], or null
@@ -102,7 +114,7 @@ object AgentPaths {
                 // home, so it names no account at all.
                 val account = parts.getOrNull(2)
                 val valid =
-                    parts.size == 3 && parts[0] == "home" && parts[1] == toolId &&
+                    parts.size == 3 && parts[0] == "home" && parts[1] == baseToolId(toolId) &&
                         !account.isNullOrBlank() && account == sanitizeAccountId(account)
                 if (valid) account else null
             }
@@ -139,7 +151,7 @@ object AgentPaths {
                 "XDG_STATE_HOME" to "$home/.local/state",
             )
         return base +
-            when (toolId) {
+            when (baseToolId(toolId)) {
                 "opencode" -> mapOf("OPENCODE_CONFIG_DIR" to "$home/.config/opencode")
                 "claude-code" -> mapOf("CLAUDE_CONFIG_DIR" to "$home/.claude")
                 "codex" -> mapOf("CODEX_HOME" to "$home/.codex")
@@ -183,7 +195,7 @@ object AgentPaths {
      * export exclusion cover it.
      */
     fun credentialEntries(toolId: String): List<Pair<String, String>> =
-        when (toolId) {
+        when (baseToolId(toolId)) {
             "claude-code" ->
                 listOf(
                     "root/.claude" to ".claude",
