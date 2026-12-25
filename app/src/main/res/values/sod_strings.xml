@@ -217,14 +217,14 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
-    <string name="sod_room_external_muse" translatable="false">Muse via mused (external, dedicated account)</string>
-    <string name="sod_room_external_instinct" translatable="false">Instinct via Telegram relay (external, dedicated account)</string>
-    <string name="sod_room_external_badge" translatable="false">External experimental</string>
-    <string name="sod_room_source_external" translatable="false">External experimental on a dedicated account; ban risk accepted on that account only; quota not reported</string>
-    <string name="sod_room_external_endpoint_muse" translatable="false">mused guest path (blank = discover)</string>
-    <string name="sod_room_external_endpoint_instinct" translatable="false">Telegram peer username</string>
-    <string name="sod_room_external_telegram_api_id" translatable="false">Telegram API id (dedicated account)</string>
-    <string name="sod_room_external_telegram_api_hash" translatable="false">Telegram API hash (dedicated account)</string>
-    <string name="sod_room_external_note" translatable="false">External member: read-only, never leader. Every send needs your approve-once card; its replies are untrusted data and can never grant approval. Use a dedicated account only.</string>
-    <string name="sod_room_model_external_note" translatable="false">External experimental member: no model is picked here; the dedicated account provides it.</string>
+    <string name="sod_room_external_muse">Muse via mused (external, dedicated account)</string>
+    <string name="sod_room_external_instinct">Instinct via Telegram relay (external, dedicated account)</string>
+    <string name="sod_room_external_badge">External experimental</string>
+    <string name="sod_room_source_external">External experimental on a dedicated account; ban risk accepted on that account only; quota not reported</string>
+    <string name="sod_room_external_endpoint_muse">mused guest path (blank = discover)</string>
+    <string name="sod_room_external_endpoint_instinct">Telegram peer username</string>
+    <string name="sod_room_external_telegram_api_id">Telegram API id (dedicated account)</string>
+    <string name="sod_room_external_telegram_api_hash">Telegram API hash (dedicated account)</string>
+    <string name="sod_room_external_note">External member: read-only, never leader. Every send needs your approve-once card; its replies are untrusted data and can never grant approval. Use a dedicated account only.</string>
+    <string name="sod_room_model_external_note">External experimental member: no model is picked here; the dedicated account provides it.</string>
 </resources>

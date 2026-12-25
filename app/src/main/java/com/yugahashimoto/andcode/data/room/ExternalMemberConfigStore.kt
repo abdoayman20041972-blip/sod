@@ -9,7 +9,6 @@ import com.yugahashimoto.andcode.feature.room.ExternalConfigState
 import com.yugahashimoto.andcode.feature.room.ExternalMemberConfig
 import com.yugahashimoto.andcode.feature.room.ExternalPreset
 import com.yugahashimoto.andcode.feature.room.RoomMember
-import com.yugahashimoto.andcode.feature.room.RoomTools
 
 /**
  * Phase 12 setup storage for experimental external members, keyed by the
@@ -68,9 +67,6 @@ class ExternalMemberConfigStore(
             }
         }
     }
-
-    /** True when [toolId] is an external member type this store serves. */
-    fun serves(toolId: String): Boolean = RoomTools.isExternal(toolId)
 
     private fun key(
         profileId: String,

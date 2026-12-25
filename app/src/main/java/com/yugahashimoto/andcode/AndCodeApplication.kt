@@ -104,7 +104,6 @@ import com.yugahashimoto.andcode.runtime.local.LocalRuntimeAccessCoordinator
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeCommandRunner
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeDiagnosticsCollector
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeInstaller
-import com.yugahashimoto.andcode.runtime.local.MusedProotLauncher
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeManager
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeMessages
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeProcessLauncher
@@ -113,6 +112,7 @@ import com.yugahashimoto.andcode.runtime.local.LocalRuntimeServiceController
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeTarget
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeUpdater
 import com.yugahashimoto.andcode.runtime.local.LocalTerminalSessionFactory
+import com.yugahashimoto.andcode.runtime.local.MusedProotLauncher
 import com.yugahashimoto.andcode.runtime.local.ProjectActionRunner
 import com.yugahashimoto.andcode.runtime.local.ProotTmpPruner
 import com.yugahashimoto.andcode.runtime.local.StaleAttachmentPruner
