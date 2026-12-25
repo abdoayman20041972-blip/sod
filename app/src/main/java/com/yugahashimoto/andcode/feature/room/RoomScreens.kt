@@ -63,12 +63,9 @@ import com.yugahashimoto.andcode.data.room.RoomEntity
  * manual experimental services the owner carries by hand), and the room itself:
  * members, live task card, honest usage counter, transcript, in-room approval
  * card (approve once / reject, never "always"), manual task card (copy packet,
- * paste reply), send/stop.
+ * paste reply), send/stop. Phase 13 ACP doors sit beside the direct doors;
+ * acp:muse-code is Meta's coding agent, not personal Muse.
  */
-
-// Phase 13: ACP doors sit beside the direct doors; picking one never
-// silently replaces the other. acp:muse-code is Meta's Muse Code coding
-// agent, not personal Muse (manual:muse below stays the manual member).
 private val OFFICIAL_TOOLS =
     listOf(
         "opencode",

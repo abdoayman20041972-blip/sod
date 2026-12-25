@@ -453,14 +453,6 @@ class RoomCoordinator(
      * never treats an API key as the foundation.
      */
     suspend fun loadProviderCatalog(toolId: String = LocalAgent.OPEN_CODE.id): Result<ProviderCatalog> {
-        if (RoomTools.isAcp(toolId)) {
-            // ACP members run the account default model; there is no
-            // verified catalog to offer, and inventing one would mislabel
-            // the model that actually runs.
-            return Result.failure(
-                IllegalStateException("ACP members use the account default model; no catalog is offered."),
-            )
-        }
         val target = localCatalogTarget(toolId).getOrElse { return Result.failure(it) }
         ensureLocalRuntime()?.let { reason ->
             return Result.failure(IllegalStateException(reason))
@@ -473,7 +465,17 @@ class RoomCoordinator(
     private fun localCatalogTarget(toolId: String): Result<RuntimeTarget> {
         val agent =
             LocalAgent.fromId(toolId)
-                ?: return Result.failure(IllegalStateException("No catalog for manual member '$toolId'."))
+                ?: return Result.failure(
+                    IllegalStateException(
+                        // ACP members run the account default model; there is
+                        // no verified catalog to offer for them either.
+                        if (RoomTools.isAcp(toolId)) {
+                            "ACP members use the account default model; no catalog is offered."
+                        } else {
+                            "No catalog for manual member '$toolId'."
+                        },
+                    ),
+                )
         val target =
             registry.targets.value.firstOrNull {
                 it.agent == agent &&

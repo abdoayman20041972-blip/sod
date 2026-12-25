@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RoomAcpTurnTest {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private class FakeTransport : RoomAcpTransport {
+    private inner class FakeTransport : RoomAcpTransport {
         val clientToServerIn = PipedInputStream(64 * 1024)
         val clientToServerOut = PipedOutputStream(clientToServerIn)
         val serverToClientIn = PipedInputStream(64 * 1024)
@@ -50,13 +50,12 @@ class RoomAcpTurnTest {
 
         override fun closeStrict() {
             closeStrictCalls.set(true)
-            if (refuseToDie) throw IllegalStateException("still alive")
+            if (refuseToDie) error("still alive")
             alive.set(false)
             runCatching { serverToClientOut.close() }
         }
 
-        fun serverReader(): BufferedReader =
-            BufferedReader(InputStreamReader(clientToServerIn, Charsets.UTF_8))
+        fun serverReader(): BufferedReader = BufferedReader(InputStreamReader(clientToServerIn, Charsets.UTF_8))
 
         fun send(line: String) {
             serverToClientOut.write((line + "\n").toByteArray(Charsets.UTF_8))

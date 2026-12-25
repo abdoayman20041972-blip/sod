@@ -136,7 +136,7 @@ class RuntimeRoomAgentGateway(
      * may switch accounts. The session binding is per member and account;
      * a missing adapter/CLI fails explicitly naming what is missing.
      */
-    @Suppress("LongMethod", "ReturnCount") // One ACP turn, preflight to settlement, kept whole.
+    @Suppress("LongMethod", "ReturnCount", "CyclomaticComplexMethod") // One ACP turn, preflight to settlement.
     private suspend fun runAcpTurn(request: RoomTurnRequest): RoomTurnResult {
         val member = request.member
         val definition =

@@ -154,15 +154,12 @@ object RoomTools {
      * `manual:muse` remains the separate manual experimental member.
      * Definitions live in [com.yugahashimoto.andcode.core.acp.OfficialAcpMembers].
      */
-    fun isAcp(toolId: String): Boolean =
-        com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.isAcpTool(toolId)
+    fun isAcp(toolId: String): Boolean = com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.isAcpTool(toolId)
 
-    fun acpMember(toolId: String) =
-        com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.fromToolId(toolId)
+    fun acpMember(toolId: String) = com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.fromToolId(toolId)
 
     /** The base official tool behind a direct or ACP [toolId]. */
-    fun baseToolId(toolId: String): String =
-        com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.baseToolId(toolId)
+    fun baseToolId(toolId: String): String = com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.baseToolId(toolId)
 
     /**
      * Manual experimental destinations, by preset id after [MANUAL_PREFIX]: one

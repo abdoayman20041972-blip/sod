@@ -126,7 +126,7 @@ class RoomAcpTurnRunner(
     private val clientVersion: String = "sod-room",
     private val handshakeTimeoutMillis: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS,
 ) {
-    @Suppress("LongParameterList", "LongMethod") // One turn, described whole.
+    @Suppress("LongParameterList", "LongMethod", "ThrowsCount") // One turn, described whole.
     suspend fun runTurn(
         member: OfficialAcpMember,
         accountId: String,
@@ -185,74 +185,79 @@ class RoomAcpTurnRunner(
         clientRef.set(client)
         val readerJob = client.startReader(scope, transport.input)
         var failure: Throwable? = null
-        try {
-            val outcome =
-                withTimeoutOrNull(turnTimeoutMillis) {
-                    val initialized =
-                        withTimeoutOrNull(handshakeTimeoutMillis) { client.initialize(clientVersion) }
-                            ?: throw IllegalStateException(
-                                "${member.displayName} did not answer ACP initialize within " +
-                                    "${handshakeTimeoutMillis}ms; the adapter may be missing or " +
-                                    "not signed in. Nothing was sent.",
-                            )
-                    check(initialized.protocolVersion >= 1) {
-                        "${member.displayName} reported ACP protocol version " +
-                            "${initialized.protocolVersion}; nothing was sent."
+        val outcome =
+            try {
+                val timedOutcome =
+                    withTimeoutOrNull(turnTimeoutMillis) {
+                        val initialized =
+                            withTimeoutOrNull(handshakeTimeoutMillis) { client.initialize(clientVersion) }
+                                ?: error(
+                                    "${member.displayName} did not answer ACP initialize within " +
+                                        "${handshakeTimeoutMillis}ms; the adapter may be missing or " +
+                                        "not signed in. Nothing was sent.",
+                                )
+                        check(initialized.protocolVersion >= 1) {
+                            "${member.displayName} reported ACP protocol version " +
+                                "${initialized.protocolVersion}; nothing was sent."
+                        }
+                        val (sessionId, created) = openSession(client, member, workspaceGuestPath, existingSessionId)
+                        sessionIdRef.set(sessionId)
+                        val result = client.prompt(sessionId, prompt)
+                        RoomAcpTurnOutcome(
+                            sessionId = sessionId,
+                            sessionCreated = created,
+                            text = synchronized(text) { text.toString() },
+                            inputTokens = result.usage?.inputTokens,
+                            outputTokens = result.usage?.outputTokens,
+                            cancelled = result.stopReason.equals("cancelled", ignoreCase = true),
+                        )
                     }
-                    val (sessionId, created) = openSession(client, member, workspaceGuestPath, existingSessionId)
-                    sessionIdRef.set(sessionId)
-                    val result = client.prompt(sessionId, prompt)
-                    RoomAcpTurnOutcome(
-                        sessionId = sessionId,
-                        sessionCreated = created,
-                        text = synchronized(text) { text.toString() },
-                        inputTokens = result.usage?.inputTokens,
-                        outputTokens = result.usage?.outputTokens,
-                        cancelled = result.stopReason.equals("cancelled", ignoreCase = true),
+                timedOutcome ?: run {
+                    // Turn timeout: ask the agent to cancel, then the strict
+                    // close below verifies death either way.
+                    cancelQuietly(client, sessionIdRef.get())
+                    error(
+                        "${member.displayName} did not finish within ${turnTimeoutMillis}ms; " +
+                            "the turn was cancelled and its process stopped.",
                     )
                 }
-            if (outcome == null) {
-                // Turn timeout: ask the agent to cancel, then the strict
-                // close below verifies death either way.
-                sessionIdRef.get()?.let { sessionId ->
-                    withContext(NonCancellable) {
-                        withTimeoutOrNull(CANCEL_GRACE_MS) { runCatching { client.cancel(sessionId) } }
-                    }
-                }
-                throw IllegalStateException(
-                    "${member.displayName} did not finish within ${turnTimeoutMillis}ms; " +
-                        "the turn was cancelled and its process stopped.",
-                )
+            } catch (cancel: CancellationException) {
+                failure = cancel
+                cancelQuietly(client, sessionIdRef.get())
+                null
+            } catch (error: Throwable) {
+                failure = error
+                null
             }
-            return outcome
-        } catch (error: Throwable) {
-            failure = error
-            if (error is CancellationException) {
-                sessionIdRef.get()?.let { sessionId ->
-                    withContext(NonCancellable) {
-                        withTimeoutOrNull(CANCEL_GRACE_MS) { runCatching { client.cancel(sessionId) } }
-                    }
-                }
+        // Verified death before this turn returns, whatever happened: the
+        // next turn may belong to another account of the same tool.
+        val closeFailure =
+            withContext(NonCancellable) {
+                runCatching {
+                    client.close()
+                    transport.closeStrict()
+                }.exceptionOrNull()
             }
-            throw error
-        } finally {
-            // Verified death before this turn returns, whatever happened: the
-            // next turn may belong to another account of the same tool.
-            val closeFailure =
-                withContext(NonCancellable) {
-                    runCatching {
-                        client.close()
-                        transport.closeStrict()
-                    }.exceptionOrNull()
-                }
-            readerJob.cancel()
-            scope.cancel()
-            if (closeFailure != null && failure == null) {
-                throw IllegalStateException(
-                    "The ${member.displayName} process could not be verified dead; " +
-                        "refusing to treat the turn as settled or switch accounts beside it.",
-                    closeFailure,
-                )
+        readerJob.cancel()
+        scope.cancel()
+        failure?.let { throw it }
+        if (closeFailure != null) {
+            throw IllegalStateException(
+                "The ${member.displayName} process could not be verified dead; " +
+                    "refusing to treat the turn as settled or switch accounts beside it.",
+                closeFailure,
+            )
+        }
+        return checkNotNull(outcome)
+    }
+
+    private suspend fun cancelQuietly(
+        client: AcpStdioClient,
+        sessionId: String?,
+    ) {
+        sessionId?.let { id ->
+            withContext(NonCancellable) {
+                withTimeoutOrNull(CANCEL_GRACE_MS) { runCatching { client.cancel(id) } }
             }
         }
     }
@@ -274,7 +279,7 @@ class RoomAcpTurnRunner(
             try {
                 withTimeoutOrNull(handshakeTimeoutMillis) {
                     client.resumeSession(existingSessionId, workspaceGuestPath)
-                } ?: throw IllegalStateException(
+                } ?: error(
                     "${member.displayName} did not answer ACP session/resume within " +
                         "${handshakeTimeoutMillis}ms; nothing was sent.",
                 )
@@ -289,7 +294,7 @@ class RoomAcpTurnRunner(
         }
         val created =
             withTimeoutOrNull(handshakeTimeoutMillis) { client.newSession(workspaceGuestPath) }
-                ?: throw IllegalStateException(
+                ?: error(
                     "${member.displayName} did not answer ACP session/new within " +
                         "${handshakeTimeoutMillis}ms; nothing was sent.",
                 )
