@@ -275,6 +275,27 @@ private fun externalSetupValid(
         (telegramApiId.isNotBlank() && telegramApiHash.isNotBlank())
 }
 
+/**
+ * Whether the model decision may confirm: experimental and external members
+ * pick no model here, and everyone else must not still be undecided (the
+ * account default is preselected, so this only guards a legacy edit).
+ */
+private fun modelChoiceReady(
+    toolId: String,
+    modelChoice: ModelChoice,
+): Boolean =
+    isExperimentalTool(toolId) || RoomTools.isExternal(toolId) ||
+        modelChoice != ModelChoice.Undecided
+
+/** The setup screen's starting model choice; a new member preselects the account default. */
+private fun initialModelChoice(initialMember: MemberEntity?): ModelChoice =
+    if (initialMember != null) {
+        modelChoiceOf(initialMember.toolId, initialMember.providerId, initialMember.modelId)
+    } else {
+        // Preselected: confirming never requires a model step.
+        ModelChoice.AccountDefault
+    }
+
 private enum class MemberSetupMode { CREATE_ROOM, ADD_MEMBER, EDIT_MEMBER }
 
 /** Preset roles offered as multi-select chips on the setup screen. */
@@ -321,8 +342,8 @@ private val ROLE_PRESET_LABELS =
  * resizes or jumps the dialog; dropdowns are popups and never push the
  * content; ime padding keeps the keyboard from re-laying-out the screen.
  */
-@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod") // One screen holding the whole setup state.
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Suppress("LongMethod", "LongParameterList") // One screen holding the whole setup state.
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MemberSetupDialog(
     viewModel: RoomViewModel,
@@ -346,22 +367,10 @@ private fun MemberSetupDialog(
     // Editing starts from the member's own account; a new member starts
     // untouched so the first saved account of the provider is preselected.
     var accountTouched by remember(stateKey) { mutableStateOf(initialMember != null) }
-    var selectedRoles by remember(stateKey) {
-        mutableStateOf(splitMemberRoles(initialMember?.role ?: "", presetLabels).first)
-    }
-    var customRole by remember(stateKey) {
-        mutableStateOf(splitMemberRoles(initialMember?.role ?: "", presetLabels).second)
-    }
-    var modelChoice by remember(stateKey) {
-        mutableStateOf(
-            if (initialMember != null) {
-                modelChoiceOf(initialMember.toolId, initialMember.providerId, initialMember.modelId)
-            } else {
-                // Preselected: confirming never requires a model step.
-                ModelChoice.AccountDefault
-            },
-        )
-    }
+    val initialRoles = remember(stateKey) { splitMemberRoles(initialMember?.role ?: "", presetLabels) }
+    var selectedRoles by remember(stateKey) { mutableStateOf(initialRoles.first) }
+    var customRole by remember(stateKey) { mutableStateOf(initialRoles.second) }
+    var modelChoice by remember(stateKey) { mutableStateOf(initialModelChoice(initialMember)) }
     var modelSearch by remember(stateKey) { mutableStateOf("") }
     var glmApiKey by remember(stateKey) { mutableStateOf("") }
     // Phase 12 external setup; blank on edit keeps the saved dedicated-account setup.
@@ -415,8 +424,7 @@ private fun MemberSetupDialog(
                 telegramApiHash,
                 accountChoice is ProfileChoice.Existing,
             ) &&
-            (isExperimentalTool(toolId) || RoomTools.isExternal(toolId) ||
-                modelChoice != ModelChoice.Undecided)
+            modelChoiceReady(toolId, modelChoice)
     // One fixed content height for every state of this dialog, capped so the
     // dialog itself still fits smaller screens; the content scrolls inside.
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
@@ -479,69 +487,23 @@ private fun MemberSetupDialog(
                         accountTouched = true
                     },
                 )
-                if (RoomTools.isWeb(toolId)) {
-                    Text(
-                        text = stringResource(R.string.sod_room_web_warning),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                if (RoomTools.isExternal(toolId)) {
-                    ExternalSetupFields(
-                        toolId = toolId,
-                        externalEndpoint = externalEndpoint,
-                        onExternalEndpointChange = { externalEndpoint = it },
-                        telegramApiId = telegramApiId,
-                        onTelegramApiIdChange = { telegramApiId = it },
-                        telegramApiHash = telegramApiHash,
-                        onTelegramApiHashChange = { telegramApiHash = it },
-                    )
-                }
-                if (RoomTools.isGlmApi(toolId)) {
-                    OutlinedTextField(
-                        value = glmApiKey,
-                        onValueChange = { glmApiKey = it },
-                        label = { Text(stringResource(R.string.sod_room_glm_api_key)) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = stringResource(R.string.sod_room_glm_api_key_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.sod_room_member_role),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+                ToolSetupFields(
+                    toolId = toolId,
+                    glmApiKey = glmApiKey,
+                    onGlmApiKeyChange = { glmApiKey = it },
+                    externalEndpoint = externalEndpoint,
+                    onExternalEndpointChange = { externalEndpoint = it },
+                    telegramApiId = telegramApiId,
+                    onTelegramApiIdChange = { telegramApiId = it },
+                    telegramApiHash = telegramApiHash,
+                    onTelegramApiHashChange = { telegramApiHash = it },
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    presetLabels.forEach { label ->
-                        FilterChip(
-                            selected = label in selectedRoles,
-                            onClick = {
-                                selectedRoles =
-                                    if (label in selectedRoles) {
-                                        selectedRoles - label
-                                    } else {
-                                        selectedRoles + label
-                                    }
-                            },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = customRole,
-                    onValueChange = { customRole = it },
-                    placeholder = { Text(stringResource(R.string.sod_room_role_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                MemberRoleSection(
+                    presetLabels = presetLabels,
+                    selectedRoles = selectedRoles,
+                    onSelectedRolesChange = { selectedRoles = it },
+                    customRole = customRole,
+                    onCustomRoleChange = { customRole = it },
                 )
                 if (!RoomTools.isManual(toolId)) {
                     ModelSection(
@@ -563,51 +525,28 @@ private fun MemberSetupDialog(
             Button(
                 enabled = canConfirm,
                 onClick = {
-                    val profileChoice =
-                        when (val choice = accountChoice) {
-                            is ProfileChoice.New -> choice.copy(sourceLabel = autoSourceLabel)
-                            else -> choice
-                        }
-                    if (profileChoice != null) {
-                        // The member/mention name derives automatically; an
-                        // edit keeps the member's existing mention name.
-                        val slug =
-                            initialMember?.mentionSlug
-                                ?: deriveMentionSlug(
-                                    name = accountName.ifBlank { roomTitle },
-                                    takenSlugs = roomMembers.map { it.mentionSlug },
-                                )
-                        val setup =
-                            MemberSetup(
-                                memberName = slug,
-                                mentionSlug = slug,
-                                role =
-                                    joinMemberRoles(
-                                        selectedPresets = presetLabels.filter { it in selectedRoles },
-                                        customRole = customRole,
-                                    ),
-                                toolId = toolId,
-                                modelChoice = modelChoice,
-                                profileChoice = profileChoice,
-                                permission =
-                                    initialMember?.permission
-                                        ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
-                                        ?: MemberPermission.WRITE_WITH_APPROVAL,
-                                isLeader =
-                                    initialMember?.isLeader
-                                        ?: (mode == MemberSetupMode.CREATE_ROOM),
-                                enabled = initialMember?.enabled ?: true,
-                                glmApiKey = if (RoomTools.isGlmApi(toolId)) glmApiKey else "",
-                                externalEndpoint =
-                                    if (RoomTools.isExternal(toolId)) externalEndpoint.trim() else "",
-                                telegramApiId =
-                                    if (RoomTools.isExternal(toolId)) telegramApiId.trim() else "",
-                                telegramApiHash =
-                                    if (RoomTools.isExternal(toolId)) telegramApiHash.trim() else "",
-                            )
+                    val draft =
+                        MemberSetupDraft(
+                            mode = mode,
+                            roomTitle = roomTitle,
+                            toolId = toolId,
+                            accountName = accountName,
+                            accountChoice = accountChoice,
+                            autoSourceLabel = autoSourceLabel,
+                            initialMember = initialMember,
+                            roomMembers = roomMembers,
+                            presetLabels = presetLabels,
+                            selectedRoles = selectedRoles,
+                            customRole = customRole,
+                            modelChoice = modelChoice,
+                            glmApiKey = glmApiKey,
+                            externalEndpoint = externalEndpoint,
+                            telegramApiId = telegramApiId,
+                            telegramApiHash = telegramApiHash,
+                        )
+                    buildMemberSetup(draft)?.let { setup ->
                         onConfirm(setup, roomTitle.trim()) { result ->
-                            errorResult =
-                                if (result == MemberSetupResult.SUCCESS) null else result
+                            errorResult = result.takeUnless { it == MemberSetupResult.SUCCESS }
                         }
                     }
                 },
@@ -620,6 +559,174 @@ private fun MemberSetupDialog(
                 Text(stringResource(R.string.sod_room_cancel))
             }
         },
+    )
+}
+
+/**
+ * The tool-specific fields under the account on the setup screen: a web
+ * tool's warning, an external tool's dedicated-account setup, or the GLM API
+ * tool's key field. Official, manual, and ACP tools show none of these.
+ */
+@Suppress("LongParameterList") // Tool-specific fields, hoisted from the setup dialog.
+@Composable
+private fun ToolSetupFields(
+    toolId: String,
+    glmApiKey: String,
+    onGlmApiKeyChange: (String) -> Unit,
+    externalEndpoint: String,
+    onExternalEndpointChange: (String) -> Unit,
+    telegramApiId: String,
+    onTelegramApiIdChange: (String) -> Unit,
+    telegramApiHash: String,
+    onTelegramApiHashChange: (String) -> Unit,
+) {
+    if (RoomTools.isWeb(toolId)) {
+        Text(
+            text = stringResource(R.string.sod_room_web_warning),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    if (RoomTools.isExternal(toolId)) {
+        ExternalSetupFields(
+            toolId = toolId,
+            externalEndpoint = externalEndpoint,
+            onExternalEndpointChange = onExternalEndpointChange,
+            telegramApiId = telegramApiId,
+            onTelegramApiIdChange = onTelegramApiIdChange,
+            telegramApiHash = telegramApiHash,
+            onTelegramApiHashChange = onTelegramApiHashChange,
+        )
+    }
+    if (RoomTools.isGlmApi(toolId)) {
+        OutlinedTextField(
+            value = glmApiKey,
+            onValueChange = onGlmApiKeyChange,
+            label = { Text(stringResource(R.string.sod_room_glm_api_key)) },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(R.string.sod_room_glm_api_key_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * The function section of the setup screen: preset roles as a multi-select
+ * plus a free-text function. None of it is required.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemberRoleSection(
+    presetLabels: List<String>,
+    selectedRoles: Set<String>,
+    onSelectedRolesChange: (Set<String>) -> Unit,
+    customRole: String,
+    onCustomRoleChange: (String) -> Unit,
+) {
+    Text(
+        text = stringResource(R.string.sod_room_member_role),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        presetLabels.forEach { label ->
+            FilterChip(
+                selected = label in selectedRoles,
+                onClick = {
+                    onSelectedRolesChange(
+                        if (label in selectedRoles) {
+                            selectedRoles - label
+                        } else {
+                            selectedRoles + label
+                        },
+                    )
+                },
+                label = { Text(label) },
+            )
+        }
+    }
+    OutlinedTextField(
+        value = customRole,
+        onValueChange = onCustomRoleChange,
+        placeholder = { Text(stringResource(R.string.sod_room_role_hint)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** Everything the setup screen holds when the owner confirms, before it is built. */
+private data class MemberSetupDraft(
+    val mode: MemberSetupMode,
+    val roomTitle: String,
+    val toolId: String,
+    val accountName: String,
+    val accountChoice: ProfileChoice?,
+    val autoSourceLabel: String,
+    val initialMember: MemberEntity?,
+    val roomMembers: List<MemberEntity>,
+    val presetLabels: List<String>,
+    val selectedRoles: Set<String>,
+    val customRole: String,
+    val modelChoice: ModelChoice,
+    val glmApiKey: String,
+    val externalEndpoint: String,
+    val telegramApiId: String,
+    val telegramApiHash: String,
+)
+
+/**
+ * Builds the confirmed [MemberSetup] from the setup screen's [draft], or
+ * null when no account resolves (confirming is disabled then, so this is
+ * only a guard). The member/mention name derives automatically; an edit
+ * keeps the member's existing mention name, permission, leadership, and
+ * enabled state. Tool-specific secrets ride along only for their own tool.
+ */
+private fun buildMemberSetup(draft: MemberSetupDraft): MemberSetup? {
+    val profileChoice =
+        when (val choice = draft.accountChoice) {
+            is ProfileChoice.New -> choice.copy(sourceLabel = draft.autoSourceLabel)
+            else -> choice
+        } ?: return null
+    val slug =
+        draft.initialMember?.mentionSlug
+            ?: deriveMentionSlug(
+                name = draft.accountName.ifBlank { draft.roomTitle },
+                takenSlugs = draft.roomMembers.map { it.mentionSlug },
+            )
+    return MemberSetup(
+        memberName = slug,
+        mentionSlug = slug,
+        role =
+            joinMemberRoles(
+                selectedPresets = draft.presetLabels.filter { it in draft.selectedRoles },
+                customRole = draft.customRole,
+            ),
+        toolId = draft.toolId,
+        modelChoice = draft.modelChoice,
+        profileChoice = profileChoice,
+        permission =
+            draft.initialMember?.permission
+                ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
+                ?: MemberPermission.WRITE_WITH_APPROVAL,
+        isLeader =
+            draft.initialMember?.isLeader
+                ?: (draft.mode == MemberSetupMode.CREATE_ROOM),
+        enabled = draft.initialMember?.enabled ?: true,
+        glmApiKey = if (RoomTools.isGlmApi(draft.toolId)) draft.glmApiKey else "",
+        externalEndpoint =
+            if (RoomTools.isExternal(draft.toolId)) draft.externalEndpoint.trim() else "",
+        telegramApiId =
+            if (RoomTools.isExternal(draft.toolId)) draft.telegramApiId.trim() else "",
+        telegramApiHash =
+            if (RoomTools.isExternal(draft.toolId)) draft.telegramApiHash.trim() else "",
     )
 }
 
