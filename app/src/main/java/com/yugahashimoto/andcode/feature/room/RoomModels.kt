@@ -142,6 +142,17 @@ data class RoomRunOutcome(
  * copies/sends it by hand and pastes the reply back. No cookies, OTPs, tokens,
  * session automation, MTProto, or JS injection, and never the owner's main
  * account where a backup account is the point (Muse).
+ *
+ * Phase 11 owner-approved exception, ordinary consumer chat only: a web
+ * experimental member ([WEB_PREFIX] — GLM on z.ai, Qwen, DeepSeek, Kimi, free
+ * Claude) signs in by hand once inside a visible in-app WebView, and the room
+ * types its packet and reads the reply through an in-page JavaScript bridge.
+ * No token or cookie is extracted or stored outside the WebView, the member
+ * has no tools, failure is loud with no silent manual fallback, and the UI
+ * warns that automation can get the dedicated account restricted or banned.
+ * Separately, [GLM_API_TOOL] is the one API-key exception: GLM's official
+ * free key, entered by the owner and kept encrypted, never the foundation
+ * for any other member. See RoomWebMember.kt for the full limits.
  */
 object RoomTools {
     const val MANUAL_PREFIX = "manual:"
@@ -176,6 +187,21 @@ object RoomTools {
     fun isManual(toolId: String): Boolean = toolId.startsWith(MANUAL_PREFIX)
 
     fun manualPreset(toolId: String): String? = toolId.removePrefix(MANUAL_PREFIX).takeIf { isManual(toolId) }
+
+    const val WEB_PREFIX = "web:"
+
+    /** Phase 11 web destinations, by preset id after [WEB_PREFIX] (see [WebPresets]). */
+    val WEB_PRESETS = listOf("glm", "qwen", "deepseek", "kimi", "claude")
+
+    fun isWeb(toolId: String): Boolean =
+        toolId.startsWith(WEB_PREFIX) && toolId.removePrefix(WEB_PREFIX) in WEB_PRESETS
+
+    fun webPreset(toolId: String): String? = toolId.removePrefix(WEB_PREFIX).takeIf { isWeb(toolId) }
+
+    /** The one API-key member: GLM's official free key, an explicit separate choice. */
+    const val GLM_API_TOOL = "glm-api"
+
+    fun isGlmApi(toolId: String): Boolean = toolId == GLM_API_TOOL
 
     /**
      * The one provider id a fixed-provider tool accepts in a prompt, or null for

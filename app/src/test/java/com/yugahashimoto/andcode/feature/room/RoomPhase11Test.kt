@@ -1,0 +1,212 @@
+package com.yugahashimoto.andcode.feature.room
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Phase 11: web member definitions/classification, bridge script building
+ * and strict result parsing, reply stability, loud failure, the web broker,
+ * and the GLM official-free-key protocol shaping. No live account, page, or
+ * key is involved; selectors stay unverified until a real-device trial.
+ */
+class RoomPhase11Test {
+    @Test
+    fun `web presets are exactly the five ordinary destinations`() {
+        assertEquals(listOf("glm", "qwen", "deepseek", "kimi", "claude"), RoomTools.WEB_PRESETS)
+        assertEquals(RoomTools.WEB_PRESETS, WebPresets.ALL.map { it.id })
+        WebPresets.ALL.forEach { preset ->
+            assertTrue(preset.startUrl.startsWith("https://"))
+            assertTrue(preset.allowsUrl(preset.startUrl))
+        }
+    }
+
+    @Test
+    fun `classification by tool id only`() {
+        assertEquals(MemberKind.WEB, memberKindOf("web:glm"))
+        assertEquals(MemberKind.WEB, memberKindOf("web:claude"))
+        assertEquals(MemberKind.GLM_API, memberKindOf(RoomTools.GLM_API_TOOL))
+        assertEquals(MemberKind.MANUAL, memberKindOf("manual:glm"))
+        assertEquals(MemberKind.OFFICIAL, memberKindOf("opencode"))
+        // An unknown web preset is not a web member and never runs as one.
+        assertFalse(RoomTools.isWeb("web:chatgpt"))
+        assertNull(RoomTools.webPreset("web:chatgpt"))
+        assertEquals("kimi", RoomTools.webPreset("web:kimi"))
+        assertTrue(isExperimentalTool("web:qwen"))
+        assertTrue(isExperimentalTool(RoomTools.GLM_API_TOOL))
+        assertFalse(isExperimentalTool("codex"))
+    }
+
+    @Test
+    fun `preset host allowlist rejects lookalikes and other schemes`() {
+        val glm = WebPresets.GLM
+        assertTrue(glm.allowsUrl("https://chat.z.ai/c/123"))
+        assertTrue(glm.allowsUrl("https://z.ai/login"))
+        assertFalse(glm.allowsUrl("https://chat.z.ai.evil.example/"))
+        assertFalse(glm.allowsUrl("https://evilz.ai/"))
+        assertFalse(glm.allowsUrl("https://accounts.google.com/"))
+        assertFalse(glm.allowsUrl("javascript:alert(1)"))
+        assertFalse(glm.allowsUrl("chat.z.ai"))
+        assertTrue(WebPresets.CLAUDE.allowsUrl("https://claude.ai/new"))
+        assertFalse(WebPresets.CLAUDE.allowsUrl("https://api.claude.ai.evil.example/"))
+    }
+
+    @Test
+    fun `experimental setup needs no model and names its own config ref`() {
+        assertEquals(ProviderModel(null, null), normalizeModelChoice("web:glm", ModelChoice.Undecided))
+        assertEquals(ProviderModel(null, null), normalizeModelChoice(RoomTools.GLM_API_TOOL, ModelChoice.Undecided))
+        assertEquals(ModelChoice.AccountDefault, modelChoiceOf("web:kimi", null, null))
+        assertEquals(CONFIG_DIR_WEB, configDirRefFor("web:deepseek", "profile-1"))
+        assertEquals(CONFIG_DIR_GLM_API, configDirRefFor(RoomTools.GLM_API_TOOL, "profile-1"))
+        assertEquals(CONFIG_DIR_MANUAL, configDirRefFor("manual:glm", "profile-1"))
+    }
+
+    @Test
+    fun `member setup never prints the glm key`() {
+        val setup =
+            MemberSetup(
+                memberName = "GLM",
+                mentionSlug = "glm",
+                role = "helper",
+                toolId = RoomTools.GLM_API_TOOL,
+                modelChoice = ModelChoice.AccountDefault,
+                profileChoice = ProfileChoice.New("glm free", "source"),
+                glmApiKey = "synthetic-key-value",
+            )
+        assertFalse(setup.toString().contains("synthetic-key-value"))
+        assertTrue(setup.toString().contains("present"))
+    }
+
+    @Test
+    fun `send script embeds the packet as an escaped literal only`() {
+        val packet = "say \"hi\"\n</script><script>alert(1)</script> \\ done"
+        val script = RoomWebBridge.sendScript(WebPresets.GLM, packet)
+        assertTrue(script.contains(RoomWebBridge.jsString(packet)))
+        assertFalse(script.contains("</script>"))
+        assertFalse(script.contains("document.cookie"))
+        assertFalse(script.contains("localStorage"))
+        // Probe/poll never carry the packet.
+        assertFalse(RoomWebBridge.probeScript(WebPresets.GLM).contains("alert(1)"))
+        assertFalse(RoomWebBridge.pollScript(WebPresets.GLM).contains("alert(1)"))
+    }
+
+    @Test
+    fun `bridge results parse strictly and fail loudly`() {
+        // evaluateJavascript hands back a JSON encoding of the returned string.
+        assertEquals(
+            WebBridgeOutcome.Ready,
+            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"ready\\\"}\""),
+        )
+        assertEquals(
+            WebBridgeOutcome.Sent,
+            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"sent\\\"}\""),
+        )
+        assertEquals(
+            WebBridgeOutcome.NeedsLogin,
+            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"login\\\"}\""),
+        )
+        assertEquals(
+            WebBridgeOutcome.Reply("hello"),
+            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"reply\\\",\\\"text\\\":\\\" hello \\\"}\""),
+        )
+        assertEquals(
+            WebBridgeOutcome.Pending("partial"),
+            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"pending\\\",\\\"text\\\":\\\"partial\\\"}\""),
+        )
+        val error =
+            RoomWebBridge.parseOutcome(
+                "\"{\\\"status\\\":\\\"error\\\",\\\"reason\\\":\\\"composer not found\\\"}\"",
+            )
+        assertEquals(WebBridgeOutcome.Failed("composer not found"), error)
+        // Empty reply, garbage, null, and unknown status are failures, never replies.
+        assertTrue(
+            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"reply\\\",\\\"text\\\":\\\"  \\\"}\"")
+                is WebBridgeOutcome.Failed,
+        )
+        assertTrue(RoomWebBridge.parseOutcome("not json") is WebBridgeOutcome.Failed)
+        assertTrue(RoomWebBridge.parseOutcome("null") is WebBridgeOutcome.Failed)
+        assertTrue(RoomWebBridge.parseOutcome(null) is WebBridgeOutcome.Failed)
+        assertTrue(
+            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"surprise\\\"}\"")
+                is WebBridgeOutcome.Failed,
+        )
+    }
+
+    @Test
+    fun `reply must be stable across polls before it is final`() {
+        val tracker = ReplyStabilityTracker(requiredStablePolls = 3)
+        assertNull(tracker.offer(""))
+        assertNull(tracker.offer("streaming"))
+        assertNull(tracker.offer("streaming more"))
+        assertNull(tracker.offer("streaming more"))
+        assertEquals("streaming more", tracker.offer("streaming more"))
+        // A change after stability restarts the count.
+        assertNull(tracker.offer("changed"))
+    }
+
+    @Test
+    fun `web broker redacts the packet and delivers the decision once`() =
+        runTest {
+            val broker = RoomWebBroker()
+            val secret = "ghp_" + "A".repeat(36)
+            val waiting =
+                async {
+                    broker.awaitDecision(
+                        PendingWebTask(
+                            id = "task-1",
+                            roomId = "room-1",
+                            memberId = "member-1",
+                            memberSlug = "glm",
+                            memberName = "GLM",
+                            accountProfileId = "profile-1",
+                            preset = "glm",
+                            kind = HandoffKind.ASK,
+                            packet = "packet with $secret inside",
+                        ),
+                    )
+                }
+            // Let awaitDecision publish the pending card.
+            kotlinx.coroutines.yield()
+            val pending = broker.pending.value.single()
+            assertFalse(pending.packet.contains(secret))
+            assertTrue(pending.redactionCount >= 1)
+            broker.decide("task-1", WebTaskDecision.Completed("the reply"))
+            assertEquals(WebTaskDecision.Completed("the reply"), waiting.await())
+            assertTrue(broker.pending.value.isEmpty())
+            // A second decision for a finished task is ignored, not an error.
+            broker.decide("task-1", WebTaskDecision.Cancelled)
+        }
+
+    @Test
+    fun `glm protocol shapes request and parses reply or loud error`() {
+        val body = GlmApiProtocol.requestBody("room packet")
+        assertTrue(body.contains(GlmApiProtocol.MODEL))
+        assertTrue(body.contains("room packet"))
+        assertEquals(
+            "answer",
+            GlmApiProtocol.replyText(
+                """{"choices":[{"message":{"role":"assistant","content":" answer "}}]}""",
+            ),
+        )
+        assertNull(GlmApiProtocol.replyText("""{"choices":[]}"""))
+        assertNull(GlmApiProtocol.replyText("""{"choices":[{"message":{"content":"  "}}]}"""))
+        assertNull(GlmApiProtocol.replyText("not json"))
+        val error = GlmApiProtocol.errorMessage(401, """{"error":{"message":"invalid key"}}""")
+        assertTrue(error.contains("401"))
+        assertTrue(error.contains("invalid key"))
+    }
+
+    @Test
+    fun `glm client without a key fails loudly and sends nothing`() =
+        runTest {
+            val client = GlmApiClient()
+            val outcome = client.runTurn(apiKey = null, packet = "packet")
+            assertTrue(outcome is GlmApiOutcome.Failed)
+            assertTrue((outcome as GlmApiOutcome.Failed).reason.contains("no GLM API key"))
+            assertTrue(client.runTurn(apiKey = "  ", packet = "packet") is GlmApiOutcome.Failed)
+        }
+}

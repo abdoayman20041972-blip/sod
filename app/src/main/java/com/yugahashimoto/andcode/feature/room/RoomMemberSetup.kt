@@ -62,7 +62,19 @@ data class MemberSetup(
     val permission: MemberPermission = MemberPermission.WRITE_WITH_APPROVAL,
     val isLeader: Boolean = false,
     val enabled: Boolean = true,
-)
+    /**
+     * Phase 11: the owner's GLM official free API key, only for a
+     * [RoomTools.GLM_API_TOOL] member. Transient wizard input: the
+     * coordinator stores it in encrypted preferences keyed by profile id;
+     * it is never persisted in the room database and never logged (see the
+     * redacted [toString]).
+     */
+    val glmApiKey: String = "",
+) {
+    override fun toString(): String =
+        "MemberSetup(memberName=$memberName, mentionSlug=$mentionSlug, toolId=$toolId, " +
+            "glmApiKey=${if (glmApiKey.isEmpty()) "absent" else "present"})"
+}
 
 /** Why a member setup was refused; [Success] carries nothing extra. */
 enum class MemberSetupResult {
@@ -94,7 +106,7 @@ fun normalizeModelChoice(
     toolId: String,
     choice: ModelChoice,
 ): ProviderModel? {
-    if (RoomTools.isManual(toolId)) return ProviderModel(null, null)
+    if (isExperimentalTool(toolId)) return ProviderModel(null, null)
     return when (choice) {
         ModelChoice.Undecided -> null
         ModelChoice.AccountDefault -> ProviderModel(null, null)
@@ -116,7 +128,7 @@ fun modelChoiceOf(
     modelId: String?,
 ): ModelChoice =
     when {
-        RoomTools.isManual(toolId) -> ModelChoice.AccountDefault
+        isExperimentalTool(toolId) -> ModelChoice.AccountDefault
         providerId != null && modelId != null -> ModelChoice.Specific(providerId, modelId)
         modelId != null -> {
             // Legacy fixed-provider rows may carry a model without a provider;
@@ -149,7 +161,7 @@ fun catalogModelOptions(
     catalog: ProviderCatalog,
     toolId: String,
 ): List<CatalogModelOption> {
-    if (RoomTools.isManual(toolId)) return emptyList()
+    if (isExperimentalTool(toolId)) return emptyList()
     val fixedProvider = RoomTools.fixedProviderId(toolId)
     return catalog.all
         .filter { provider ->
@@ -215,6 +227,15 @@ const val CONFIG_DIR_CURRENT = "current"
 const val CONFIG_DIR_MANUAL = "manual"
 
 /**
+ * Config reference of a phase 11 web member: the sign-in lives in the
+ * member's WebView (its own profile where the provider supports it).
+ */
+const val CONFIG_DIR_WEB = "web"
+
+/** Config reference of the GLM API-key member: the key lives encrypted, not here. */
+const val CONFIG_DIR_GLM_API = "glm-api"
+
+/**
  * The config reference a new profile for [toolId] is saved with. Phase 8:
  * every new official profile gets its own isolated HOME keyed by the profile
  * id, so two accounts of the same tool are two sign-ins the owner switches
@@ -224,10 +245,11 @@ fun configDirRefFor(
     toolId: String,
     profileId: String,
 ): String =
-    if (RoomTools.isManual(toolId)) {
-        CONFIG_DIR_MANUAL
-    } else {
-        AgentPaths.configDirRef(toolId, profileId)
+    when {
+        RoomTools.isManual(toolId) -> CONFIG_DIR_MANUAL
+        RoomTools.isWeb(toolId) -> CONFIG_DIR_WEB
+        RoomTools.isGlmApi(toolId) -> CONFIG_DIR_GLM_API
+        else -> AgentPaths.configDirRef(toolId, profileId)
     }
 
 /**
@@ -255,7 +277,7 @@ fun currentSlotConflicts(
     toolId: String,
     excludingProfileId: String? = null,
 ): List<AccountProfileEntity> {
-    if (RoomTools.isManual(toolId)) return emptyList()
+    if (isExperimentalTool(toolId)) return emptyList()
     return profiles.filter { profile ->
         profile.id != excludingProfileId &&
             profile.toolId == toolId &&

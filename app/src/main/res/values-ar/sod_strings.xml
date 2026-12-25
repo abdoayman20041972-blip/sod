@@ -214,4 +214,26 @@
     <string name="sod_room_manual_redacted">نُقّي %1$d سر من هذه الحزمة (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">النسخ يوسم الحزمة حساسة في الحافظة.</string>
     <string name="sod_room_redaction_limit">التنقية مطابقة أنماط بأفضل جهد، لا جدار: سر مُجزأ أو مُعاد ترميزه أو مُصوّر أو مُعاد صياغته قد يمر. راجع الحزم والتصديرات قبل مشاركتها.</string>
+    <string name="sod_room_web_badge">تجريبي ويب</string>
+    <string name="sod_room_web_glm">GLM / Z.ai (ويب، تجريبي)</string>
+    <string name="sod_room_web_qwen">Qwen (ويب، تجريبي)</string>
+    <string name="sod_room_web_deepseek">DeepSeek (ويب، تجريبي)</string>
+    <string name="sod_room_web_kimi">Kimi (ويب، تجريبي)</string>
+    <string name="sod_room_web_claude">Claude المجاني (ويب، تجريبي)</string>
+    <string name="sod_room_glm_api">مفتاح GLM الرسمي المجاني (تجريبي)</string>
+    <string name="sod_room_source_web">تجريبي ويب: حسابك العادي داخل صفحة في التطبيق؛ الكوتا غير مُبلَّغة</string>
+    <string name="sod_room_source_glm_api">مفتاح GLM الرسمي المجاني، محفوظ مشفرًا على هذا الجهاز؛ الكوتا كما تبلّغها الخدمة</string>
+    <string name="sod_room_web_warning">تجريبي: الغرفة تكتب في صفحة المحادثة العادية لهذه الخدمة نيابةً عنك. أتمتة محادثة عادية قد تقيّد الحساب أو تحظره — استخدم حسابًا مخصصًا، لا حسابك الرئيسي أبدًا. هذا العضو بلا أدوات، وردّه نص غير موثوق لا أوامر.</string>
+    <string name="sod_room_web_task_title">مهمة ويب لـ @%1$s</string>
+    <string name="sod_room_web_task_note">سجّل الدخول بيدك في هذه النافذة إن طُلب (بما فيه الكابتشا)، ثم اضغط إرسال. رسالة الغرفة تُكتب عنك والرد يُقرأ تلقائيًا. لا يُستخرج شيء من حسابك، والرد نص عضو غير موثوق.</string>
+    <string name="sod_room_web_send">أنا مسجّل — أرسل</string>
+    <string name="sod_room_web_waiting">بانتظار الرد…</string>
+    <string name="sod_room_web_signin_first">الصفحة ما زالت تطلب تسجيل الدخول. أكمل التسجيل أعلاه ثم اضغط إرسال مرة أخرى.</string>
+    <string name="sod_room_web_wrong_page">هذه ليست صفحة محادثة الخدمة. ارجع إلى المحادثة ثم اضغط إرسال مرة أخرى.</string>
+    <string name="sod_room_web_isolated">لهذا العضو ملف WebView خاص به على هذا الجهاز.</string>
+    <string name="sod_room_web_not_isolated">WebView هذا الجهاز لا يعزل الملفات: تسجيلات الدخول مشتركة في التطبيق لكل خدمة، فحسابان لنفس الخدمة هما نفس التسجيل هنا.</string>
+    <string name="sod_room_profile_web_signin">تسجيل الدخول يعيش في صفحة العضو داخل التطبيق</string>
+    <string name="sod_room_model_web_note">عضو تجريبي: لا نموذج يُختار هنا. أعضاء الويب يستخدمون محادثة الخدمة العادية؛ وعضو GLM بالمفتاح يستخدم النموذج المجاني الرسمي.</string>
+    <string name="sod_room_glm_api_key">مفتاح GLM الرسمي المجاني</string>
+    <string name="sod_room_glm_api_key_note">مفتاحك المجاني من Z.ai. يُحفظ مشفرًا على هذا الجهاز فقط، لا في الغرفة ولا السجلات. اتركه فارغًا عند التعديل للإبقاء على المحفوظ.</string>
 </resources>

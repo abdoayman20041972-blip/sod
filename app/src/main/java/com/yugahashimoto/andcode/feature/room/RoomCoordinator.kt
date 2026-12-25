@@ -52,6 +52,8 @@ class RoomCoordinator(
     private val registry: RuntimeRegistry,
     val approvals: RoomApprovalBroker,
     val manual: RoomManualBroker = RoomManualBroker(),
+    /** Phase 11 web members: pending WebView bridge cards, like [manual]. */
+    val web: RoomWebBroker = RoomWebBroker(),
     private val ensureLocalRuntime: suspend () -> String?,
     private val runtimeWork: RuntimeWorkTracker,
     /** Host directory bound to the guest `/workspace` inside PRoot. */
@@ -69,6 +71,23 @@ class RoomCoordinator(
     private val submissionGuard = RoomSubmissionGuard(clock = clock)
 
     private val notifications by lazy { RuntimeNotificationHelper(context) }
+
+    /** Phase 11: the owner's GLM free API keys, encrypted, keyed by profile id. */
+    private val glmApiKeys by lazy { GlmApiKeyStore(context) }
+
+    /**
+     * Stores the wizard's GLM key for [profileId] when the setup carries
+     * one. A blank field on edit keeps the saved key; the key never enters
+     * the room database, audit, or logs.
+     */
+    private fun saveGlmApiKey(
+        setup: MemberSetup,
+        profileId: String,
+    ) {
+        if (RoomTools.isGlmApi(setup.toolId) && setup.glmApiKey.isNotBlank()) {
+            glmApiKeys.save(profileId, setup.glmApiKey)
+        }
+    }
 
     init {
         // Approval cards live in the room; the notification only brings the
@@ -196,6 +215,7 @@ class RoomCoordinator(
         )
         val memberId = UUID.randomUUID().toString()
         repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+        saveGlmApiKey(setup, profile.id)
         audit(roomId, RoomAuditType.ROOM_CREATED, "USER", toolId = setup.toolId)
         audit(
             roomId,
@@ -238,6 +258,7 @@ class RoomCoordinator(
                 val memberId = UUID.randomUUID().toString()
                 if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
                 repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+                saveGlmApiKey(setup, profile.id)
                 audit(
                     roomId,
                     RoomAuditType.MEMBER_ADDED,
@@ -304,6 +325,7 @@ class RoomCoordinator(
                     memberEntity(roomId, memberId, setup, model, profile.id)
                         .copy(lastSeenSeq = existing.lastSeenSeq),
                 )
+                saveGlmApiKey(setup, profile.id)
                 if (sessionReset) repository.deleteMemberSessions(memberId)
                 audit(
                     roomId,
@@ -741,6 +763,8 @@ class RoomCoordinator(
             workspacePath = room.workspacePath,
             approvals = approvals,
             manual = manual,
+            web = web,
+            glmApiKeyFor = { profileId -> glmApiKeys.keyFor(profileId) },
             ensureLocalRuntime = ensureLocalRuntime,
             approvalTimeoutMillis = approvalTimeoutMillis,
         )
