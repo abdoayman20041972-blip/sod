@@ -250,10 +250,11 @@ class RoomEngine(
         packet: String,
     ): RoomTurnResult? {
         // A manual experimental member waits on the owner carrying the packet
-        // out and pasting the reply back, so it gets the manual timeout, not
-        // the official tool turn timeout.
+        // out and pasting the reply back, and a web member may wait on the
+        // owner signing in by hand, so both get the manual timeout, not the
+        // official tool turn timeout. The GLM API member answers directly.
         val timeoutMillis =
-            if (RoomTools.isManual(item.member.toolId)) {
+            if (RoomTools.isManual(item.member.toolId) || RoomTools.isWeb(item.member.toolId)) {
                 policy.manualTurnTimeoutMillis
             } else {
                 policy.turnTimeoutMillis

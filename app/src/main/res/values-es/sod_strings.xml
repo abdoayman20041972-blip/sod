@@ -199,6 +199,9 @@
     <string name="sod_room_audit_type_manual_copied">Manual packet copied</string>
     <string name="sod_room_audit_type_manual_imported">Manual reply imported</string>
     <string name="sod_room_audit_type_manual_cancelled">Manual task cancelled</string>
+    <string name="sod_room_audit_type_web_imported">Web reply imported</string>
+    <string name="sod_room_audit_type_web_failed">Web task failed</string>
+    <string name="sod_room_audit_type_web_cancelled">Web task cancelled</string>
     <string name="sod_room_audit_type_redaction_applied">Secrets redacted</string>
     <string name="sod_room_audit_type_audit_exported">Audit exported</string>
     <string name="sod_room_new_messages">%1$d new message(s)</string>
@@ -217,4 +220,26 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_web_badge">Web experimental</string>
+    <string name="sod_room_web_glm">GLM / Z.ai (web, experimental)</string>
+    <string name="sod_room_web_qwen">Qwen (web, experimental)</string>
+    <string name="sod_room_web_deepseek">DeepSeek (web, experimental)</string>
+    <string name="sod_room_web_kimi">Kimi (web, experimental)</string>
+    <string name="sod_room_web_claude">Claude gratuito (web, experimental)</string>
+    <string name="sod_room_glm_api">Clave API gratuita oficial de GLM (experimental)</string>
+    <string name="sod_room_source_web">Web experimental: tu cuenta normal en una página dentro de la app; cuota no informada</string>
+    <string name="sod_room_source_glm_api">Clave API gratuita oficial de GLM, guardada cifrada en este dispositivo; cuota según el servicio</string>
+    <string name="sod_room_web_warning">Experimental: la sala escribe por ti en la página de chat normal de este servicio. Automatizar un chat de consumo puede restringir o bloquear la cuenta: usa una cuenta dedicada, nunca la principal. Este miembro no tiene herramientas y su respuesta es texto no confiable, nunca instrucciones.</string>
+    <string name="sod_room_web_task_title">Tarea web para @%1$s</string>
+    <string name="sod_room_web_task_note">Inicia sesión a mano en esta ventana si se pide (captcha incluido) y toca enviar. El mensaje de la sala se escribe por ti y la respuesta se lee automáticamente. No se extrae nada de tu cuenta y la respuesta es texto de miembro no confiable.</string>
+    <string name="sod_room_web_send">Ya inicié sesión — enviar</string>
+    <string name="sod_room_web_waiting">Esperando la respuesta…</string>
+    <string name="sod_room_web_signin_first">La página aún pide iniciar sesión. Termina de iniciar sesión arriba y toca enviar otra vez.</string>
+    <string name="sod_room_web_wrong_page">Esta página no es el chat del servicio. Vuelve al chat y toca enviar otra vez.</string>
+    <string name="sod_room_web_isolated">Este miembro tiene su propio perfil de WebView en este dispositivo.</string>
+    <string name="sod_room_web_not_isolated">El WebView de este dispositivo no puede aislar perfiles: los inicios de sesión se comparten en la app por servicio, así que dos cuentas del mismo servicio son el mismo inicio aquí.</string>
+    <string name="sod_room_profile_web_signin">El inicio de sesión vive en la página web del miembro dentro de la app</string>
+    <string name="sod_room_model_web_note">Miembro experimental: aquí no se elige modelo. Los miembros web usan el chat normal del servicio; el miembro GLM API usa el modelo gratuito oficial.</string>
+    <string name="sod_room_glm_api_key">Clave API gratuita oficial de GLM</string>
+    <string name="sod_room_glm_api_key_note">Tu propia clave gratuita de Z.ai. Se guarda cifrada solo en este dispositivo, nunca en la sala ni en registros. Déjala en blanco al editar para conservar la guardada.</string>
 </resources>

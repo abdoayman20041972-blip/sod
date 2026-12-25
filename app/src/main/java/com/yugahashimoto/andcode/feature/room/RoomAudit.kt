@@ -38,6 +38,13 @@ enum class RoomAuditType(val category: Category) {
     MANUAL_IMPORTED(Category.MANUAL),
     MANUAL_CANCELLED(Category.MANUAL),
 
+    /** A web member's reply was read back from its page (never recorded). */
+    WEB_IMPORTED(Category.MANUAL),
+
+    /** A web member's page/bridge failed, or the owner cancelled the task. */
+    WEB_FAILED(Category.MANUAL),
+    WEB_CANCELLED(Category.MANUAL),
+
     /** Secrets were scrubbed at a boundary; count and kinds only. */
     REDACTION_APPLIED(Category.REDACTIONS),
 

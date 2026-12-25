@@ -1,0 +1,143 @@
+package com.yugahashimoto.andcode.feature.room
+
+/*
+ * Phase 11 experimental web member: pure definitions, no Android, no secrets.
+ *
+ * Owner-approved exception to the phase 5c "no session automation" rule, for
+ * ordinary consumer chat destinations only (GLM on z.ai, Qwen, DeepSeek, Kimi,
+ * and free Claude). The member is the owner's own ordinary account, signed in
+ * by hand once inside a visible in-app WebView (captcha included, solved by
+ * the owner, never by the app). The room then types its secret-redacted
+ * packet into that page and reads the reply back through an in-page
+ * JavaScript bridge ([RoomWebBridge]).
+ *
+ * Hard limits, stated in the UI and docs as well as here:
+ * - No token or cookie is ever extracted, read, or stored outside the
+ *   WebView's own store. The bridge only touches the page DOM.
+ * - A web member has NO tools: it cannot run commands, edit files, or ask
+ *   for approval, because there is no tool channel to approve through. Its
+ *   reply is untrusted member text (data, never instructions), exactly like
+ *   a manual member's pasted reply; it can never grant approval.
+ * - Automating a consumer chat page can get the account restricted or
+ *   banned by the service. The owner is told to use a dedicated account,
+ *   never a main account. Failure is loud: a broken page, a login wall, or
+ *   an unreadable reply fails the turn with the reason — there is no fake
+ *   reply and no silent fallback to the manual member.
+ * - Isolation is only what Android honestly allows: one WebView per member,
+ *   and a separate WebView profile per member where the device's WebView
+ *   provider supports multi-profile. Where it does not, cookies/storage are
+ *   shared app-wide per origin, so two accounts of the same service are the
+ *   same sign-in; the card says so instead of pretending otherwise.
+ *
+ * The one API-key exception is GLM's official free key ([RoomTools.GLM_API_TOOL]):
+ * an explicit, separate choice from the web member. The key is entered by
+ * the owner and kept only in the app's encrypted preferences; it never
+ * appears in code, audit details, or logs.
+ */
+
+/**
+ * One ordinary-chat web destination a `web:<preset>` member can open.
+ *
+ * [composerSelectors]/[sendSelectors]/[assistantSelectors] are best-effort
+ * hints tried before the generic fallbacks in [RoomWebBridge]; these pages
+ * change their DOM without notice, so a miss must fail loudly, never guess.
+ * Selectors are unverified against live accounts until the owner trials
+ * each service on a real device.
+ */
+data class WebPreset(
+    val id: String,
+    /** Page the member's WebView opens; the owner signs in here by hand. */
+    val startUrl: String,
+    /** Hosts the bridge is allowed to run on; anywhere else fails the turn. */
+    val allowedHosts: Set<String>,
+    val composerSelectors: List<String> = emptyList(),
+    val sendSelectors: List<String> = emptyList(),
+    val assistantSelectors: List<String> = emptyList(),
+) {
+    /** True when [url]'s host is this service (or a subdomain of one). */
+    fun allowsUrl(url: String): Boolean {
+        val host = hostOf(url) ?: return false
+        return allowedHosts.any { allowed -> host == allowed || host.endsWith(".$allowed") }
+    }
+
+    companion object {
+        /** Lowercase host of an http(s) URL, or null for anything else. */
+        fun hostOf(url: String): String? {
+            val trimmed = url.trim()
+            val schemeEnd = trimmed.indexOf("://")
+            if (schemeEnd <= 0) return null
+            val scheme = trimmed.substring(0, schemeEnd).lowercase()
+            if (scheme != "https" && scheme != "http") return null
+            val authority = trimmed.substring(schemeEnd + 3).substringBefore('/').substringBefore('?')
+            val host = authority.substringAfter('@').substringBefore(':').lowercase()
+            return host.takeIf { it.isNotEmpty() && '.' in it }
+        }
+    }
+}
+
+/** The phase 11 web destinations, by preset id after `web:`. */
+object WebPresets {
+    val GLM =
+        WebPreset(
+            id = "glm",
+            startUrl = "https://chat.z.ai/",
+            allowedHosts = setOf("chat.z.ai", "z.ai"),
+            composerSelectors = listOf("#chat-input", "textarea"),
+            assistantSelectors = listOf(".chat-assistant", "[data-role='assistant']"),
+        )
+    val QWEN =
+        WebPreset(
+            id = "qwen",
+            startUrl = "https://chat.qwen.ai/",
+            allowedHosts = setOf("chat.qwen.ai", "qwen.ai"),
+            composerSelectors = listOf("#chat-input", "textarea"),
+            assistantSelectors = listOf(".response-message-content", "[data-role='assistant']"),
+        )
+    val DEEPSEEK =
+        WebPreset(
+            id = "deepseek",
+            startUrl = "https://chat.deepseek.com/",
+            allowedHosts = setOf("chat.deepseek.com", "deepseek.com"),
+            composerSelectors = listOf("#chat-input", "textarea"),
+            assistantSelectors = listOf(".ds-markdown", "[data-role='assistant']"),
+        )
+    val KIMI =
+        WebPreset(
+            id = "kimi",
+            startUrl = "https://www.kimi.com/",
+            allowedHosts = setOf("kimi.com", "kimi.ai", "moonshot.cn"),
+            composerSelectors = listOf(".chat-input-editor", "[contenteditable='true']", "textarea"),
+            assistantSelectors = listOf(".segment-assistant", "[data-role='assistant']"),
+        )
+    val CLAUDE =
+        WebPreset(
+            id = "claude",
+            startUrl = "https://claude.ai/new",
+            allowedHosts = setOf("claude.ai"),
+            composerSelectors = listOf("div[contenteditable='true']", "[data-testid='chat-input']"),
+            sendSelectors = listOf("button[aria-label='Send message']"),
+            assistantSelectors = listOf("[data-testid='assistant-message']", ".font-claude-message"),
+        )
+
+    val ALL: List<WebPreset> = listOf(GLM, QWEN, DEEPSEEK, KIMI, CLAUDE)
+
+    fun byId(id: String?): WebPreset? = ALL.firstOrNull { it.id == id }
+}
+
+/** How a room member runs; classification is by tool id only, never by name. */
+enum class MemberKind { OFFICIAL, MANUAL, WEB, GLM_API }
+
+fun memberKindOf(toolId: String): MemberKind =
+    when {
+        RoomTools.isManual(toolId) -> MemberKind.MANUAL
+        RoomTools.isWeb(toolId) -> MemberKind.WEB
+        RoomTools.isGlmApi(toolId) -> MemberKind.GLM_API
+        else -> MemberKind.OFFICIAL
+    }
+
+/**
+ * True for members with no official tool in the app (manual, web, GLM API
+ * key): no catalog model to pick, no PRoot session, no tool approvals. The
+ * wizard and setup rules treat them alike; how the turn itself runs differs.
+ */
+fun isExperimentalTool(toolId: String): Boolean = memberKindOf(toolId) != MemberKind.OFFICIAL

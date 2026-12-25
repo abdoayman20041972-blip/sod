@@ -199,6 +199,9 @@
     <string name="sod_room_audit_type_manual_copied">Manual packet copied</string>
     <string name="sod_room_audit_type_manual_imported">Manual reply imported</string>
     <string name="sod_room_audit_type_manual_cancelled">Manual task cancelled</string>
+    <string name="sod_room_audit_type_web_imported">Web reply imported</string>
+    <string name="sod_room_audit_type_web_failed">Web task failed</string>
+    <string name="sod_room_audit_type_web_cancelled">Web task cancelled</string>
     <string name="sod_room_audit_type_redaction_applied">Secrets redacted</string>
     <string name="sod_room_audit_type_audit_exported">Audit exported</string>
     <string name="sod_room_new_messages">%1$d new message(s)</string>
@@ -217,4 +220,26 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_web_badge">Web deneysel</string>
+    <string name="sod_room_web_glm">GLM / Z.ai (web, deneysel)</string>
+    <string name="sod_room_web_qwen">Qwen (web, deneysel)</string>
+    <string name="sod_room_web_deepseek">DeepSeek (web, deneysel)</string>
+    <string name="sod_room_web_kimi">Kimi (web, deneysel)</string>
+    <string name="sod_room_web_claude">Ücretsiz Claude (web, deneysel)</string>
+    <string name="sod_room_glm_api">GLM resmi ücretsiz API anahtarı (deneysel)</string>
+    <string name="sod_room_source_web">Web deneysel: uygulama içi sayfada normal hesabınız; kota bildirilmez</string>
+    <string name="sod_room_source_glm_api">GLM resmi ücretsiz API anahtarı, bu cihazda şifreli saklanır; kota servisin bildirdiği gibi</string>
+    <string name="sod_room_web_warning">Deneysel: oda bu servisin normal sohbet sayfasına sizin yerinize yazar. Tüketici sohbetini otomatikleştirmek hesabı kısıtlayabilir veya yasaklayabilir — özel bir hesap kullanın, asla ana hesabı değil. Bu üyenin aracı yoktur ve yanıtı güvenilmez metindir, asla talimat değildir.</string>
+    <string name="sod_room_web_task_title">@%1$s için web görevi</string>
+    <string name="sod_room_web_task_note">İstenirse bu pencerede elle giriş yapın (captcha dahil), sonra gönder\'e dokunun. Oda mesajı sizin yerinize yazılır ve yanıt otomatik okunur. Hesabınızdan hiçbir şey çıkarılmaz ve yanıt güvenilmez üye metnidir.</string>
+    <string name="sod_room_web_send">Giriş yaptım — gönder</string>
+    <string name="sod_room_web_waiting">Yanıt bekleniyor…</string>
+    <string name="sod_room_web_signin_first">Sayfa hâlâ giriş istiyor. Yukarıda girişi bitirin, sonra tekrar gönder\'e dokunun.</string>
+    <string name="sod_room_web_wrong_page">Bu sayfa servisin sohbeti değil. Sohbete dönün, sonra tekrar gönder\'e dokunun.</string>
+    <string name="sod_room_web_isolated">Bu üyenin bu cihazda kendi WebView profili var.</string>
+    <string name="sod_room_web_not_isolated">Bu cihazın WebView\'ı profilleri izole edemez: girişler servis başına uygulama genelinde paylaşılır, bu yüzden aynı servisin iki hesabı burada aynı giriştir.</string>
+    <string name="sod_room_profile_web_signin">Giriş, üyenin uygulama içi web sayfasında yaşar</string>
+    <string name="sod_room_model_web_note">Deneysel üye: burada model seçilmez. Web üyeleri servisin normal sohbetini, GLM API üyesi resmi ücretsiz modeli kullanır.</string>
+    <string name="sod_room_glm_api_key">GLM resmi ücretsiz API anahtarı</string>
+    <string name="sod_room_glm_api_key_note">Kendi ücretsiz Z.ai anahtarınız. Yalnızca bu cihazda şifreli saklanır, asla odada veya günlüklerde değil. Kaydedilen anahtarı korumak için düzenlemede boş bırakın.</string>
 </resources>

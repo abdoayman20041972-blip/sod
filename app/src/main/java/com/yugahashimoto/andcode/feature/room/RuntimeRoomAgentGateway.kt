@@ -82,6 +82,11 @@ class RuntimeRoomAgentGateway(
     private val workspacePath: String,
     private val approvals: RoomApprovalBroker,
     private val manual: RoomManualBroker = RoomManualBroker(),
+    /** Phase 11 web members: the card's WebView bridge answers through here. */
+    private val web: RoomWebBroker = RoomWebBroker(),
+    /** Phase 11 GLM API member: reads the owner's key from encrypted storage. */
+    private val glmApiKeyFor: (profileId: String) -> String? = { null },
+    private val glmApiClient: GlmApiClient = GlmApiClient(),
     /** Null when the local PRoot runtime is ready, else a user-readable reason. */
     private val ensureLocalRuntime: suspend () -> String?,
     private val approvalTimeoutMillis: Long = RoomPolicy().approvalTimeoutMillis,
@@ -105,6 +110,10 @@ class RuntimeRoomAgentGateway(
         val result =
             if (RoomTools.isManual(request.member.toolId)) {
                 runManualTurn(request)
+            } else if (RoomTools.isWeb(request.member.toolId)) {
+                runWebTurn(request)
+            } else if (RoomTools.isGlmApi(request.member.toolId)) {
+                runGlmApiTurn(request)
             } else {
                 when (val preparation = prepareTurn(request)) {
                     is Preparation.Rejected -> preparation.failure
@@ -205,6 +214,159 @@ class RuntimeRoomAgentGateway(
             throw cancellation
         }
     }
+
+    /**
+     * A phase 11 web turn: record the run, show the owner the member's own
+     * WebView card (sign-in by hand there, captcha included), and wait for
+     * the bridge to type the secret-redacted packet and read the reply
+     * back. The reply is untrusted member text; it grants no approval and
+     * the member has no tools. A bridge failure or cancel fails the turn
+     * loudly — never an invented reply, never a silent manual fallback.
+     */
+    private suspend fun runWebTurn(request: RoomTurnRequest): RoomTurnResult {
+        val member = request.member
+        val preset = RoomTools.webPreset(member.toolId) ?: "web"
+        val run = experimentalRun(request)
+        repository.upsertRun(run)
+        val packetReport = SecretRedaction.redactWithReport(request.contextPacket)
+        audit(
+            RoomAuditType.TURN_DELIVERED,
+            member,
+            actorKind = "SYSTEM",
+            detail = "web:$preset ${request.kind.name}",
+        )
+        if (packetReport.hasSecrets) {
+            audit(
+                RoomAuditType.REDACTION_APPLIED,
+                member,
+                actorKind = "SYSTEM",
+                redaction = packetReport,
+                detail = "web-packet",
+            )
+        }
+        return try {
+            val decision =
+                web.awaitDecision(
+                    PendingWebTask(
+                        id = run.id,
+                        roomId = roomId,
+                        memberId = member.id,
+                        memberSlug = member.mentionSlug,
+                        memberName = member.displayName,
+                        accountProfileId = member.accountProfileId,
+                        preset = preset,
+                        kind = request.kind,
+                        packet = packetReport.text,
+                        redactionCount = packetReport.totalCount,
+                        redactionKinds = packetReport.kindsSummary(),
+                    ),
+                )
+            when (decision) {
+                is WebTaskDecision.Completed -> {
+                    val reply = decision.reply.trim()
+                    audit(
+                        RoomAuditType.WEB_IMPORTED,
+                        member,
+                        actorKind = "SYSTEM",
+                        redaction = SecretRedaction.redactWithReport(reply),
+                        detail = if (reply.isEmpty()) "empty" else "reply",
+                    )
+                    if (reply.isEmpty()) {
+                        repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                        RoomTurnResult.Failure(
+                            "Web reply for @${member.mentionSlug} was empty; nothing was imported.",
+                        )
+                    } else {
+                        repository.upsertRun(run.copy(state = RUN_COMPLETED, finishedAtMillis = clock()))
+                        RoomTurnResult.Reply(text = reply)
+                    }
+                }
+                is WebTaskDecision.Failed -> {
+                    audit(RoomAuditType.WEB_FAILED, member, actorKind = "SYSTEM", detail = "bridge")
+                    repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                    RoomTurnResult.Failure(
+                        "Web member @${member.mentionSlug} failed: ${decision.reason}",
+                    )
+                }
+                WebTaskDecision.Cancelled -> {
+                    audit(RoomAuditType.WEB_CANCELLED, member, actorKind = "USER")
+                    repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                    RoomTurnResult.Failure("Web task for @${member.mentionSlug} was cancelled by the owner.")
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            runCatching {
+                repository.upsertRun(run.copy(state = RUN_INTERRUPTED, finishedAtMillis = clock()))
+            }
+            throw cancellation
+        }
+    }
+
+    /**
+     * A phase 11 GLM API-key turn: one official chat completion with the
+     * owner's free key, read from encrypted storage at turn time. No
+     * tools, untrusted reply text, loud failure on a missing key or any
+     * HTTP/parse error; the key itself is never audited or logged.
+     */
+    private suspend fun runGlmApiTurn(request: RoomTurnRequest): RoomTurnResult {
+        val member = request.member
+        val run = experimentalRun(request)
+        repository.upsertRun(run)
+        val packetReport = SecretRedaction.redactWithReport(request.contextPacket)
+        audit(
+            RoomAuditType.TURN_DELIVERED,
+            member,
+            actorKind = "SYSTEM",
+            detail = "glm-api ${request.kind.name}",
+        )
+        if (packetReport.hasSecrets) {
+            audit(
+                RoomAuditType.REDACTION_APPLIED,
+                member,
+                actorKind = "SYSTEM",
+                redaction = packetReport,
+                detail = "glm-api-packet",
+            )
+        }
+        return try {
+            when (val outcome = glmApiClient.runTurn(glmApiKeyFor(member.accountProfileId), packetReport.text)) {
+                is GlmApiOutcome.Reply -> {
+                    audit(
+                        RoomAuditType.WEB_IMPORTED,
+                        member,
+                        actorKind = "SYSTEM",
+                        redaction = SecretRedaction.redactWithReport(outcome.text),
+                        detail = "glm-api-reply",
+                    )
+                    repository.upsertRun(run.copy(state = RUN_COMPLETED, finishedAtMillis = clock()))
+                    RoomTurnResult.Reply(text = outcome.text)
+                }
+                is GlmApiOutcome.Failed -> {
+                    audit(RoomAuditType.WEB_FAILED, member, actorKind = "SYSTEM", detail = "glm-api")
+                    repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+                    RoomTurnResult.Failure("GLM API member @${member.mentionSlug} failed: ${outcome.reason}")
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            runCatching {
+                repository.upsertRun(run.copy(state = RUN_INTERRUPTED, finishedAtMillis = clock()))
+            }
+            throw cancellation
+        }
+    }
+
+    /** The outbox run record shared by manual/web/GLM-API experimental turns. */
+    private fun experimentalRun(request: RoomTurnRequest): RunEntity =
+        RunEntity(
+            id = UUID.randomUUID().toString(),
+            roomId = roomId,
+            memberId = request.member.id,
+            state = RUN_RUNNING,
+            startedAtMillis = clock(),
+            sendFingerprint = RoomFingerprints.turn(roomId, request.member.id, request.contextPacket),
+            kind = request.kind.name,
+            readOnly = request.readOnly,
+        )
 
     /** A turn that passed every preflight check: the connected target and its session. */
     private data class PreparedTurn(
@@ -573,7 +735,7 @@ class RuntimeRoomAgentGateway(
             run.accountProfileId != null && run.accountProfileId != member.accountProfileId
         val foreignTool = run.toolId != null && run.toolId != member.toolId
         if (run.memberId != member.id || foreignAccount || foreignTool) return null
-        val sessionId = run.sessionId.takeUnless { RoomTools.isManual(member.toolId) }
+        val sessionId = run.sessionId.takeUnless { isExperimentalTool(member.toolId) }
         val baselineIds =
             run.baselineMessageIds?.split("\n")?.filter { it.isNotEmpty() }?.toSet()
         val target: RuntimeTarget? =

@@ -141,6 +141,9 @@ internal fun MemberLine(
             .ifBlank { stringResource(R.string.sod_room_model_default) }
     val badges = mutableListOf(toolLabel(member.toolId))
     if (RoomTools.isManual(member.toolId)) badges += stringResource(R.string.sod_room_manual_badge)
+    if (RoomTools.isWeb(member.toolId) || RoomTools.isGlmApi(member.toolId)) {
+        badges += stringResource(R.string.sod_room_web_badge)
+    }
     if (member.isLeader) badges += stringResource(R.string.sod_room_leader_badge)
     if (!member.enabled) badges += stringResource(R.string.sod_room_disabled_badge)
     if (profile != null && profile.configDirRef == CONFIG_DIR_CURRENT) {
@@ -460,6 +463,9 @@ private fun auditTypeLabel(type: RoomAuditType): Int =
         RoomAuditType.MANUAL_COPIED -> R.string.sod_room_audit_type_manual_copied
         RoomAuditType.MANUAL_IMPORTED -> R.string.sod_room_audit_type_manual_imported
         RoomAuditType.MANUAL_CANCELLED -> R.string.sod_room_audit_type_manual_cancelled
+        RoomAuditType.WEB_IMPORTED -> R.string.sod_room_audit_type_web_imported
+        RoomAuditType.WEB_FAILED -> R.string.sod_room_audit_type_web_failed
+        RoomAuditType.WEB_CANCELLED -> R.string.sod_room_audit_type_web_cancelled
         RoomAuditType.REDACTION_APPLIED -> R.string.sod_room_audit_type_redaction_applied
         RoomAuditType.AUDIT_EXPORTED -> R.string.sod_room_audit_type_audit_exported
     }
