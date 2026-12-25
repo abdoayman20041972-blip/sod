@@ -14,13 +14,14 @@ import com.yugahashimoto.andcode.runtime.local.AgentPaths
  * service); an account profile is a neutral descriptor with no token, key, or
  * credential; nothing rotates or falls back between accounts.
  *
- * Owner decision (2026-12-25): one simple screen in this order — provider,
- * account, mention name, roles. The account is picked by the name the owner
- * wrote for it, or a new account is created simply by writing a new name;
- * there is no profile screen, no source field, and no warning. Internally
- * the profile still isolates the member's HOME. The mention name is the
- * member's name (one field, @slug itself); the display name derives from it.
- * The account default model is preselected and changing it is optional.
+ * Owner decision (2026-12-25, final): the first screen is only this, in
+ * order — room name, provider, account, function (roles), model. The
+ * account is picked by the name the owner wrote for it, or a new account is
+ * created simply by writing a new name; a new internal profile is named
+ * after the room automatically, with no field for it. There is no profile
+ * screen, no source field, and no warning. The member/mention name derives
+ * automatically; it is not a field. The account default model is
+ * preselected and changing it is optional.
  */
 
 /** How this member's internal account profile is resolved on save. */
@@ -46,14 +47,16 @@ const val AUTO_PROFILE_SOURCE_LABEL = "auto"
  * Resolves the account name from the setup screen to its internal profile:
  * a name the owner already wrote for this tool reuses that account (same
  * isolated HOME, same sign-in; the member's current profile wins when names
- * repeat), and any other name creates the account simply by being written.
- * Null only for a blank name, which cannot confirm.
+ * repeat), and any other name creates the account simply by being written —
+ * the new profile is named [newProfileName] (the room name, automatically)
+ * when given. Null only for a blank name, which cannot confirm.
  */
 fun resolveAccountChoice(
     accountName: String,
     toolId: String,
     profiles: List<AccountProfileEntity>,
     currentProfileId: String? = null,
+    newProfileName: String = "",
 ): ProfileChoice? {
     val name = accountName.trim()
     if (name.isEmpty()) return null
@@ -70,7 +73,7 @@ fun resolveAccountChoice(
             sourceLabel = profile.sourceLabel,
         )
     } ?: ProfileChoice.New(
-        displayName = name,
+        displayName = newProfileName.trim().ifBlank { name },
         sourceLabel = AUTO_PROFILE_SOURCE_LABEL,
     )
 }
@@ -252,23 +255,46 @@ fun isSlugTaken(
             member.mentionSlug.equals(slug, ignoreCase = true)
     }
 
+/** Fallback mention slug when a name yields nothing routable. */
+private const val FALLBACK_SLUG = "member"
+
 /**
- * The simple setup screen's whole validation: a mention name (which is also
- * the member's name) that is routable and not already taken in the room, and
- * an account name — an existing one picked, or a new one written. Roles,
- * model, and everything else is optional or preselected, so none of it can
- * block confirming.
+ * Derives the member/mention name automatically — it is not a field on the
+ * setup screen. Runs of characters the parser cannot route collapse to one
+ * hyphen, edge hyphens/underscores drop, and a name with nothing routable —
+ * or one landing on the reserved @all — falls back to a plain slug. When
+ * the result is already taken in the room, a numeric suffix keeps it unique.
+ */
+fun deriveMentionSlug(
+    name: String,
+    takenSlugs: Collection<String> = emptyList(),
+): String {
+    val base =
+        name.trim().lowercase()
+            .replace(Regex("[^\\p{L}\\p{N}_-]+"), "-")
+            .trim('-', '_')
+            .takeIf { isValidMentionSlug(it) }
+            ?: FALLBACK_SLUG
+    val taken = takenSlugs.map { it.lowercase() }.toSet()
+    if (base.lowercase() !in taken) return base
+    var suffix = 2
+    while ("$base-$suffix".lowercase() in taken) suffix++
+    return "$base-$suffix"
+}
+
+/**
+ * The simple setup screen's whole validation: a room name when creating the
+ * room (the profile and mention names derive from it), and an account name
+ * — an existing one picked, or a new one written. Function, model, and
+ * everything else is optional or preselected, so none of it can block
+ * confirming.
  */
 fun canConfirmMemberSetup(
-    mentionName: String,
+    roomName: String,
     accountName: String,
-    takenSlugs: Collection<String> = emptyList(),
-): Boolean {
-    val slug = mentionName.trim()
-    return accountName.isNotBlank() &&
-        isValidMentionSlug(slug) &&
-        takenSlugs.none { it.equals(slug, ignoreCase = true) }
-}
+    roomNameRequired: Boolean,
+): Boolean =
+    accountName.isNotBlank() && (!roomNameRequired || roomName.isNotBlank())
 
 /**
  * The stored role text: the preset roles picked on the setup screen (in

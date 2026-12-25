@@ -39,9 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -158,6 +156,7 @@ fun RoomListScreen(
             mode = MemberSetupMode.CREATE_ROOM,
             title = stringResource(R.string.sod_room_create),
             confirmLabel = stringResource(R.string.sod_room_create_action),
+            roomName = "",
             initialMember = null,
             initialProfile = null,
             roomMembers = emptyList(),
@@ -228,16 +227,17 @@ private val ROLE_PRESET_LABELS =
     )
 
 /**
- * One simple setup screen for creating a room (with its first member), adding
- * a member, and editing one, in the owner's order (2026-12-25): provider on
- * top, then the account — picked by the name the owner wrote for it, or a
- * new account created simply by writing a new name in the same field, with
- * no profile screen, no source field, and no warning — then the mention
- * name, which is the member's name itself (@slug, one field), then preset
- * roles as multi-select chips plus a free-text function. Everything after
- * that is optional or automatic: the account default model is preselected
- * and changing it is optional on the same screen. Internally the account
- * profile still isolates the member's HOME.
+ * The one simple setup screen — creating a room, adding a member, and
+ * editing one — in the owner's final order (2026-12-25) and nothing else:
+ * room name (when creating), provider at the front, account, function
+ * (preset roles multi-select plus a free-text function), model. The account
+ * is picked by the name the owner wrote for it, or a new account is created
+ * simply by writing a new name in the same field; a new internal profile is
+ * named after the room automatically, with no field for it, no source
+ * field, and no warning. The member/mention name derives automatically.
+ * The account default model is preselected and changing it is optional.
+ * Permission, enabled, and leadership are not fields: defaults for a new
+ * member (leader for a room's first), preserved when editing.
  *
  * Movement: the dialog content has one fixed height and its own scroll
  * state, so loading models, an error line, or switching provider never
@@ -252,6 +252,7 @@ private fun MemberSetupDialog(
     mode: MemberSetupMode,
     title: String,
     confirmLabel: String,
+    roomName: String,
     initialMember: MemberEntity?,
     initialProfile: AccountProfileEntity?,
     roomMembers: List<MemberEntity>,
@@ -262,29 +263,17 @@ private fun MemberSetupDialog(
     val catalogState by viewModel.catalog.collectAsState()
     val presetLabels = ROLE_PRESET_LABELS.map { stringResource(it) }
     val stateKey = initialMember?.id
-    var roomTitle by remember(stateKey) { mutableStateOf("") }
+    var roomTitle by remember(stateKey) { mutableStateOf(roomName) }
     var toolId by remember(stateKey) { mutableStateOf(initialMember?.toolId ?: "opencode") }
     var accountName by remember(stateKey) { mutableStateOf(initialProfile?.displayName ?: "") }
     // Editing starts from the member's own account; a new member starts
     // untouched so the first saved account of the provider is preselected.
     var accountTouched by remember(stateKey) { mutableStateOf(initialMember != null) }
-    var slug by remember(stateKey) { mutableStateOf(initialMember?.mentionSlug ?: "") }
     var selectedRoles by remember(stateKey) {
         mutableStateOf(splitMemberRoles(initialMember?.role ?: "", presetLabels).first)
     }
     var customRole by remember(stateKey) {
         mutableStateOf(splitMemberRoles(initialMember?.role ?: "", presetLabels).second)
-    }
-    var permission by remember(stateKey) {
-        mutableStateOf(
-            initialMember?.permission
-                ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
-                ?: MemberPermission.WRITE_WITH_APPROVAL,
-        )
-    }
-    var enabled by remember(stateKey) { mutableStateOf(initialMember?.enabled ?: true) }
-    var isLeader by remember(stateKey) {
-        mutableStateOf(initialMember?.isLeader ?: (mode == MemberSetupMode.CREATE_ROOM))
     }
     var modelChoice by remember(stateKey) {
         mutableStateOf(
@@ -311,13 +300,12 @@ private fun MemberSetupDialog(
         }
     }
 
-    val takenSlugs =
-        roomMembers.filter { it.id != initialMember?.id }.map { it.mentionSlug }
-    val slugTaken = slug.isNotBlank() && takenSlugs.any { it.equals(slug, ignoreCase = true) }
-    val slugInvalid = slug.isNotBlank() && !isValidMentionSlug(slug)
     val canConfirm =
-        canConfirmMemberSetup(slug, accountName, takenSlugs) &&
-            (RoomTools.isManual(toolId) || modelChoice != ModelChoice.Undecided)
+        canConfirmMemberSetup(
+            roomName = roomTitle,
+            accountName = accountName,
+            roomNameRequired = mode == MemberSetupMode.CREATE_ROOM,
+        ) && (RoomTools.isManual(toolId) || modelChoice != ModelChoice.Undecided)
     // One fixed content height for every state of this dialog, capped so the
     // dialog itself still fits smaller screens; the content scrolls inside.
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
@@ -343,6 +331,15 @@ private fun MemberSetupDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.heightIn(min = 18.dp),
                 )
+                if (mode == MemberSetupMode.CREATE_ROOM) {
+                    OutlinedTextField(
+                        value = roomTitle,
+                        onValueChange = { roomTitle = it },
+                        label = { Text(stringResource(R.string.sod_room_title_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 ToolPicker(
                     toolId = toolId,
                     onPick = { picked ->
@@ -366,24 +363,6 @@ private fun MemberSetupDialog(
                         accountName = it
                         accountTouched = true
                     },
-                )
-                OutlinedTextField(
-                    value = slug,
-                    onValueChange = { slug = it.trim() },
-                    label = { Text(stringResource(R.string.sod_room_member_slug)) },
-                    singleLine = true,
-                    supportingText = {
-                        when {
-                            slugTaken -> Text(stringResource(R.string.sod_room_slug_taken))
-                            slugInvalid -> Text(stringResource(R.string.sod_room_member_slug_invalid))
-                        }
-                    },
-                    colors =
-                        OutlinedTextFieldDefaults.colors(
-                            focusedSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unfocusedSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                    modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
                     text = stringResource(R.string.sod_room_member_role),
@@ -416,15 +395,6 @@ private fun MemberSetupDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (mode == MemberSetupMode.CREATE_ROOM) {
-                    OutlinedTextField(
-                        value = roomTitle,
-                        onValueChange = { roomTitle = it },
-                        label = { Text(stringResource(R.string.sod_room_title_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
                 if (!RoomTools.isManual(toolId)) {
                     ModelSection(
                         toolId = toolId,
@@ -439,44 +409,6 @@ private fun MemberSetupDialog(
                         onRetry = { viewModel.loadCatalog(toolId) },
                     )
                 }
-                PickerField(
-                    label = stringResource(R.string.sod_room_permission),
-                    value =
-                        stringResource(
-                            if (permission == MemberPermission.READ_ONLY) {
-                                R.string.sod_room_permission_read_only
-                            } else {
-                                R.string.sod_room_permission_write
-                            },
-                        ),
-                    options =
-                        listOf(
-                            MemberPermission.WRITE_WITH_APPROVAL.name to
-                                stringResource(R.string.sod_room_permission_write),
-                            MemberPermission.READ_ONLY.name to
-                                stringResource(R.string.sod_room_permission_read_only),
-                        ),
-                    onPick = { picked ->
-                        picked?.let { permission = MemberPermission.valueOf(it) }
-                    },
-                )
-                SwitchRow(
-                    label = stringResource(R.string.sod_room_member_enabled),
-                    checked = enabled,
-                    onCheckedChange = { enabled = it },
-                )
-                SwitchRow(
-                    label = stringResource(R.string.sod_room_member_leader),
-                    checked = isLeader,
-                    onCheckedChange = { isLeader = it },
-                )
-                if (isLeader && roomMembers.any { it.isLeader && it.id != initialMember?.id }) {
-                    Text(
-                        text = stringResource(R.string.sod_room_leader_transfer_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         },
         confirmButton = {
@@ -489,11 +421,20 @@ private fun MemberSetupDialog(
                             toolId = toolId,
                             profiles = profiles,
                             currentProfileId = initialMember?.accountProfileId,
+                            // A new profile is named after the room, automatically.
+                            newProfileName = roomTitle,
                         )
                     if (profileChoice != null) {
+                        // The member/mention name derives automatically; an
+                        // edit keeps the member's existing mention name.
+                        val slug =
+                            initialMember?.mentionSlug
+                                ?: deriveMentionSlug(
+                                    name = accountName.ifBlank { roomTitle },
+                                    takenSlugs = roomMembers.map { it.mentionSlug },
+                                )
                         val setup =
                             MemberSetup(
-                                // The mention name is the member's name itself.
                                 memberName = slug,
                                 mentionSlug = slug,
                                 role =
@@ -504,9 +445,14 @@ private fun MemberSetupDialog(
                                 toolId = toolId,
                                 modelChoice = modelChoice,
                                 profileChoice = profileChoice,
-                                permission = permission,
-                                isLeader = isLeader,
-                                enabled = enabled,
+                                permission =
+                                    initialMember?.permission
+                                        ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
+                                        ?: MemberPermission.WRITE_WITH_APPROVAL,
+                                isLeader =
+                                    initialMember?.isLeader
+                                        ?: (mode == MemberSetupMode.CREATE_ROOM),
+                                enabled = initialMember?.enabled ?: true,
                             )
                         onConfirm(setup, roomTitle.trim()) { result ->
                             errorResult =
@@ -589,22 +535,6 @@ private fun setupErrorText(result: MemberSetupResult): String =
             MemberSetupResult.SUCCESS -> R.string.sod_room_save
         },
     )
-
-@Composable
-private fun SwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
 
 /**
  * Optional model change on the setup screen: the account default is already
@@ -991,6 +921,7 @@ private fun RoomMemberDialogs(
             mode = MemberSetupMode.ADD_MEMBER,
             title = stringResource(R.string.sod_room_add_member),
             confirmLabel = stringResource(R.string.sod_room_add_member),
+            roomName = room.title,
             initialMember = null,
             initialProfile = null,
             roomMembers = members,
@@ -1010,6 +941,7 @@ private fun RoomMemberDialogs(
             mode = MemberSetupMode.EDIT_MEMBER,
             title = stringResource(R.string.sod_room_edit_member),
             confirmLabel = stringResource(R.string.sod_room_save),
+            roomName = room.title,
             initialMember = member,
             initialProfile = profiles.firstOrNull { it.id == member.accountProfileId },
             roomMembers = members,

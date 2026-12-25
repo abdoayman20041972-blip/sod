@@ -8,9 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The simple setup screen's pure decisions (owner order 2026-12-25):
- * provider, account by the name the owner wrote, mention name as the
- * member's name, preset roles multi-select plus a free function.
+ * The simple setup screen's pure decisions (owner final order 2026-12-25):
+ * room name, provider, account by the name the owner wrote, function
+ * (preset roles multi-select plus a free function), model. The mention
+ * name derives automatically and a new profile is named after the room.
  */
 class RoomMemberSetupSimplifyTest {
     private fun profile(
@@ -46,11 +47,16 @@ class RoomMemberSetupSimplifyTest {
     }
 
     @Test
-    fun `writing a new account name creates the account`() {
+    fun `writing a new account name creates the account named after the room`() {
         val profiles = listOf(profile("p1", "الحساب الأول"))
         assertEquals(
-            ProfileChoice.New("حساب جديد", AUTO_PROFILE_SOURCE_LABEL),
-            resolveAccountChoice("حساب جديد", "opencode", profiles),
+            ProfileChoice.New("غرفة التطوير", AUTO_PROFILE_SOURCE_LABEL),
+            resolveAccountChoice(
+                "حساب جديد",
+                "opencode",
+                profiles,
+                newProfileName = "غرفة التطوير",
+            ),
         )
         assertNull(resolveAccountChoice("  ", "opencode", profiles))
     }
@@ -69,14 +75,26 @@ class RoomMemberSetupSimplifyTest {
     }
 
     @Test
-    fun `confirm needs only a mention name and an account name`() {
-        assertTrue(canConfirmMemberSetup("منفذ", "الحساب الأول"))
-        assertTrue(canConfirmMemberSetup("ali-1", "حساب جديد", takenSlugs = listOf("sara")))
-        assertFalse(canConfirmMemberSetup("", "الحساب الأول"))
-        assertFalse(canConfirmMemberSetup("has space", "الحساب الأول"))
-        assertFalse(canConfirmMemberSetup("all", "الحساب الأول"))
-        assertFalse(canConfirmMemberSetup("Ali", "الحساب الأول", takenSlugs = listOf("ali")))
-        assertFalse(canConfirmMemberSetup("منفذ", " "))
+    fun `confirm needs only the room name when creating and an account name`() {
+        assertTrue(canConfirmMemberSetup("غرفة", "الحساب الأول", roomNameRequired = true))
+        assertFalse(canConfirmMemberSetup("", "الحساب الأول", roomNameRequired = true))
+        assertFalse(canConfirmMemberSetup("غرفة", " ", roomNameRequired = true))
+        // Adding or editing: the room already has its name.
+        assertTrue(canConfirmMemberSetup("غرفة", "حساب جديد", roomNameRequired = false))
+        assertFalse(canConfirmMemberSetup("غرفة", "", roomNameRequired = false))
+    }
+
+    @Test
+    fun `mention name derives automatically and stays unique`() {
+        assertEquals("الحساب-الأول", deriveMentionSlug("الحساب الأول"))
+        assertEquals("ali-1", deriveMentionSlug(" Ali 1 "))
+        assertEquals("member", deriveMentionSlug("!!!"))
+        assertEquals("member", deriveMentionSlug("all"))
+        assertEquals(
+            "الحساب-الأول-2",
+            deriveMentionSlug("الحساب الأول", takenSlugs = listOf("الحساب-الأول")),
+        )
+        assertEquals("ali-3", deriveMentionSlug("ali", takenSlugs = listOf("Ali", "ali-2")))
     }
 
     @Test
