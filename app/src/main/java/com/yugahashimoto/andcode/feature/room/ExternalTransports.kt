@@ -197,7 +197,7 @@ object UnboundTelegramMtProtoClient : TelegramMtProtoClient {
         peer: String,
         text: String,
     ): String =
-        throw IllegalStateException(
+        error(
             "No MTProto client is bound in this build, so the Telegram relay cannot send. " +
                 "Your dedicated-account setup is saved; bind an MTProto client to enable " +
                 "external:instinct. Nothing was sent.",

@@ -304,7 +304,7 @@ class RoomExternalTest {
     @Test
     fun `external delegate does not continue and external never leads`() =
         runTest {
-            val replies =
+            val replies: ArrayDeque<RoomTurnResult> =
                 ArrayDeque(
                     listOf(
                         RoomTurnResult.Reply("partial, still working"),
