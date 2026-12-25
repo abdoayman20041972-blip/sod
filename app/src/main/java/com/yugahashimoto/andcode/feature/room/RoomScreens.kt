@@ -563,6 +563,60 @@ private fun setupErrorText(result: MemberSetupResult): String =
         },
     )
 
+@Suppress("LongParameterList") // External account fields, hoisted from the wizard step.
+@Composable
+private fun WizardExternalFields(
+    toolId: String,
+    externalEndpoint: String,
+    onExternalEndpointChange: (String) -> Unit,
+    telegramApiId: String,
+    onTelegramApiIdChange: (String) -> Unit,
+    telegramApiHash: String,
+    onTelegramApiHashChange: (String) -> Unit,
+) {
+    // Phase 12 dedicated-account setup, entered by the owner here and
+    // saved encrypted under the profile; never shown again or audited.
+    OutlinedTextField(
+        value = externalEndpoint,
+        onValueChange = onExternalEndpointChange,
+        label = {
+            Text(
+                stringResource(
+                    if (toolId == "external:instinct") {
+                        R.string.sod_room_external_endpoint_instinct
+                    } else {
+                        R.string.sod_room_external_endpoint_muse
+                    },
+                ),
+            )
+        },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (toolId == "external:instinct") {
+        OutlinedTextField(
+            value = telegramApiId,
+            onValueChange = onTelegramApiIdChange,
+            label = { Text(stringResource(R.string.sod_room_external_telegram_api_id)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = telegramApiHash,
+            onValueChange = onTelegramApiHashChange,
+            label = { Text(stringResource(R.string.sod_room_external_telegram_api_hash)) },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    Text(
+        text = stringResource(R.string.sod_room_external_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+    )
+}
+
 @Suppress("LongParameterList", "LongMethod") // Wizard step state, hoisted from the dialog.
 @Composable
 private fun WizardAccountStep(
@@ -640,46 +694,14 @@ private fun WizardAccountStep(
         )
     }
     if (RoomTools.isExternal(toolId)) {
-        // Phase 12 dedicated-account setup, entered by the owner here and
-        // saved encrypted under the profile; never shown again or audited.
-        OutlinedTextField(
-            value = externalEndpoint,
-            onValueChange = onExternalEndpointChange,
-            label = {
-                Text(
-                    stringResource(
-                        if (toolId == "external:instinct") {
-                            R.string.sod_room_external_endpoint_instinct
-                        } else {
-                            R.string.sod_room_external_endpoint_muse
-                        },
-                    ),
-                )
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (toolId == "external:instinct") {
-            OutlinedTextField(
-                value = telegramApiId,
-                onValueChange = onTelegramApiIdChange,
-                label = { Text(stringResource(R.string.sod_room_external_telegram_api_id)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = telegramApiHash,
-                onValueChange = onTelegramApiHashChange,
-                label = { Text(stringResource(R.string.sod_room_external_telegram_api_hash)) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Text(
-            text = stringResource(R.string.sod_room_external_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
+        WizardExternalFields(
+            toolId = toolId,
+            externalEndpoint = externalEndpoint,
+            onExternalEndpointChange = onExternalEndpointChange,
+            telegramApiId = telegramApiId,
+            onTelegramApiIdChange = onTelegramApiIdChange,
+            telegramApiHash = telegramApiHash,
+            onTelegramApiHashChange = onTelegramApiHashChange,
         )
     }
     if (RoomTools.isGlmApi(toolId)) {
