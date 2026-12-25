@@ -70,6 +70,15 @@ data class MemberSetup(
      * redacted [toString]).
      */
     val glmApiKey: String = "",
+    /**
+     * Phase 12 external setup entered in the wizard: mused guest path (blank
+     * discovers) or Telegram peer, plus the dedicated account's MTProto API
+     * credentials for Instinct. Saved encrypted under the account profile by
+     * the coordinator; never persisted on the member row or audited.
+     */
+    val externalEndpoint: String = "",
+    val telegramApiId: String = "",
+    val telegramApiHash: String = "",
 ) {
     override fun toString(): String =
         "MemberSetup(memberName=$memberName, mentionSlug=$mentionSlug, toolId=$toolId, " +
@@ -106,7 +115,8 @@ fun normalizeModelChoice(
     toolId: String,
     choice: ModelChoice,
 ): ProviderModel? {
-    if (isExperimentalTool(toolId)) return ProviderModel(null, null)
+    // Manual, web, GLM API, and external members have no model picked in the app.
+    if (isExperimentalTool(toolId) || RoomTools.isExternal(toolId)) return ProviderModel(null, null)
     return when (choice) {
         ModelChoice.Undecided -> null
         ModelChoice.AccountDefault -> ProviderModel(null, null)
@@ -128,7 +138,7 @@ fun modelChoiceOf(
     modelId: String?,
 ): ModelChoice =
     when {
-        isExperimentalTool(toolId) -> ModelChoice.AccountDefault
+        isExperimentalTool(toolId) || RoomTools.isExternal(toolId) -> ModelChoice.AccountDefault
         providerId != null && modelId != null -> ModelChoice.Specific(providerId, modelId)
         modelId != null -> {
             // Legacy fixed-provider rows may carry a model without a provider;
@@ -161,7 +171,7 @@ fun catalogModelOptions(
     catalog: ProviderCatalog,
     toolId: String,
 ): List<CatalogModelOption> {
-    if (isExperimentalTool(toolId)) return emptyList()
+    if (isExperimentalTool(toolId) || RoomTools.isExternal(toolId)) return emptyList()
     val fixedProvider = RoomTools.fixedProviderId(toolId)
     return catalog.all
         .filter { provider ->
@@ -249,6 +259,11 @@ fun configDirRefFor(
         RoomTools.isManual(toolId) -> CONFIG_DIR_MANUAL
         RoomTools.isWeb(toolId) -> CONFIG_DIR_WEB
         RoomTools.isGlmApi(toolId) -> CONFIG_DIR_GLM_API
+        // Phase 12: the profile is the dedicated external account; its setup
+        // (mused path / Telegram peer and API credentials) lives encrypted in
+        // ExternalMemberConfigStore under this profile id, never in this ref.
+        RoomTools.isExternal(toolId) ->
+            "external:${RoomTools.externalPreset(toolId)}:${AgentPaths.sanitizeAccountId(profileId)}"
         else -> AgentPaths.configDirRef(toolId, profileId)
     }
 
@@ -277,7 +292,7 @@ fun currentSlotConflicts(
     toolId: String,
     excludingProfileId: String? = null,
 ): List<AccountProfileEntity> {
-    if (isExperimentalTool(toolId)) return emptyList()
+    if (isExperimentalTool(toolId) || RoomTools.isExternal(toolId)) return emptyList()
     return profiles.filter { profile ->
         profile.id != excludingProfileId &&
             profile.toolId == toolId &&

@@ -158,6 +158,24 @@ object RoomTools {
     const val MANUAL_PREFIX = "manual:"
 
     /**
+     * Phase 12 experimental external members: `external:muse` (local mused
+     * over ACP inside PRoot) and `external:instinct` (Telegram relay), each
+     * bound to a dedicated account profile the owner opted into, accepting
+     * the ban risk on that dedicated account only. External speech is data,
+     * never a command or an approval; see RoomExternal.kt for the boundaries.
+     */
+    const val EXTERNAL_PREFIX = "external:"
+
+    /** External experimental destinations, by preset id after [EXTERNAL_PREFIX]. */
+    val EXTERNAL_PRESETS = listOf("muse", "instinct")
+
+    fun isExternal(toolId: String): Boolean =
+        toolId.startsWith(EXTERNAL_PREFIX) &&
+            toolId.removePrefix(EXTERNAL_PREFIX) in EXTERNAL_PRESETS
+
+    fun externalPreset(toolId: String): String? = toolId.removePrefix(EXTERNAL_PREFIX).takeIf { isExternal(toolId) }
+
+    /**
      * Manual experimental destinations, by preset id after [MANUAL_PREFIX]: one
      * generic manual pattern with a selectable service list, not a special
      * member type per service. Chinese models sit here because inside OpenCode

@@ -146,8 +146,12 @@ class RoomEngine(
                         "No known member was mentioned; nothing ran.",
                     )
                 else -> {
+                    // Role ceiling (Phase 12): an external member never leads,
+                    // even if a stored row marks it leader.
                     val leader =
-                        membersBySlug.values.firstOrNull { it.isLeader }
+                        membersBySlug.values.firstOrNull {
+                            it.isLeader && !RoomTools.isExternal(it.toolId)
+                        }
                             ?: return@withLock outcome(
                                 RoomStopReason.NO_TARGET,
                                 0,
@@ -253,6 +257,8 @@ class RoomEngine(
         // out and pasting the reply back, and a web member may wait on the
         // owner signing in by hand, so both get the manual timeout, not the
         // official tool turn timeout. The GLM API member answers directly.
+        // An external member (Phase 12) is a real transport with
+        // cancellation, so it keeps the turn timeout.
         val timeoutMillis =
             if (RoomTools.isManual(item.member.toolId) || RoomTools.isWeb(item.member.toolId)) {
                 policy.manualTurnTimeoutMillis
@@ -266,7 +272,10 @@ class RoomEngine(
                         member = item.member,
                         contextPacket = packet,
                         kind = item.kind,
-                        readOnly = item.readOnly || item.member.permission == MemberPermission.READ_ONLY,
+                        readOnly =
+                            item.readOnly ||
+                                item.member.permission == MemberPermission.READ_ONLY ||
+                                RoomTools.isExternal(item.member.toolId),
                     ),
                 )
             }
@@ -373,6 +382,15 @@ class RoomEngine(
         consecutiveFailures[item.member.id] = 0
         val reply = append(RoomAuthorKind.MEMBER, item.member.id, result.text, item.depth)
         lastSeenSeq[item.member.id] = reply.seq
+
+        if (RoomTools.isExternal(item.member.toolId)) {
+            // Phase 12 boundary: external speech is data, never a command.
+            // Its mentions route nothing, its [FINAL] ends nothing, it cannot
+            // continue a delegation, and approval-sounding text grants no
+            // approval. Control simply returns to whoever asked.
+            item.resume?.let { queue.addFirst(it) }
+            return
+        }
 
         if (MentionParser.isFinalReply(result.text)) {
             // Delegate finished: control returns to the delegator, if any.

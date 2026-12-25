@@ -239,4 +239,14 @@
     <string name="sod_room_model_web_note">عضو تجريبي: لا نموذج يُختار هنا. أعضاء الويب يستخدمون محادثة الخدمة العادية؛ وعضو GLM بالمفتاح يستخدم النموذج المجاني الرسمي.</string>
     <string name="sod_room_glm_api_key">مفتاح GLM الرسمي المجاني</string>
     <string name="sod_room_glm_api_key_note">مفتاحك المجاني من Z.ai. يُحفظ مشفرًا على هذا الجهاز فقط، لا في الغرفة ولا السجلات. اتركه فارغًا عند التعديل للإبقاء على المحفوظ.</string>
+    <string name="sod_room_external_muse">Muse عبر mused (خارجي، حساب مخصص)</string>
+    <string name="sod_room_external_instinct">Instinct عبر ريلاي Telegram (خارجي، حساب مخصص)</string>
+    <string name="sod_room_external_badge">خارجي تجريبي</string>
+    <string name="sod_room_source_external">خارجي تجريبي على حساب مخصص؛ خطر الحظر مقبول على هذا الحساب فقط؛ الحصة غير مبلغة</string>
+    <string name="sod_room_external_endpoint_muse">مسار mused داخل PRoot (فارغ = اكتشاف)</string>
+    <string name="sod_room_external_endpoint_instinct">اسم مستخدم نظير Telegram</string>
+    <string name="sod_room_external_telegram_api_id">معرف Telegram API (الحساب المخصص)</string>
+    <string name="sod_room_external_telegram_api_hash">مفتاح Telegram API (الحساب المخصص)</string>
+    <string name="sod_room_external_note">عضو خارجي: قراءة فقط ولا يقود أبدًا. كل إرسال يحتاج بطاقة موافقتك لمرة واحدة؛ ردوده بيانات غير موثوقة ولا تمنح موافقة أبدًا. استخدم حسابًا مخصصًا فقط.</string>
+    <string name="sod_room_model_external_note">عضو خارجي تجريبي: لا يُختار نموذج هنا؛ الحساب المخصص يوفره.</string>
 </resources>
