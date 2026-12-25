@@ -30,7 +30,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
-import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.ApprovalRecordEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomAuditEventEntity
@@ -48,7 +47,6 @@ import java.util.Locale
 @Composable
 internal fun MembersUsageSheet(
     members: List<MemberEntity>,
-    profiles: List<AccountProfileEntity>,
     usage: Map<String, MemberUsage>,
     liveTask: RoomTaskCard?,
     lastTask: TaskEntity?,
@@ -81,7 +79,6 @@ internal fun MembersUsageSheet(
             members.forEach { member ->
                 MemberLine(
                     member = member,
-                    profile = profiles.firstOrNull { it.id == member.accountProfileId },
                     running = running,
                     onEdit = { onEdit(member) },
                     onDelete = { onDelete(member) },
@@ -131,7 +128,6 @@ internal fun MembersUsageSheet(
 @Composable
 internal fun MemberLine(
     member: MemberEntity,
-    profile: AccountProfileEntity?,
     running: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -147,17 +143,17 @@ internal fun MemberLine(
     if (RoomTools.isExternal(member.toolId)) badges += stringResource(R.string.sod_room_external_badge)
     if (member.isLeader) badges += stringResource(R.string.sod_room_leader_badge)
     if (!member.enabled) badges += stringResource(R.string.sod_room_disabled_badge)
-    if (profile != null && profile.configDirRef == CONFIG_DIR_CURRENT) {
-        badges += stringResource(R.string.sod_room_profile_not_isolated)
-    }
+    // The account profile is internal only (HOME isolation) and is not shown.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         MemberAvatar(name = member.displayName, memberId = member.id)
         Column {
             Text(
                 text =
-                    stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel) +
-                        " · " + badges.joinToString(" · ") + " · " + member.role +
-                        (profile?.let { " · ${it.displayName} · ${it.sourceLabel}" } ?: ""),
+                    listOf(
+                        stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel),
+                        badges.joinToString(" · "),
+                        member.role,
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

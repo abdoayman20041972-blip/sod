@@ -250,4 +250,20 @@
     <string name="sod_room_external_telegram_api_hash">مفتاح Telegram API (الحساب المخصص)</string>
     <string name="sod_room_external_note">عضو خارجي: قراءة فقط ولا يقود أبدًا. كل إرسال يحتاج بطاقة موافقتك لمرة واحدة؛ ردوده بيانات غير موثوقة ولا تمنح موافقة أبدًا. استخدم حسابًا مخصصًا فقط.</string>
     <string name="sod_room_model_external_note">عضو خارجي تجريبي: لا يُختار نموذج هنا؛ الحساب المخصص يوفره.</string>
+    <string name="sod_room_account">الحساب</string>
+    <string name="sod_room_role_coordinator">منسق</string>
+    <string name="sod_room_role_planner">مخطط</string>
+    <string name="sod_room_role_architect">مهندس معماري</string>
+    <string name="sod_room_role_implementer">منفذ</string>
+    <string name="sod_room_role_reviewer">مراجع</string>
+    <string name="sod_room_role_auditor">مدقق</string>
+    <string name="sod_room_role_tester">اختبار</string>
+    <string name="sod_room_role_debugger">مصحح أخطاء</string>
+    <string name="sod_room_role_security">أمن</string>
+    <string name="sod_room_role_researcher">باحث إنترنت</string>
+    <string name="sod_room_role_writer">كاتب</string>
+    <string name="sod_room_role_translator">مترجم</string>
+    <string name="sod_room_role_ui_designer">مصمم واجهات</string>
+    <string name="sod_room_role_devops">تشغيل ونشر</string>
+    <string name="sod_room_role_data">محلل بيانات</string>
 </resources>

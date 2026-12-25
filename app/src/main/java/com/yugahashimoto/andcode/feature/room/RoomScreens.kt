@@ -3,9 +3,12 @@ package com.yugahashimoto.andcode.feature.room
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +29,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +39,6 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -46,8 +49,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -199,11 +202,12 @@ fun RoomListScreen(
     }
 
     if (showCreate) {
-        MemberWizardDialog(
+        MemberSetupDialog(
             viewModel = viewModel,
-            mode = WizardMode.CREATE_ROOM,
+            mode = MemberSetupMode.CREATE_ROOM,
             title = stringResource(R.string.sod_room_create),
             confirmLabel = stringResource(R.string.sod_room_create_action),
+            roomName = "",
             initialMember = null,
             initialProfile = null,
             roomMembers = emptyList(),
@@ -252,8 +256,8 @@ private fun RoomCard(
 }
 
 /**
- * Phase 12 wizard gate for external setup: a new dedicated profile must name
- * a valid endpoint (and, for Instinct, its MTProto API credentials); editing
+ * Phase 12 gate for external setup on the setup screen: a new dedicated
+ * profile must name a valid endpoint (and, for Instinct, its MTProto API credentials); editing
  * an existing profile may leave fields blank to keep the saved setup.
  */
 private fun externalSetupValid(
@@ -271,22 +275,61 @@ private fun externalSetupValid(
         (telegramApiId.isNotBlank() && telegramApiHash.isNotBlank())
 }
 
-private enum class WizardMode { CREATE_ROOM, ADD_MEMBER, EDIT_MEMBER }
+private enum class MemberSetupMode { CREATE_ROOM, ADD_MEMBER, EDIT_MEMBER }
+
+/** Preset roles offered as multi-select chips on the setup screen. */
+private val ROLE_PRESET_LABELS =
+    listOf(
+        R.string.sod_room_role_coordinator,
+        R.string.sod_room_role_planner,
+        R.string.sod_room_role_architect,
+        R.string.sod_room_role_implementer,
+        R.string.sod_room_role_reviewer,
+        R.string.sod_room_role_auditor,
+        R.string.sod_room_role_tester,
+        R.string.sod_room_role_debugger,
+        R.string.sod_room_role_security,
+        R.string.sod_room_role_researcher,
+        R.string.sod_room_role_writer,
+        R.string.sod_room_role_translator,
+        R.string.sod_room_role_ui_designer,
+        R.string.sod_room_role_devops,
+        R.string.sod_room_role_data,
+    )
 
 /**
- * Phase 5e member wizard, reused for creating a room (with its first member),
- * adding a member, and editing one: step 1 tool + account profile, step 2 the
- * member, step 3 the model. The owner picks everything manually; an official
- * member cannot be confirmed until a model or the account default has been
- * chosen explicitly.
+ * The one simple setup screen — creating a room, adding a member, and
+ * editing one — in the owner's final order (2026-12-25) and nothing else:
+ * room name (when creating), provider at the front, account, function
+ * (preset roles multi-select plus a free-text function), model. The account
+ * is picked by the name the owner wrote for it, or a new account is created
+ * simply by writing a new name in the same field; a new internal profile is
+ * named after the room automatically, with no field for it, no source
+ * field, and no profile warning. The member/mention name derives automatically.
+ * The account default model is preselected and changing it is optional.
+ * Permission, enabled, and leadership are not fields: defaults for a new
+ * member (leader for a room's first), preserved when editing; the external
+ * read-only/never-leader ceiling is enforced by the coordinator.
+ *
+ * The phase 11/12/13 tools sit in the same provider list: a web tool shows
+ * its warning under the account, an external tool shows its endpoint (and
+ * Instinct's Telegram API credentials) there, and the GLM API tool shows
+ * its key field — all on this one screen, in the same order.
+ *
+ * Movement: the dialog content has one fixed height and its own scroll
+ * state, so loading models, an error line, or switching provider never
+ * resizes or jumps the dialog; dropdowns are popups and never push the
+ * content; ime padding keeps the keyboard from re-laying-out the screen.
  */
-@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod") // One wizard holding the whole setup state.
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod") // One screen holding the whole setup state.
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun MemberWizardDialog(
+private fun MemberSetupDialog(
     viewModel: RoomViewModel,
-    mode: WizardMode,
+    mode: MemberSetupMode,
     title: String,
     confirmLabel: String,
+    roomName: String,
     initialMember: MemberEntity?,
     initialProfile: AccountProfileEntity?,
     roomMembers: List<MemberEntity>,
@@ -294,51 +337,38 @@ private fun MemberWizardDialog(
     onConfirm: (MemberSetup, String, (MemberSetupResult) -> Unit) -> Unit,
 ) {
     val profiles by viewModel.accountProfiles.collectAsState(initial = emptyList())
-    val allMembers by viewModel.allMembers.collectAsState(initial = emptyList())
     val catalogState by viewModel.catalog.collectAsState()
-    val toolIds = allToolIds()
-    val defaultSources = toolIds.associateWith { sourceLabelFor(it) }
-
-    var step by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(0) }
-    var roomTitle by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
-    var toolId by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.toolId ?: "opencode") }
-    var profileId by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialProfile?.id) }
-    var profileName by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialProfile?.displayName ?: "") }
-    var sourceLabel by remember(initialMember?.id, initialProfile?.id) {
-        mutableStateOf(initialProfile?.sourceLabel ?: defaultSources["opencode"].orEmpty())
+    val presetLabels = ROLE_PRESET_LABELS.map { stringResource(it) }
+    val stateKey = initialMember?.id
+    var roomTitle by remember(stateKey) { mutableStateOf(roomName) }
+    var toolId by remember(stateKey) { mutableStateOf(initialMember?.toolId ?: "opencode") }
+    var accountName by remember(stateKey) { mutableStateOf(initialProfile?.displayName ?: "") }
+    // Editing starts from the member's own account; a new member starts
+    // untouched so the first saved account of the provider is preselected.
+    var accountTouched by remember(stateKey) { mutableStateOf(initialMember != null) }
+    var selectedRoles by remember(stateKey) {
+        mutableStateOf(splitMemberRoles(initialMember?.role ?: "", presetLabels).first)
     }
-    var slug by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.mentionSlug ?: "") }
-    var slugTouched by remember(initialMember?.id, initialProfile?.id) {
-        mutableStateOf(initialMember != null)
+    var customRole by remember(stateKey) {
+        mutableStateOf(splitMemberRoles(initialMember?.role ?: "", presetLabels).second)
     }
-    var role by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.role ?: "") }
-    var permission by remember(initialMember?.id, initialProfile?.id) {
-        mutableStateOf(
-            initialMember?.permission
-                ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
-                ?: MemberPermission.WRITE_WITH_APPROVAL,
-        )
-    }
-    var enabled by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(initialMember?.enabled ?: true) }
-    var isLeader by remember(initialMember?.id, initialProfile?.id) {
-        mutableStateOf(initialMember?.isLeader ?: (mode == WizardMode.CREATE_ROOM))
-    }
-    var modelChoice by remember(initialMember?.id, initialProfile?.id) {
+    var modelChoice by remember(stateKey) {
         mutableStateOf(
             if (initialMember != null) {
                 modelChoiceOf(initialMember.toolId, initialMember.providerId, initialMember.modelId)
             } else {
-                ModelChoice.Undecided
+                // Preselected: confirming never requires a model step.
+                ModelChoice.AccountDefault
             },
         )
     }
-    var modelSearch by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
-    var glmApiKey by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
+    var modelSearch by remember(stateKey) { mutableStateOf("") }
+    var glmApiKey by remember(stateKey) { mutableStateOf("") }
     // Phase 12 external setup; blank on edit keeps the saved dedicated-account setup.
-    var externalEndpoint by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
-    var telegramApiId by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
-    var telegramApiHash by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
-    var errorResult by remember(initialMember?.id, initialProfile?.id) { mutableStateOf<MemberSetupResult?>(null) }
+    var externalEndpoint by remember(stateKey) { mutableStateOf("") }
+    var telegramApiId by remember(stateKey) { mutableStateOf("") }
+    var telegramApiHash by remember(stateKey) { mutableStateOf("") }
+    var errorResult by remember(stateKey) { mutableStateOf<MemberSetupResult?>(null) }
 
     LaunchedEffect(toolId) {
         // ACP members run the account default model; no catalog is loaded.
@@ -347,38 +377,50 @@ private fun MemberWizardDialog(
         }
     }
 
-    // Phase 10 auto naming: the member's name is its mention name, derived
-    // from the account the owner picked (الأول، الثاني، ...) until the
-    // owner edits the slug by hand.
-    LaunchedEffect(profileName, slugTouched) {
-        if (!slugTouched) {
-            suggestedSlugForAccountName(
-                profileName,
-                roomMembers.filter { it.id != initialMember?.id }.map { it.mentionSlug },
-            )?.let { slug = it }
+    // Preselect the first account the owner saved for this provider until
+    // they pick or write one themselves; typing is never overwritten.
+    LaunchedEffect(toolId, profiles) {
+        if (!accountTouched) {
+            accountName =
+                profiles.firstOrNull { it.toolId == toolId }?.displayName ?: ""
         }
     }
 
-    val slugValid = isValidMentionSlug(slug)
-    val slugTaken = slug.isNotEmpty() && isSlugTaken(roomMembers, slug, initialMember?.id)
-    val stepValid =
-        when (step) {
-            0 ->
-                profileName.isNotBlank() && sourceLabel.isNotBlank() &&
-                    externalSetupValid(toolId, externalEndpoint, telegramApiId, telegramApiHash, profileId != null)
-            1 -> slugValid && !slugTaken
-            else ->
-                isExperimentalTool(toolId) || RoomTools.isExternal(toolId) ||
-                    modelChoice != ModelChoice.Undecided
-        }
-    val stepTitle =
-        stringResource(
-            when (step) {
-                0 -> R.string.sod_room_wizard_step_account
-                1 -> R.string.sod_room_wizard_step_member
-                else -> R.string.sod_room_wizard_step_model
-            },
+    // The account the typed/picked name resolves to right now: an existing
+    // account keeps its saved external setup when the fields stay blank,
+    // while a new external account must name a valid endpoint (and, for
+    // Instinct, its Telegram API credentials) before confirming.
+    val accountChoice =
+        resolveAccountChoice(
+            accountName = accountName,
+            toolId = toolId,
+            profiles = profiles,
+            currentProfileId = initialMember?.accountProfileId,
+            // A new profile is named after the room, automatically.
+            newProfileName = roomTitle,
         )
+    // No source field on this screen; a new profile still records where the
+    // account lives (official/web/external/GLM/ACP), as the wizard did.
+    val autoSourceLabel = sourceLabelFor(toolId)
+    val canConfirm =
+        canConfirmMemberSetup(
+            roomName = roomTitle,
+            accountName = accountName,
+            roomNameRequired = mode == MemberSetupMode.CREATE_ROOM,
+        ) &&
+            externalSetupValid(
+                toolId,
+                externalEndpoint,
+                telegramApiId,
+                telegramApiHash,
+                accountChoice is ProfileChoice.Existing,
+            ) &&
+            (isExperimentalTool(toolId) || RoomTools.isExternal(toolId) ||
+                modelChoice != ModelChoice.Undecided)
+    // One fixed content height for every state of this dialog, capped so the
+    // dialog itself still fits smaller screens; the content scrolls inside.
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val contentHeight = minOf(520, screenHeightDp - 180).coerceAtLeast(280).dp
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -386,185 +428,247 @@ private fun MemberWizardDialog(
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(contentHeight)
+                        .imePadding()
+                        .verticalScroll(rememberScrollState()),
             ) {
+                // Reserved slot: an error appearing never pushes fields down.
                 Text(
-                    text = stringResource(R.string.sod_room_wizard_step, step + 1, stepTitle),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = errorResult?.let { setupErrorText(it) } ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.heightIn(min = 18.dp),
                 )
-                errorResult?.let { result ->
+                if (mode == MemberSetupMode.CREATE_ROOM) {
+                    OutlinedTextField(
+                        value = roomTitle,
+                        onValueChange = { roomTitle = it },
+                        label = { Text(stringResource(R.string.sod_room_title_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                ToolPicker(
+                    toolId = toolId,
+                    onPick = { picked ->
+                        if (picked != toolId) {
+                            toolId = picked
+                            accountTouched = false
+                            accountName = ""
+                            glmApiKey = ""
+                            externalEndpoint = ""
+                            telegramApiId = ""
+                            telegramApiHash = ""
+                            modelChoice = ModelChoice.AccountDefault
+                            modelSearch = ""
+                            errorResult = null
+                        }
+                    },
+                )
+                AccountField(
+                    accountName = accountName,
+                    accountNames =
+                        profiles.filter { it.toolId == toolId }
+                            .map { it.displayName }
+                            .distinct(),
+                    onAccountNameChange = {
+                        accountName = it
+                        accountTouched = true
+                    },
+                )
+                if (RoomTools.isWeb(toolId)) {
                     Text(
-                        text = setupErrorText(result),
+                        text = stringResource(R.string.sod_room_web_warning),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                when (step) {
-                    0 ->
-                        WizardAccountStep(
-                            showRoomTitle = mode == WizardMode.CREATE_ROOM,
-                            roomTitle = roomTitle,
-                            onRoomTitleChange = { roomTitle = it },
-                            toolId = toolId,
-                            onToolPick = { picked ->
-                                if (picked != toolId) {
-                                    toolId = picked
-                                    profileId = null
-                                    profileName = ""
-                                    sourceLabel = defaultSources[picked].orEmpty()
-                                    modelChoice =
-                                        if (isExperimentalTool(picked) || RoomTools.isExternal(picked)) {
-                                            ModelChoice.AccountDefault
-                                        } else {
-                                            ModelChoice.Undecided
-                                        }
-                                    modelSearch = ""
-                                    errorResult = null
-                                }
+                if (RoomTools.isExternal(toolId)) {
+                    ExternalSetupFields(
+                        toolId = toolId,
+                        externalEndpoint = externalEndpoint,
+                        onExternalEndpointChange = { externalEndpoint = it },
+                        telegramApiId = telegramApiId,
+                        onTelegramApiIdChange = { telegramApiId = it },
+                        telegramApiHash = telegramApiHash,
+                        onTelegramApiHashChange = { telegramApiHash = it },
+                    )
+                }
+                if (RoomTools.isGlmApi(toolId)) {
+                    OutlinedTextField(
+                        value = glmApiKey,
+                        onValueChange = { glmApiKey = it },
+                        label = { Text(stringResource(R.string.sod_room_glm_api_key)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.sod_room_glm_api_key_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.sod_room_member_role),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    presetLabels.forEach { label ->
+                        FilterChip(
+                            selected = label in selectedRoles,
+                            onClick = {
+                                selectedRoles =
+                                    if (label in selectedRoles) {
+                                        selectedRoles - label
+                                    } else {
+                                        selectedRoles + label
+                                    }
                             },
-                            profiles = profiles,
-                            allMembers = allMembers,
-                            profileId = profileId,
-                            onProfilePick = { pickedId ->
-                                profileId = pickedId
-                                val picked = profiles.firstOrNull { it.id == pickedId }
-                                profileName = picked?.displayName ?: ""
-                                sourceLabel = picked?.sourceLabel ?: defaultSources[toolId].orEmpty()
-                                errorResult = null
-                            },
-                            profileName = profileName,
-                            onProfileNameChange = { profileName = it },
-                            sourceLabel = sourceLabel,
-                            onSourceLabelChange = { sourceLabel = it },
-                            glmApiKey = glmApiKey,
-                            onGlmApiKeyChange = { glmApiKey = it },
-                            externalEndpoint = externalEndpoint,
-                            onExternalEndpointChange = { externalEndpoint = it },
-                            telegramApiId = telegramApiId,
-                            onTelegramApiIdChange = { telegramApiId = it },
-                            telegramApiHash = telegramApiHash,
-                            onTelegramApiHashChange = { telegramApiHash = it },
-                            editingMemberId = initialMember?.id,
-                            sessionReset =
-                                initialMember != null &&
-                                    needsNewSession(
-                                        initialMember.toolId,
-                                        initialMember.accountProfileId,
-                                        toolId,
-                                        profileId ?: "",
-                                    ),
+                            label = { Text(label) },
                         )
-                    1 ->
-                        WizardMemberStep(
-                            slug = slug,
-                            onSlugChange = {
-                                slug = it.trim()
-                                slugTouched = true
-                            },
-                            slugValid = slugValid,
-                            slugTaken = slugTaken,
-                            role = role,
-                            onRoleChange = { role = it },
-                            permission = permission,
-                            onPermissionPick = { permission = it },
-                            enabled = enabled,
-                            onEnabledChange = { enabled = it },
-                            isLeader = isLeader,
-                            onLeaderChange = { isLeader = it },
-                            leaderTransfer =
-                                isLeader &&
-                                    roomMembers.any { it.isLeader && it.id != initialMember?.id },
-                        )
-                    else ->
-                        WizardModelStep(
-                            toolId = toolId,
-                            catalogState = catalogState,
-                            modelChoice = modelChoice,
-                            onModelChoice = {
-                                modelChoice = it
-                                errorResult = null
-                            },
-                            search = modelSearch,
-                            onSearchChange = { modelSearch = it },
-                            onRetry = { viewModel.loadCatalog(toolId) },
-                            editing = mode == WizardMode.EDIT_MEMBER,
-                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = customRole,
+                    onValueChange = { customRole = it },
+                    placeholder = { Text(stringResource(R.string.sod_room_role_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!RoomTools.isManual(toolId)) {
+                    ModelSection(
+                        toolId = toolId,
+                        catalogState = catalogState,
+                        modelChoice = modelChoice,
+                        onModelChoice = {
+                            modelChoice = it
+                            errorResult = null
+                        },
+                        search = modelSearch,
+                        onSearchChange = { modelSearch = it },
+                        onRetry = { viewModel.loadCatalog(toolId) },
+                    )
                 }
             }
         },
         confirmButton = {
-            if (step < 2) {
-                Button(enabled = stepValid, onClick = { step += 1 }) {
-                    Text(stringResource(R.string.sod_room_wizard_next))
-                }
-            } else {
-                Button(
-                    enabled = stepValid,
-                    onClick = {
+            Button(
+                enabled = canConfirm,
+                onClick = {
+                    val profileChoice =
+                        when (val choice = accountChoice) {
+                            is ProfileChoice.New -> choice.copy(sourceLabel = autoSourceLabel)
+                            else -> choice
+                        }
+                    if (profileChoice != null) {
+                        // The member/mention name derives automatically; an
+                        // edit keeps the member's existing mention name.
+                        val slug =
+                            initialMember?.mentionSlug
+                                ?: deriveMentionSlug(
+                                    name = accountName.ifBlank { roomTitle },
+                                    takenSlugs = roomMembers.map { it.mentionSlug },
+                                )
                         val setup =
                             MemberSetup(
-                                // Auto-derived: member name = mention name.
                                 memberName = slug,
                                 mentionSlug = slug,
-                                role = role.trim().ifBlank { slug },
+                                role =
+                                    joinMemberRoles(
+                                        selectedPresets = presetLabels.filter { it in selectedRoles },
+                                        customRole = customRole,
+                                    ),
                                 toolId = toolId,
                                 modelChoice = modelChoice,
-                                profileChoice =
-                                    profileId?.let { id ->
-                                        ProfileChoice.Existing(
-                                            profileId = id,
-                                            displayName = profileName.trim(),
-                                            sourceLabel = sourceLabel.trim(),
-                                        )
-                                    } ?: ProfileChoice.New(
-                                        displayName = profileName.trim(),
-                                        sourceLabel = sourceLabel.trim(),
-                                    ),
-                                permission = permission,
-                                isLeader = isLeader,
-                                enabled = enabled,
+                                profileChoice = profileChoice,
+                                permission =
+                                    initialMember?.permission
+                                        ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
+                                        ?: MemberPermission.WRITE_WITH_APPROVAL,
+                                isLeader =
+                                    initialMember?.isLeader
+                                        ?: (mode == MemberSetupMode.CREATE_ROOM),
+                                enabled = initialMember?.enabled ?: true,
                                 glmApiKey = if (RoomTools.isGlmApi(toolId)) glmApiKey else "",
-                                externalEndpoint = externalEndpoint.trim(),
-                                telegramApiId = telegramApiId.trim(),
-                                telegramApiHash = telegramApiHash.trim(),
+                                externalEndpoint =
+                                    if (RoomTools.isExternal(toolId)) externalEndpoint.trim() else "",
+                                telegramApiId =
+                                    if (RoomTools.isExternal(toolId)) telegramApiId.trim() else "",
+                                telegramApiHash =
+                                    if (RoomTools.isExternal(toolId)) telegramApiHash.trim() else "",
                             )
                         onConfirm(setup, roomTitle.trim()) { result ->
-                            when (result) {
-                                MemberSetupResult.SUCCESS -> errorResult = null
-                                MemberSetupResult.SLUG_TAKEN,
-                                MemberSetupResult.INVALID_SLUG,
-                                -> {
-                                    errorResult = result
-                                    step = 1
-                                }
-                                MemberSetupResult.INVALID_MODEL_CHOICE -> {
-                                    errorResult = result
-                                    step = 2
-                                }
-                                else -> errorResult = result
-                            }
+                            errorResult =
+                                if (result == MemberSetupResult.SUCCESS) null else result
                         }
-                    },
-                ) {
-                    Text(confirmLabel)
-                }
+                    }
+                },
+            ) {
+                Text(confirmLabel)
             }
         },
         dismissButton = {
-            Row {
-                if (step > 0) {
-                    TextButton(onClick = { step -= 1 }) {
-                        Text(stringResource(R.string.sod_room_wizard_back))
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.sod_room_cancel))
-                }
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.sod_room_cancel))
             }
         },
     )
+}
+
+/**
+ * The account field: the names the owner wrote for this provider's accounts,
+ * pickable from the dropdown, and writing a new name in the same field
+ * creates that account on save. No profile screen behind it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountField(
+    accountName: String,
+    accountNames: List<String>,
+    onAccountNameChange: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        OutlinedTextField(
+            value = accountName,
+            onValueChange = {
+                onAccountNameChange(it)
+                expanded = accountNames.isNotEmpty()
+            },
+            label = { Text(stringResource(R.string.sod_room_account)) },
+            singleLine = true,
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth(),
+        )
+        if (accountNames.isNotEmpty()) {
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+            ) {
+                accountNames.forEach { name ->
+                    DropdownMenuItem(
+                        text = { Text(name) },
+                        onClick = {
+                            expanded = false
+                            onAccountNameChange(name)
+                        },
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -583,9 +687,9 @@ private fun setupErrorText(result: MemberSetupResult): String =
         },
     )
 
-@Suppress("LongParameterList") // External account fields, hoisted from the wizard step.
+@Suppress("LongParameterList") // External account fields, hoisted from the setup dialog.
 @Composable
-private fun WizardExternalFields(
+private fun ExternalSetupFields(
     toolId: String,
     externalEndpoint: String,
     onExternalEndpointChange: (String) -> Unit,
@@ -637,262 +741,18 @@ private fun WizardExternalFields(
     )
 }
 
-@Suppress("LongParameterList", "LongMethod") // Wizard step state, hoisted from the dialog.
-@Composable
-private fun WizardAccountStep(
-    showRoomTitle: Boolean,
-    roomTitle: String,
-    onRoomTitleChange: (String) -> Unit,
-    toolId: String,
-    onToolPick: (String) -> Unit,
-    profiles: List<AccountProfileEntity>,
-    allMembers: List<MemberEntity>,
-    profileId: String?,
-    onProfilePick: (String?) -> Unit,
-    profileName: String,
-    onProfileNameChange: (String) -> Unit,
-    sourceLabel: String,
-    onSourceLabelChange: (String) -> Unit,
-    glmApiKey: String,
-    onGlmApiKeyChange: (String) -> Unit,
-    externalEndpoint: String,
-    onExternalEndpointChange: (String) -> Unit,
-    telegramApiId: String,
-    onTelegramApiIdChange: (String) -> Unit,
-    telegramApiHash: String,
-    onTelegramApiHashChange: (String) -> Unit,
-    editingMemberId: String?,
-    sessionReset: Boolean,
-) {
-    if (showRoomTitle) {
-        OutlinedTextField(
-            value = roomTitle,
-            onValueChange = onRoomTitleChange,
-            label = { Text(stringResource(R.string.sod_room_title_hint)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-    ToolPicker(toolId = toolId, onPick = onToolPick)
-    val toolProfiles = profiles.filter { it.toolId == toolId }
-    val selectedProfile = toolProfiles.firstOrNull { it.id == profileId }
-    PickerField(
-        label = stringResource(R.string.sod_room_profile),
-        value = selectedProfile?.displayName ?: stringResource(R.string.sod_room_profile_new),
-        options =
-            listOf(null to stringResource(R.string.sod_room_profile_new)) +
-                toolProfiles.map { profile ->
-                    profile.id to
-                        profile.displayName +
-                        if (profile.configDirRef == CONFIG_DIR_CURRENT) {
-                            " · " + stringResource(R.string.sod_room_profile_not_isolated)
-                        } else {
-                            ""
-                        }
-                },
-        onPick = onProfilePick,
-    )
-    OutlinedTextField(
-        value = profileName,
-        onValueChange = onProfileNameChange,
-        label = { Text(stringResource(R.string.sod_room_profile_name)) },
-        placeholder = { Text(stringResource(R.string.sod_room_profile_name_hint)) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = sourceLabel,
-        onValueChange = onSourceLabelChange,
-        label = { Text(stringResource(R.string.sod_room_account_source)) },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    if (RoomTools.isWeb(toolId)) {
-        Text(
-            text = stringResource(R.string.sod_room_web_warning),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
-    if (RoomTools.isExternal(toolId)) {
-        WizardExternalFields(
-            toolId = toolId,
-            externalEndpoint = externalEndpoint,
-            onExternalEndpointChange = onExternalEndpointChange,
-            telegramApiId = telegramApiId,
-            onTelegramApiIdChange = onTelegramApiIdChange,
-            telegramApiHash = telegramApiHash,
-            onTelegramApiHashChange = onTelegramApiHashChange,
-        )
-    }
-    if (RoomTools.isGlmApi(toolId)) {
-        OutlinedTextField(
-            value = glmApiKey,
-            onValueChange = onGlmApiKeyChange,
-            label = { Text(stringResource(R.string.sod_room_glm_api_key)) },
-            singleLine = true,
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = stringResource(R.string.sod_room_glm_api_key_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    Text(
-        text =
-            if (RoomTools.isManual(toolId) || RoomTools.isExternal(toolId)) {
-                stringResource(R.string.sod_room_profile_manual_no_signin)
-            } else if (RoomTools.isWeb(toolId)) {
-                stringResource(R.string.sod_room_profile_web_signin)
-            } else if (RoomTools.isGlmApi(toolId)) {
-                stringResource(R.string.sod_room_source_glm_api)
-            } else if (selectedProfile == null || isProfileIsolated(selectedProfile)) {
-                // Phase 8: a new profile gets its own isolated account home.
-                stringResource(R.string.sod_room_profile_isolated) + "\n" +
-                    stringResource(R.string.sod_room_isolation_limit)
-            } else {
-                stringResource(R.string.sod_room_profile_not_isolated) + "\n" +
-                    stringResource(R.string.sod_room_isolation_limit)
-            },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    val conflicts = currentSlotConflicts(profiles, toolId, excludingProfileId = profileId)
-    if (conflicts.isNotEmpty()) {
-        Text(
-            text = stringResource(R.string.sod_room_profile_current_conflict, conflicts.size),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
-    val sharedUsers =
-        profileId?.let { profileUsers(allMembers, it, editingMemberId).size } ?: 0
-    if (sharedUsers > 0) {
-        Text(
-            text = stringResource(R.string.sod_room_profile_shared_users, sharedUsers),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    if (sessionReset) {
-        Text(
-            text = stringResource(R.string.sod_room_session_reset_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    Text(
-        text = stringResource(R.string.sod_room_profile_reuse_note),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Suppress("LongParameterList", "LongMethod") // Wizard step state, hoisted from the dialog.
-@Composable
-private fun WizardMemberStep(
-    slug: String,
-    onSlugChange: (String) -> Unit,
-    slugValid: Boolean,
-    slugTaken: Boolean,
-    role: String,
-    onRoleChange: (String) -> Unit,
-    permission: MemberPermission,
-    onPermissionPick: (MemberPermission) -> Unit,
-    enabled: Boolean,
-    onEnabledChange: (Boolean) -> Unit,
-    isLeader: Boolean,
-    onLeaderChange: (Boolean) -> Unit,
-    leaderTransfer: Boolean,
-) {
-    OutlinedTextField(
-        value = slug,
-        onValueChange = onSlugChange,
-        label = { Text(stringResource(R.string.sod_room_member_slug)) },
-        singleLine = true,
-        isError = (slug.isNotEmpty() && !slugValid) || slugTaken,
-        supportingText = {
-            when {
-                slugTaken -> Text(stringResource(R.string.sod_room_slug_taken))
-                slug.isNotEmpty() && !slugValid ->
-                    Text(stringResource(R.string.sod_room_member_slug_invalid))
-            }
-        },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = role,
-        onValueChange = onRoleChange,
-        label = { Text(stringResource(R.string.sod_room_member_role)) },
-        placeholder = { Text(stringResource(R.string.sod_room_role_hint)) },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    PickerField(
-        label = stringResource(R.string.sod_room_permission),
-        value =
-            stringResource(
-                if (permission == MemberPermission.READ_ONLY) {
-                    R.string.sod_room_permission_read_only
-                } else {
-                    R.string.sod_room_permission_write
-                },
-            ),
-        options =
-            listOf(
-                MemberPermission.WRITE_WITH_APPROVAL.name to
-                    stringResource(R.string.sod_room_permission_write),
-                MemberPermission.READ_ONLY.name to
-                    stringResource(R.string.sod_room_permission_read_only),
-            ),
-        onPick = { picked ->
-            picked?.let { onPermissionPick(MemberPermission.valueOf(it)) }
-        },
-    )
-    SwitchRow(
-        label = stringResource(R.string.sod_room_member_enabled),
-        checked = enabled,
-        onCheckedChange = onEnabledChange,
-    )
-    SwitchRow(
-        label = stringResource(R.string.sod_room_member_leader),
-        checked = isLeader,
-        onCheckedChange = onLeaderChange,
-    )
-    if (leaderTransfer) {
-        Text(
-            text = stringResource(R.string.sod_room_leader_transfer_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun SwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
 /**
- * Unified searchable provider/model picker (5e): every connected provider's
- * models in one list, so a model hiding under another provider's name is
- * found by searching the model. The account default is an explicit row,
- * always available; a catalog failure shows its real reason and a retry.
+ * Optional model change on the setup screen. Manual members show no model
+ * section at all (the dialog skips it); web, GLM API, and external members
+ * show why no model is picked here; ACP members run the account default.
+ * Otherwise the account default is already selected, and every connected provider's models sit in one searchable list
+ * below it, so a model hiding under another provider's name is found by
+ * searching the model. Catalog problems are stated in a neutral color with a
+ * retry — nothing here blocks confirming with the default.
  */
-@Suppress("LongParameterList", "LongMethod") // Wizard step state, hoisted from the dialog.
+@Suppress("LongParameterList", "LongMethod") // Setup-screen state, hoisted from the dialog.
 @Composable
-private fun WizardModelStep(
+private fun ModelSection(
     toolId: String,
     catalogState: RoomViewModel.CatalogState,
     modelChoice: ModelChoice,
@@ -900,7 +760,6 @@ private fun WizardModelStep(
     search: String,
     onSearchChange: (String) -> Unit,
     onRetry: () -> Unit,
-    editing: Boolean,
 ) {
     if (isExperimentalTool(toolId) || RoomTools.isExternal(toolId)) {
         Text(
@@ -956,7 +815,7 @@ private fun WizardModelStep(
             Text(
                 text = stringResource(R.string.sod_room_catalog_failed_reason, failed.message),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.sod_room_catalog_retry))
@@ -966,6 +825,7 @@ private fun WizardModelStep(
             Text(
                 stringResource(R.string.sod_room_catalog_loading),
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         else -> {
             val options = catalogModelOptions(loaded.catalog, toolId)
@@ -980,14 +840,14 @@ private fun WizardModelStep(
                             "${specific.providerId}/${specific.modelId}",
                         ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (options.isEmpty()) {
                 Text(
                     text = stringResource(R.string.sod_room_catalog_empty),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.sod_room_catalog_retry))
@@ -1031,13 +891,6 @@ private fun WizardModelStep(
                 }
             }
         }
-    }
-    if (editing) {
-        Text(
-            text = stringResource(R.string.sod_room_model_next_turn_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -1249,7 +1102,6 @@ fun RoomScreen(
     if (showMembersSheet) {
         MembersUsageSheet(
             members = members,
-            profiles = profiles,
             usage = usage,
             liveTask = taskCards[room.id],
             lastTask = tasks.firstOrNull(),
@@ -1295,7 +1147,7 @@ fun RoomScreen(
     )
 }
 
-/** Add/edit/delete member dialogs for the room screen (5e wizard, unchanged). */
+/** Add/edit/delete member dialogs for the room screen (one simple setup screen). */
 @Suppress("LongParameterList") // Dialog state hoisted from RoomScreen.
 @Composable
 private fun RoomMemberDialogs(
@@ -1314,11 +1166,12 @@ private fun RoomMemberDialogs(
     onDismissDeleteError: () -> Unit,
 ) {
     if (showAddMember) {
-        MemberWizardDialog(
+        MemberSetupDialog(
             viewModel = viewModel,
-            mode = WizardMode.ADD_MEMBER,
+            mode = MemberSetupMode.ADD_MEMBER,
             title = stringResource(R.string.sod_room_add_member),
             confirmLabel = stringResource(R.string.sod_room_add_member),
+            roomName = room.title,
             initialMember = null,
             initialProfile = null,
             roomMembers = members,
@@ -1333,11 +1186,12 @@ private fun RoomMemberDialogs(
     }
 
     editingMember?.let { member ->
-        MemberWizardDialog(
+        MemberSetupDialog(
             viewModel = viewModel,
-            mode = WizardMode.EDIT_MEMBER,
+            mode = MemberSetupMode.EDIT_MEMBER,
             title = stringResource(R.string.sod_room_edit_member),
             confirmLabel = stringResource(R.string.sod_room_save),
+            roomName = room.title,
             initialMember = member,
             initialProfile = profiles.firstOrNull { it.id == member.accountProfileId },
             roomMembers = members,

@@ -6,39 +6,86 @@ import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.runtime.local.AgentPaths
 
 /*
- * Phase 5e member setup: the pure decisions behind the member wizard, kept free
- * of Android/Compose so they are unit-testable.
+ * Phase 5e member setup: the pure decisions behind the member setup screen,
+ * kept free of Android/Compose so they are unit-testable.
  *
  * Invariants carried from the owner-approved design: a member is an ordinary
  * account plus its official, unmodified tool (or a manual experimental
  * service); an account profile is a neutral descriptor with no token, key, or
- * credential; the owner picks the account and the model manually — nothing
- * rotates, falls back, or is silently defaulted.
+ * credential; nothing rotates or falls back between accounts.
+ *
+ * Owner decision (2026-12-25, final): the first screen is only this, in
+ * order — room name, provider, account, function (roles), model. The
+ * account is picked by the name the owner wrote for it, or a new account is
+ * created simply by writing a new name; a new internal profile is named
+ * after the room automatically, with no field for it. There is no profile
+ * screen, no source field, and no warning. The member/mention name derives
+ * automatically; it is not a field. The account default model is
+ * preselected and changing it is optional.
  */
 
-/** How the owner chose this member's account profile in the wizard. */
+/** How this member's internal account profile is resolved on save. */
 sealed interface ProfileChoice {
-    /** Reuse a saved descriptor, possibly shared with members in other rooms. */
+    /** Keep the member's current internal profile exactly as it is. */
     data class Existing(
         val profileId: String,
         val displayName: String,
         val sourceLabel: String,
     ) : ProfileChoice
 
-    /** Save a new descriptor under the name the owner wrote. */
+    /** Create the member's internal profile automatically on save. */
     data class New(
         val displayName: String,
         val sourceLabel: String,
     ) : ProfileChoice
 }
 
+/** Internal source value of an automatically created profile; never shown. */
+const val AUTO_PROFILE_SOURCE_LABEL = "auto"
+
 /**
- * The owner's explicit model decision. [Undecided] is the wizard's starting
- * state for an official tool and can never be confirmed: before 5e the dialog
- * silently saved null/null when no provider had been picked, so "account
- * default" looked identical to "never chose". [AccountDefault] is that choice
- * made explicitly; it persists as null/null and the gateway names the
- * connected account's default model at turn time.
+ * Resolves the account name from the setup screen to its internal profile:
+ * a name the owner already wrote for this tool reuses that account (same
+ * isolated HOME, same sign-in; the member's current profile wins when names
+ * repeat), and any other name creates the account simply by being written —
+ * the new profile is named [newProfileName] (the room name, automatically)
+ * when given. Null only for a blank name, which cannot confirm.
+ */
+fun resolveAccountChoice(
+    accountName: String,
+    toolId: String,
+    profiles: List<AccountProfileEntity>,
+    currentProfileId: String? = null,
+    newProfileName: String = "",
+): ProfileChoice? {
+    val name = accountName.trim()
+    if (name.isEmpty()) return null
+    val matches =
+        profiles.filter { profile ->
+            profile.toolId == toolId &&
+                profile.displayName.trim().equals(name, ignoreCase = true)
+        }
+    val chosen = matches.firstOrNull { it.id == currentProfileId } ?: matches.firstOrNull()
+    return chosen?.let { profile ->
+        ProfileChoice.Existing(
+            profileId = profile.id,
+            displayName = profile.displayName,
+            sourceLabel = profile.sourceLabel,
+        )
+    } ?: ProfileChoice.New(
+        displayName = newProfileName.trim().ifBlank { name },
+        sourceLabel = AUTO_PROFILE_SOURCE_LABEL,
+    )
+}
+
+/**
+ * The member's model decision. The setup screen preselects [AccountDefault]
+ * (owner decision 2026-12-25), so confirming never requires a model step;
+ * picking a specific model stays available on the same screen.
+ * [AccountDefault] persists as null/null and the gateway names the connected
+ * account's default model at turn time. [Undecided] only survives for a
+ * legacy member whose saved model names no provider the tool can resolve —
+ * that edit still asks, rather than silently dropping the saved model.
  */
 sealed interface ModelChoice {
     data object Undecided : ModelChoice
@@ -51,7 +98,7 @@ sealed interface ModelChoice {
     ) : ModelChoice
 }
 
-/** Everything the wizard collects for one member, create/add/edit alike. */
+/** Everything the setup screen collects for one member, create/add/edit alike. */
 data class MemberSetup(
     val memberName: String,
     val mentionSlug: String,
@@ -141,7 +188,7 @@ fun normalizeModelChoice(
     }
 }
 
-/** The wizard's starting model choice for an existing member. */
+/** The setup screen's starting model choice for an existing member. */
 fun modelChoiceOf(
     toolId: String,
     providerId: String?,
@@ -241,6 +288,76 @@ fun isSlugTaken(
             member.mentionSlug.equals(slug, ignoreCase = true)
     }
 
+/** Fallback mention slug when a name yields nothing routable. */
+private const val FALLBACK_SLUG = "member"
+
+/**
+ * Derives the member/mention name automatically — it is not a field on the
+ * setup screen. Runs of characters the parser cannot route collapse to one
+ * hyphen, edge hyphens/underscores drop, and a name with nothing routable —
+ * or one landing on the reserved @all — falls back to a plain slug. When
+ * the result is already taken in the room, a numeric suffix keeps it unique.
+ */
+fun deriveMentionSlug(
+    name: String,
+    takenSlugs: Collection<String> = emptyList(),
+): String {
+    val base =
+        name.trim().lowercase()
+            .replace(Regex("[^\\p{L}\\p{N}_-]+"), "-")
+            .trim('-', '_')
+            .takeIf { isValidMentionSlug(it) }
+            ?: FALLBACK_SLUG
+    val taken = takenSlugs.map { it.lowercase() }.toSet()
+    if (base.lowercase() !in taken) return base
+    var suffix = 2
+    while ("$base-$suffix".lowercase() in taken) suffix++
+    return "$base-$suffix"
+}
+
+/**
+ * The simple setup screen's whole validation: a room name when creating the
+ * room (the profile and mention names derive from it), and an account name
+ * — an existing one picked, or a new one written. Function, model, and
+ * everything else is optional or preselected, so none of it can block
+ * confirming.
+ */
+fun canConfirmMemberSetup(
+    roomName: String,
+    accountName: String,
+    roomNameRequired: Boolean,
+): Boolean = accountName.isNotBlank() && (!roomNameRequired || roomName.isNotBlank())
+
+/**
+ * The stored role text: the preset roles picked on the setup screen (in
+ * preset order) plus the owner's free-text function, joined plainly. The
+ * member may carry several roles at once; none is required.
+ */
+fun joinMemberRoles(
+    selectedPresets: List<String>,
+    customRole: String,
+): String =
+    (selectedPresets + customRole.trim())
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .joinToString(", ")
+
+/**
+ * Splits a stored role back into the preset roles it names and the free-text
+ * remainder, so editing a member re-checks its chips and keeps its custom
+ * function in the free field.
+ */
+fun splitMemberRoles(
+    role: String,
+    presetLabels: List<String>,
+): Pair<Set<String>, String> {
+    val parts = role.split(Regex("[,،]")).map { it.trim() }.filter { it.isNotEmpty() }
+    val selected = parts.filter { it in presetLabels }.toSet()
+    val custom = parts.filter { it !in presetLabels }.joinToString(", ")
+    return selected to custom
+}
+
 /** Config reference of today's single sign-in slot per official tool. */
 const val CONFIG_DIR_CURRENT = "current"
 
@@ -282,7 +399,7 @@ fun configDirRefFor(
  * True only when the profile names its own isolated HOME (Phase 8). A legacy
  * [CONFIG_DIR_CURRENT] profile names the migrated default-account home: it is
  * isolated from other tools, but every legacy profile of the same tool is
- * still the same sign-in, and the UI must say so.
+ * still the same sign-in. Internal only: profiles are not shown in the UI.
  */
 fun isProfileIsolated(profile: AccountProfileEntity): Boolean =
     AgentPaths.isIsolatedRef(profile.toolId, profile.configDirRef) &&
@@ -294,9 +411,9 @@ fun isProfileIsolated(profile: AccountProfileEntity): Boolean =
 /**
  * Other saved descriptors that claim to be a different account of [toolId]
  * while pointing at the same current sign-in slot. Two such profiles are the
- * same login and the same quota, whatever their names say; the wizard warns
- * explicitly and lets the owner proceed — it never blocks, because the owner
- * may be mid-migration between descriptors.
+ * same login and the same quota, whatever their names say. Kept as an
+ * internal fact only — the owner removed the profile warning from the UI
+ * (2026-12-25), and new profiles are isolated, so no new conflicts arise.
  */
 fun currentSlotConflicts(
     profiles: List<AccountProfileEntity>,

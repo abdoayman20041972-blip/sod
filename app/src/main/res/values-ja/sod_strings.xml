@@ -253,4 +253,20 @@
     <string name="sod_room_external_telegram_api_hash">Telegram API hash (dedicated account)</string>
     <string name="sod_room_external_note">External member: read-only, never leader. Every send needs your approve-once card; its replies are untrusted data and can never grant approval. Use a dedicated account only.</string>
     <string name="sod_room_model_external_note">External experimental member: no model is picked here; the dedicated account provides it.</string>
+    <string name="sod_room_account">アカウント</string>
+    <string name="sod_room_role_coordinator">コーディネーター</string>
+    <string name="sod_room_role_planner">プランナー</string>
+    <string name="sod_room_role_architect">アーキテクト</string>
+    <string name="sod_room_role_implementer">実装者</string>
+    <string name="sod_room_role_reviewer">レビュアー</string>
+    <string name="sod_room_role_auditor">監査者</string>
+    <string name="sod_room_role_tester">テスト</string>
+    <string name="sod_room_role_debugger">デバッガー</string>
+    <string name="sod_room_role_security">セキュリティ</string>
+    <string name="sod_room_role_researcher">インターネット調査</string>
+    <string name="sod_room_role_writer">ライター</string>
+    <string name="sod_room_role_translator">翻訳者</string>
+    <string name="sod_room_role_ui_designer">UIデザイナー</string>
+    <string name="sod_room_role_devops">DevOps</string>
+    <string name="sod_room_role_data">データアナリスト</string>
 </resources>
