@@ -354,6 +354,17 @@ catalog, which includes ordinary-account doors such as GitHub Copilot device
 OAuth when connected; Codex/Antigravity/Claude Code members pick from their
 own tool's catalog and only ever run that tool's own provider.
 
+Phase 13 adds official ACP members beside the direct doors —
+`acp:claude-code`, `acp:codex`, and `acp:muse-code` (Meta's Muse Code
+coding agent, not personal Muse or its memory; `manual:muse` is
+unchanged) — driven over the Agent Client Protocol through an adapter
+process inside PRoot, pinned to the vendor's unmodified CLI and the
+account's isolated HOME, with the room's strict approvals, redaction,
+per-member/account session, and verified process death before any
+account switch. Adapters are never downloaded implicitly: a missing
+adapter or CLI fails the turn explicitly. See `docs/ACP.md`; device and
+real-account verification of the three adapters is still outstanding.
+
 Manual experimental members cover everything without an official door in the
 app, through one generic pattern with a selectable service list: Muse
 (backup account only), Instinct over Telegram, ordinary Claude and ChatGPT

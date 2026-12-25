@@ -61,6 +61,8 @@ class RoomCoordinator(
     /** Host directory bound to the guest `/workspace` inside PRoot. */
     private val workspaceHostDir: File,
     private val scope: CoroutineScope,
+    /** Phase 13 ACP door launcher; null fails ACP members explicitly. */
+    private val acpTransportFactory: RoomAcpTransportFactory? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     /** Phase 12 external setup store; null means external members cannot be configured. */
     private val externalConfigStore: ExternalMemberConfigStore? = null,
@@ -534,7 +536,17 @@ class RoomCoordinator(
     private fun localCatalogTarget(toolId: String): Result<RuntimeTarget> {
         val agent =
             LocalAgent.fromId(toolId)
-                ?: return Result.failure(IllegalStateException("No catalog for member tool '$toolId'."))
+                ?: return Result.failure(
+                    IllegalStateException(
+                        // ACP members run the account default model; there is
+                        // no verified catalog to offer for them either.
+                        if (RoomTools.isAcp(toolId)) {
+                            "ACP members use the account default model; no catalog is offered."
+                        } else {
+                            "No catalog for member tool '$toolId'."
+                        },
+                    ),
+                )
         val target =
             registry.targets.value.firstOrNull {
                 it.agent == agent &&
@@ -842,6 +854,8 @@ class RoomCoordinator(
             approvalTimeoutMillis = approvalTimeoutMillis,
             externalConfig = externalConfigStore,
             externalTransports = externalTransports,
+            turnTimeoutMillis = room.turnTimeoutMillis,
+            acpTransportFactory = acpTransportFactory,
         )
 
     /** How an owner's continue/dismiss decision on an interrupted turn ended. */

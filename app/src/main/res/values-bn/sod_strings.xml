@@ -57,6 +57,7 @@
     <string name="sod_room_tool_codex">Codex (official, ChatGPT account)</string>
     <string name="sod_room_tool_antigravity">Antigravity (official, Google account)</string>
     <string name="sod_room_tool_claude_code">Claude Code (official, if the account provides it)</string>
+    <string name="sod_room_tool_muse_code_acp">Muse Code (official coding agent via ACP; not personal Muse, no personal memory)</string>
     <string name="sod_room_manual_badge">Manual experimental</string>
     <string name="sod_room_manual_service">Manual experimental service (you carry it by hand)</string>
     <string name="sod_room_manual_muse">Muse (backup account, manual)</string>

@@ -117,6 +117,16 @@ fun normalizeModelChoice(
 ): ProviderModel? {
     // Manual, web, GLM API, and external members have no model picked in the app.
     if (isExperimentalTool(toolId) || RoomTools.isExternal(toolId)) return ProviderModel(null, null)
+    if (RoomTools.isAcp(toolId)) {
+        // ACP members run the account's own default model: the adapter owns
+        // model selection and the room has no verified catalog for it, so a
+        // specific pick is refused instead of silently ignored, and the
+        // default must still be chosen explicitly.
+        return when (choice) {
+            ModelChoice.AccountDefault -> ProviderModel(null, null)
+            else -> null
+        }
+    }
     return when (choice) {
         ModelChoice.Undecided -> null
         ModelChoice.AccountDefault -> ProviderModel(null, null)
@@ -138,7 +148,8 @@ fun modelChoiceOf(
     modelId: String?,
 ): ModelChoice =
     when {
-        isExperimentalTool(toolId) || RoomTools.isExternal(toolId) -> ModelChoice.AccountDefault
+        isExperimentalTool(toolId) || RoomTools.isExternal(toolId) || RoomTools.isAcp(toolId) ->
+            ModelChoice.AccountDefault
         providerId != null && modelId != null -> ModelChoice.Specific(providerId, modelId)
         modelId != null -> {
             // Legacy fixed-provider rows may carry a model without a provider;
@@ -171,7 +182,7 @@ fun catalogModelOptions(
     catalog: ProviderCatalog,
     toolId: String,
 ): List<CatalogModelOption> {
-    if (isExperimentalTool(toolId) || RoomTools.isExternal(toolId)) return emptyList()
+    if (isExperimentalTool(toolId) || RoomTools.isExternal(toolId) || RoomTools.isAcp(toolId)) return emptyList()
     val fixedProvider = RoomTools.fixedProviderId(toolId)
     return catalog.all
         .filter { provider ->

@@ -54,6 +54,7 @@
     <string name="sod_room_tool_codex">Codex (رسمي، حساب ChatGPT)</string>
     <string name="sod_room_tool_antigravity">Antigravity (رسمي، حساب جوجل)</string>
     <string name="sod_room_tool_claude_code">Claude Code (رسمي، إن أتاحه الحساب)</string>
+    <string name="sod_room_tool_muse_code_acp">Muse Code (وكيل برمجة رسمي عبر ACP؛ ليس ميوز الشخصي ولا ذاكرته)</string>
     <string name="sod_room_manual_badge">تجريبي يدوي</string>
     <string name="sod_room_manual_service">خدمة تجريبية يدوية (تحملها بيدك)</string>
     <string name="sod_room_manual_muse">Muse (الحساب الاحتياطي، يدوي)</string>
