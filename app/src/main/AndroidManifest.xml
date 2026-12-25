@@ -121,6 +121,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Sōd Phase 5d: sod://room/<roomId> opens that group room.
+                 Navigation only; a link never sends, approves, or resumes. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sod" android:host="room" />
+            </intent-filter>
         </activity>
 
         <service
@@ -166,6 +174,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs user-scheduled AI coding agent prompts at their configured times." />
+        </service>
+
+        <service
+            android:name=".feature.room.RoomExecutionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a user-started group room member turn running while the app is in the background." />
         </service>
 
         <service

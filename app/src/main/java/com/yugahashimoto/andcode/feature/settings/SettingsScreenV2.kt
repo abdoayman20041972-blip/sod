@@ -91,6 +91,7 @@ import com.yugahashimoto.andcode.ui.theme.Spacing
 import com.yugahashimoto.andcode.ui.theme.supportsDynamicColor
 
 /** Compact settings landing screen backed only by real destinations and state. */
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod") // Hoisted settings state and destinations.
 @Composable
 fun SettingsScreenV2(
     assistantConfigured: Boolean,
@@ -117,6 +118,7 @@ fun SettingsScreenV2(
     onOpenAndroidNotificationAccessSettings: () -> Unit = {},
     onOpenRemoteConnection: () -> Unit,
     onOpenWorkspaces: () -> Unit,
+    onOpenScopedFolders: () -> Unit = {},
     onOpenDiagnostics: () -> Unit,
     onOpenSupport: () -> Unit = {},
     onOpenMcp: () -> Unit = {},
@@ -384,7 +386,7 @@ fun SettingsScreenV2(
                 SettingsDivider()
                 SettingsRow(
                     icon = Icons.Default.Code,
-                    title = "GitHub / Git Operations",
+                    title = stringResource(R.string.github_screen_title),
                     onClick = onOpenGitHubSettings,
                 )
                 SettingsDivider()
@@ -444,7 +446,7 @@ fun SettingsScreenV2(
                     onCheckedChange = onToggleAndroidDeviceControl,
                 )
                 if (androidDeviceControlEnabled) {
-                    if (!com.yugahashimoto.andcode.BuildConfig.IS_PLAY_DISTRIBUTION) {
+                    if (com.yugahashimoto.andcode.BuildConfig.HAS_DEVICE_CONTROL) {
                         SettingsDivider()
                         SettingsRow(
                             icon = Icons.Default.Build,
@@ -509,6 +511,12 @@ fun SettingsScreenV2(
                     icon = Icons.Default.Folder,
                     title = stringResource(R.string.settings_workspace_row),
                     onClick = onOpenWorkspaces,
+                )
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.Folder,
+                    title = stringResource(R.string.scoped_folders_row),
+                    onClick = onOpenScopedFolders,
                 )
             }
 

@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.wakeword
 
 import android.content.Context
 import android.util.Log
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,7 +76,7 @@ class VoskModelStore(
                     result.fold(
                         onSuccess = { VoskModelState.Installed },
                         onFailure = { error ->
-                            Log.e(TAG, "Model install failed for ${language.id}", error)
+                            Log.e(TAG, SecretRedaction.logMessage("Model install failed for ${language.id}", error))
                             VoskModelState.Failed(error.message)
                         },
                     ),

@@ -407,6 +407,14 @@ class SecureSettingsRepository(context: Context) :
         get() = preferences.getString(KEY_GITHUB_TOKEN, null)
         set(value) = preferences.edit().putString(KEY_GITHUB_TOKEN, value).apply()
 
+    /**
+     * Client ID of the owner's registered Sōd OAuth App, entered in Settings.
+     * A public identifier, not a secret; device flow uses no client secret.
+     */
+    var githubClientId: String?
+        get() = preferences.getString(KEY_GITHUB_CLIENT_ID, null)
+        set(value) = preferences.edit().putString(KEY_GITHUB_CLIENT_ID, value).apply()
+
     var githubLogin: String?
         get() = preferences.getString(KEY_GITHUB_LOGIN, null)
         set(value) = preferences.edit().putString(KEY_GITHUB_LOGIN, value).apply()
@@ -723,6 +731,7 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_SESSION_PULL_REQUESTS = "session_pull_requests"
         private const val KEY_GITHUB_TOKEN = "github_token"
         private const val KEY_GITHUB_LOGIN = "github_login"
+        private const val KEY_GITHUB_CLIENT_ID = "github_client_id"
         private const val KEY_GITHUB_STAR_PROMPT_SHOWN = "github_star_prompt_shown"
         private const val KEY_GITHUB_STAR_PROMPT_DEFERRED = "github_star_prompt_deferred"
         private const val KEY_GITHUB_STAR_SECOND_PROMPT_SHOWN = "github_star_second_prompt_shown"

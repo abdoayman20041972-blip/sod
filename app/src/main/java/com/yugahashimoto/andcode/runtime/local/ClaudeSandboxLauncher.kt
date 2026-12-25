@@ -89,7 +89,7 @@ object ClaudeSandboxLauncher {
         prootTmp: File,
         githubToken: String? = null,
     ): Map<String, String> =
-        localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp, githubToken) +
+        localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp, githubToken, toolId = "claude-code") +
             mapOf(
                 // The bundled ripgrep is a glibc build and cannot run on musl; the sandbox installs
                 // Alpine's ripgrep instead.

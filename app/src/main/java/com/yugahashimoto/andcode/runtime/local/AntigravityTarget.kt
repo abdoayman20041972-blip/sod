@@ -98,6 +98,11 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
         mutableState.value = RuntimeState.Disconnected
     }
 
+    override suspend fun disconnectAwait() {
+        withContext(Dispatchers.IO) { runtime.abortAllAwait() }
+        mutableState.value = RuntimeState.Disconnected
+    }
+
     override suspend fun health(): OpenCodeHealth = connect().getOrElse { OpenCodeHealth(false, "") }
 
     override suspend fun listSessions(directory: String?): List<OpenCodeSession> = runtime.listSessions(directory).map { it.toSession() }

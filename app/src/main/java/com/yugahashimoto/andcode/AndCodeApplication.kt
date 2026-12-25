@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
+import androidx.room.Room
 import androidx.startup.AppInitializer
 import com.yugahashimoto.andcode.core.api.GitHubApiClient
 import com.yugahashimoto.andcode.core.diagnostics.AnalyticsReporter
@@ -17,8 +19,10 @@ import com.yugahashimoto.andcode.core.lifecycle.ProcessLifecycleAppForeground
 import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
+import com.yugahashimoto.andcode.core.security.ApprovalPolicy
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.core.storage.DeviceStorageAccess
+import com.yugahashimoto.andcode.core.storage.ScopedFolderStore
 import com.yugahashimoto.andcode.core.util.debounceFalseEdge
 import com.yugahashimoto.andcode.core.util.isActiveNetworkMetered
 import com.yugahashimoto.andcode.core.util.localIpv4Address
@@ -34,6 +38,8 @@ import com.yugahashimoto.andcode.data.repository.RuntimeCatalogRepository
 import com.yugahashimoto.andcode.data.repository.SessionAutoArchiver
 import com.yugahashimoto.andcode.data.repository.SessionPullRequestDiscovery
 import com.yugahashimoto.andcode.data.repository.UsageRepository
+import com.yugahashimoto.andcode.data.room.RoomRepository
+import com.yugahashimoto.andcode.data.room.SodRoomDatabase
 import com.yugahashimoto.andcode.data.schedule.ScheduleRepository
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.di.appModule
@@ -48,6 +54,8 @@ import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.withAgentDi
 import com.yugahashimoto.andcode.feature.androidcontrol.apkArchivePackageName
 import com.yugahashimoto.andcode.feature.chat.InterruptedRunTracker
 import com.yugahashimoto.andcode.feature.chat.ProcessExitReasons
+import com.yugahashimoto.andcode.feature.room.RoomApprovalBroker
+import com.yugahashimoto.andcode.feature.room.RoomCoordinator
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleStore
 import com.yugahashimoto.andcode.feature.schedule.ScheduleBridge
 import com.yugahashimoto.andcode.feature.schedule.ScheduleManager
@@ -64,6 +72,8 @@ import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
+import com.yugahashimoto.andcode.runtime.local.AgentHomeMigration
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
 import com.yugahashimoto.andcode.runtime.local.AndroidClaudeMessages
 import com.yugahashimoto.andcode.runtime.local.AndroidCodexMessages
@@ -193,6 +203,13 @@ class AndCodeApplication : Application() {
     lateinit var scheduleManager: ScheduleManager
         private set
 
+    /** Group rooms (Sōd Phase 5): separate database, manual-registry gateway. */
+    lateinit var roomRepository: RoomRepository
+        private set
+
+    lateinit var roomCoordinator: RoomCoordinator
+        private set
+
     lateinit var providerCredentials: LocalProviderCredentialStore
         private set
 
@@ -309,7 +326,11 @@ class AndCodeApplication : Application() {
         preferences = AppPreferencesRepository(settings)
         floatingTodoOverlay.start(applicationScope)
         scheduleRepository = ScheduleRepository(this).also { it.reconcileStaleRuns() }
-        deviceStorageAccess = DeviceStorageAccess(this)
+        val scopedFolderStore = ScopedFolderStore(this)
+        deviceStorageAccess = DeviceStorageAccess(this, scopedFolderStore)
+        // Read-only scoped folders: PRoot cannot bind read-only, so writes to them are
+        // classified dangerous at the approval layer instead (never auto, never remembered).
+        ApprovalPolicy.readOnlyGuestPathsProvider = { scopedFolderStore.readOnlyGuestPaths() }
         // Asked on every sandbox launch rather than captured once: the user can grant all-files
         // access from system settings and come straight back without the process restarting.
         DeviceStorage.install { deviceStorageAccess.mounts() }
@@ -344,6 +365,30 @@ class AndCodeApplication : Application() {
         // The registry is read when a search runs, by which time it is set.
         messageSearch = MessageSearchRepository(targets = { runtimeRegistry.targets.value })
         val runtimeDirectory = File(filesDir, "runtime")
+        // Phase 8: restore the owner's manual per-tool account picks, then move
+        // any pre-phase-8 sign-in out of the shared /root home into each tool's
+        // isolated default-account home. Synchronous and before any agent
+        // process or provisioning touches those paths; idempotent after the
+        // first run. Partial isolation only (one Android UID) - see AgentPaths.
+        AgentAccountStore.init(File(filesDir, "agent-accounts.txt"))
+        // Migration failures are surfaced in the log, never swallowed: a
+        // failed entry keeps its legacy/backup copy for the next run.
+        runCatching {
+            val reports = mutableListOf<AgentHomeMigration.Report>()
+            val sharedRootfs = File(runtimeDirectory, "environment/rootfs")
+            if (sharedRootfs.isDirectory) reports += AgentHomeMigration.migrateSharedRootfs(sharedRootfs)
+            val antigravityRootfs = File(runtimeDirectory, "environment/antigravity-rootfs")
+            if (antigravityRootfs.isDirectory) reports += AgentHomeMigration.migrate(antigravityRootfs, "antigravity")
+            reports.filter { !it.isClean }.forEach { report ->
+                Log.e(
+                    "AgentHomeMigration",
+                    "home migration failed for ${report.toolId}: failed=${report.failed} " +
+                        "conflicts=${report.conflicts}; legacy copies kept for recovery",
+                )
+            }
+        }.onFailure { error ->
+            Log.e("AgentHomeMigration", "home migration crashed; legacy copies kept", error)
+        }
         val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
         val accessCoordinator = LocalRuntimeAccessCoordinator()
         val installer =
@@ -370,7 +415,10 @@ class AndCodeApplication : Application() {
         val startupCommandsRunner =
             StartupCommandsRunner(
                 runtimeDirectory = runtimeDirectory,
-                githubToken = { settings.githubToken },
+                trustStore = settings,
+                onApprovalNeeded = { commands, hash ->
+                    notifications.notifyStartupCommandsApproval(commands, hash)
+                },
             )
         val launcher =
             LocalRuntimeProcessLauncher(
@@ -441,23 +489,7 @@ class AndCodeApplication : Application() {
                 githubToken = { settings.githubToken },
             )
         codexTarget = CodexTarget(codexRuntime, codexMessages)
-        // Codex is a child of this process, so it is cut off from the network the moment the app has
-        // nothing in the foreground on some devices: hold the app there while Codex is signing in or
-        // running a turn (see CodexKeepAliveService).
-        applicationScope.launch {
-            codexRuntime.needsForeground.collectLatest { needed ->
-                if (needed) {
-                    CodexKeepAliveService.start(this@AndCodeApplication)
-                } else {
-                    // A short grace before stopping: a sign-in cancelled the moment it began would
-                    // otherwise stop the service before its onCreate reached startForeground, which
-                    // the platform treats as a broken foreground-service start. collectLatest drops
-                    // this stop if Codex needs the foreground again within the grace period.
-                    delay(CODEX_KEEPALIVE_STOP_GRACE_MS)
-                    CodexKeepAliveService.stop(this@AndCodeApplication)
-                }
-            }
-        }
+        keepCodexForeground()
         codexController = CodexController(codexRuntime, codexTarget, installer, abi, runtimeWork, applicationScope)
         runtimeMessages = AndroidLocalRuntimeMessages(this)
         gitCloneRepository =
@@ -553,27 +585,7 @@ class AndCodeApplication : Application() {
                 systemPrompt = { systemPromptStore.selectedPrompt() },
                 messages = runtimeMessages,
             )
-        // Keeps OpenCode's instructions file in step with the selected preset while the runtime is
-        // up. The start sequence writes it too (see LocalRuntimeManager's systemPrompt), which is
-        // what covers a freshly installed guest filesystem; this collector is for switches made
-        // afterwards. Claude Code needs none of it - it takes the prompt on the command line.
-        applicationScope.launch {
-            // Watches the presets as well as the selection: editing the text of the preset already
-            // selected leaves selectedId untouched, and OpenCode would have gone on reading the old
-            // wording until the next switch or restart. Claude Code needs no equivalent - it reads
-            // the prompt out of the store at send time.
-            combine(
-                localRuntimeManager.state,
-                systemPromptStore.selectedId,
-                systemPromptStore.presets,
-            ) { status, _, _ -> status }
-                .collect { status ->
-                    if (status !is LocalRuntimeStatus.Ready) return@collect
-                    val rootfs = installer.installedRuntime()?.rootfs ?: return@collect
-                    applyOpenCodeSystemPrompt(rootfs, systemPromptStore.selectedPrompt())
-                }
-        }
-
+        syncOpenCodeSystemPrompt(installer)
         localRuntimeDiagnosticsCollector =
             LocalRuntimeDiagnosticsCollector(
                 runtimeDirectory = runtimeDirectory,
@@ -603,18 +615,7 @@ class AndCodeApplication : Application() {
         // debugging that state is re-established every 30 seconds and would hold the lock forever;
         // it instead blocks the idle auto-stop directly, in LocalRuntimeService.checkIdleStop.
         adbConnectionManager.startAutoReconnect(applicationScope)
-        applicationScope.launch {
-            localOpenCodeAcpRuntime.needsForeground
-                .dropWhile { !it }
-                .collectLatest { needed ->
-                    if (needed) {
-                        localRuntimeController.startKeepAlive()
-                    } else {
-                        delay(CODEX_KEEPALIVE_STOP_GRACE_MS)
-                        localRuntimeController.stopKeepAlive()
-                    }
-                }
-        }
+        keepOpenCodeForeground(localOpenCodeAcpRuntime)
         runtimeRegistry =
             RuntimeRegistry(
                 store = settings,
@@ -628,31 +629,11 @@ class AndCodeApplication : Application() {
                     ),
                 additionalTargets = listOf(claudeCodeTarget, antigravityTarget, codexTarget),
             )
+        createGroupRooms()
         // Surface the installed/version state to the workspace picker without waiting for the
         // first chat to touch Antigravity.
         applicationScope.launch { antigravityTarget.connect() }
-        // A setup without OpenCode has nothing else to establish a default runtime: the auto-start
-        // path only ever selects the OpenCode-local target, so a Codex-only install used to open on
-        // no runtime at all and send nowhere. Fill an empty selection with Codex once it connects;
-        // selectIfUnset never overrides a runtime the user picked.
-        applicationScope.launch {
-            var previous: RuntimeState? = null
-            codexTarget.state.collect { state ->
-                // Only when OpenCode is not part of this setup: with it installed, OpenCode's own
-                // Ready path establishes the default, and Codex's quicker `--version` check would
-                // otherwise win that race and pick a Codex that may not be signed in yet.
-                val openCodeInstalled = installer.installedMetadata()?.has(LocalAgent.OPEN_CODE) == true
-                if (state is RuntimeState.Connected && !openCodeInstalled) runtimeRegistry.selectIfUnset(codexTarget.id)
-                // The chat's agent and model lists were read while Codex was unusable, so they held
-                // another runtime's (an OpenCode "build" agent, no Codex model) until something else
-                // refreshed them. Re-read them when Codex recovers from being unusable - not on the
-                // first connect at launch, which RuntimeCatalogRepository already loads by itself.
-                val recovered = state is RuntimeState.Connected && (previous is RuntimeState.Unavailable || previous is RuntimeState.Failed)
-                val codexSelected = runtimeRegistry.selected.value?.id == codexTarget.id
-                if (recovered && codexSelected && ::catalogRepository.isInitialized) catalogRepository.refresh()
-                previous = state
-            }
-        }
+        observeCodexConnection(installer)
         claudeCodeController =
             ClaudeCodeController(
                 target = claudeCodeTarget,
@@ -830,6 +811,140 @@ class AndCodeApplication : Application() {
         applicationScope.launch { androidControlBridge.run(scheduleBridgeActive) }
         observeForegroundForRuntimeRestart()
         scheduleDeferredInitialization()
+    }
+
+    private fun keepCodexForeground() {
+        // Codex is a child of this process, so it is cut off from the network the moment the app has
+        // nothing in the foreground on some devices: hold the app there while Codex is signing in or
+        // running a turn (see CodexKeepAliveService).
+        applicationScope.launch {
+            codexRuntime.needsForeground.collectLatest { needed ->
+                if (needed) {
+                    CodexKeepAliveService.start(this@AndCodeApplication)
+                } else {
+                    // A short grace before stopping: a sign-in cancelled the moment it began would
+                    // otherwise stop the service before its onCreate reached startForeground, which
+                    // the platform treats as a broken foreground-service start. collectLatest drops
+                    // this stop if Codex needs the foreground again within the grace period.
+                    delay(CODEX_KEEPALIVE_STOP_GRACE_MS)
+                    CodexKeepAliveService.stop(this@AndCodeApplication)
+                }
+            }
+        }
+    }
+
+    private fun syncOpenCodeSystemPrompt(installer: LocalRuntimeInstaller) {
+        // Keeps OpenCode's instructions file in step with the selected preset while the runtime is
+        // up. The start sequence writes it too (see LocalRuntimeManager's systemPrompt), which is
+        // what covers a freshly installed guest filesystem; this collector is for switches made
+        // afterwards. Claude Code needs none of it - it takes the prompt on the command line.
+        applicationScope.launch {
+            // Watches the presets as well as the selection: editing the text of the preset already
+            // selected leaves selectedId untouched, and OpenCode would have gone on reading the old
+            // wording until the next switch or restart. Claude Code needs no equivalent - it reads
+            // the prompt out of the store at send time.
+            combine(
+                localRuntimeManager.state,
+                systemPromptStore.selectedId,
+                systemPromptStore.presets,
+            ) { status, _, _ -> status }
+                .collect { status ->
+                    if (status !is LocalRuntimeStatus.Ready) return@collect
+                    val rootfs = installer.installedRuntime()?.rootfs ?: return@collect
+                    applyOpenCodeSystemPrompt(rootfs, systemPromptStore.selectedPrompt())
+                }
+        }
+    }
+
+    private fun keepOpenCodeForeground(localOpenCodeAcpRuntime: LocalOpenCodeAcpRuntime) {
+        applicationScope.launch {
+            localOpenCodeAcpRuntime.needsForeground
+                .dropWhile { !it }
+                .collectLatest { needed ->
+                    if (needed) {
+                        localRuntimeController.startKeepAlive()
+                    } else {
+                        delay(CODEX_KEEPALIVE_STOP_GRACE_MS)
+                        localRuntimeController.stopKeepAlive()
+                    }
+                }
+        }
+    }
+
+    private fun createGroupRooms() {
+        // Group rooms (Sōd Phase 5b): wired to this MANUAL registry only — the Koin
+        // registry has no Claude and must never serve the room. The gateway resolves
+        // the local OpenCode target itself and refuses remote substitution.
+        roomRepository =
+            RoomRepository(
+                Room.databaseBuilder(this, SodRoomDatabase::class.java, SodRoomDatabase.DATABASE_NAME)
+                    .addMigrations(SodRoomDatabase.MIGRATION_1_2, SodRoomDatabase.MIGRATION_2_3)
+                    .build()
+                    .roomDao(),
+                // Phase 6 known-secret layer: values the app already holds in
+                // encrypted settings, read at check time only. The room stores
+                // no token and no API key; these are scrub targets, never sent.
+                knownSecrets = {
+                    listOfNotNull(settings.githubToken) +
+                        settings.providerApiKeys.values +
+                        listOf(settings.ttsOpenAiApiKey, settings.ttsElevenLabsApiKey)
+                },
+            )
+        roomCoordinator =
+            RoomCoordinator(
+                context = this,
+                repository = roomRepository,
+                registry = runtimeRegistry,
+                approvals = RoomApprovalBroker(),
+                ensureLocalRuntime = {
+                    when (val status = localRuntimeManager.status()) {
+                        is LocalRuntimeStatus.NotInstalled ->
+                            getString(R.string.notification_runtime_not_installed)
+                        is LocalRuntimeStatus.Broken ->
+                            getString(R.string.notification_runtime_broken) + ": " + status.reason
+                        is LocalRuntimeStatus.UnsupportedAbi ->
+                            getString(R.string.unsupported_abi, status.abi)
+                        else ->
+                            localRuntimeManager.ensureRunning().fold(
+                                onSuccess = { null },
+                                onFailure = { error ->
+                                    error.message ?: error.javaClass.simpleName
+                                },
+                            )
+                    }
+                },
+                runtimeWork = runtimeWork,
+                workspaceHostDir = File(File(filesDir, "runtime"), "workspace"),
+                scope = applicationScope,
+            )
+        // A room turn left unfinished by a killed process is marked interrupted and
+        // announced in its room; it is never re-sent automatically.
+        applicationScope.launch { roomCoordinator.reconcileInterruptedRuns() }
+    }
+
+    private fun observeCodexConnection(installer: LocalRuntimeInstaller) {
+        // A setup without OpenCode has nothing else to establish a default runtime: the auto-start
+        // path only ever selects the OpenCode-local target, so a Codex-only install used to open on
+        // no runtime at all and send nowhere. Fill an empty selection with Codex once it connects;
+        // selectIfUnset never overrides a runtime the user picked.
+        applicationScope.launch {
+            var previous: RuntimeState? = null
+            codexTarget.state.collect { state ->
+                // Only when OpenCode is not part of this setup: with it installed, OpenCode's own
+                // Ready path establishes the default, and Codex's quicker `--version` check would
+                // otherwise win that race and pick a Codex that may not be signed in yet.
+                val openCodeInstalled = installer.installedMetadata()?.has(LocalAgent.OPEN_CODE) == true
+                if (state is RuntimeState.Connected && !openCodeInstalled) runtimeRegistry.selectIfUnset(codexTarget.id)
+                // The chat's agent and model lists were read while Codex was unusable, so they held
+                // another runtime's (an OpenCode "build" agent, no Codex model) until something else
+                // refreshed them. Re-read them when Codex recovers from being unusable - not on the
+                // first connect at launch, which RuntimeCatalogRepository already loads by itself.
+                val recovered = state is RuntimeState.Connected && (previous is RuntimeState.Unavailable || previous is RuntimeState.Failed)
+                val codexSelected = runtimeRegistry.selected.value?.id == codexTarget.id
+                if (recovered && codexSelected && ::catalogRepository.isInitialized) catalogRepository.refresh()
+                previous = state
+            }
+        }
     }
 
     /**

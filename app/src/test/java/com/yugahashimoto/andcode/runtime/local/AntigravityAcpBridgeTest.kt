@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedReader
@@ -156,6 +157,93 @@ class AntigravityAcpBridgeTest {
             } finally {
                 bridge.close()
                 server.thread.join(2_000)
+            }
+        }
+
+    @Test
+    fun `strict close rejects a transport that will not die and only succeeds after its death`() =
+        runBlocking {
+            val first =
+                startFakeServer("acp-stuck") { _, out, _ ->
+                    out.println(textChunkFrame("acp-stuck", "Hi"))
+                }
+            val second =
+                startFakeServer("acp-next") { _, out, _ ->
+                    out.println(textChunkFrame("acp-next", "Next"))
+                }
+            var alive = true
+            var launches = 0
+            val stuckTransport =
+                first.transport.copy(
+                    isAlive = { alive },
+                    close = {
+                        if (alive) error("previous Antigravity process is still alive")
+                        first.transport.close()
+                    },
+                )
+            val bridge =
+                AntigravityAcpBridge(
+                    {
+                        launches++
+                        if (launches == 1) stuckTransport else second.transport
+                    },
+                    {},
+                )
+            try {
+                bridge.sendTurn(
+                    "app-stuck",
+                    "/workspace",
+                    null,
+                    "hello",
+                    emptyList(),
+                    null,
+                    null,
+                    AntigravityPermissionMode.ACCEPT_EDITS,
+                )
+
+                // The switch path must see the failure, not a clean close.
+                assertThrows(IllegalStateException::class.java) { bridge.closeStrict() }
+                // The survivor stays referenced: a retry still rejects,
+                // and no replacement transport launches beside it.
+                assertThrows(IllegalStateException::class.java) { bridge.closeStrict() }
+                assertThrows(IllegalStateException::class.java) {
+                    runBlocking {
+                        bridge.sendTurn(
+                            "app-stuck",
+                            "/workspace",
+                            null,
+                            "again",
+                            emptyList(),
+                            null,
+                            null,
+                            AntigravityPermissionMode.ACCEPT_EDITS,
+                        )
+                    }
+                }
+                assertEquals(1, launches)
+
+                // Only once the process is actually dead does the strict
+                // close succeed and a new connection launch.
+                alive = false
+                bridge.closeStrict()
+                val result =
+                    bridge.sendTurn(
+                        "app-next",
+                        "/workspace",
+                        null,
+                        "hello",
+                        emptyList(),
+                        null,
+                        null,
+                        AntigravityPermissionMode.ACCEPT_EDITS,
+                    )
+                assertEquals("Next", result.finalText)
+                assertEquals(2, launches)
+            } finally {
+                alive = false
+                bridge.close()
+                first.thread.join(2_000)
+                second.thread.join(2_000)
             }
         }
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
@@ -48,6 +49,7 @@ import com.yugahashimoto.andcode.ui.components.HapticEvent
 import com.yugahashimoto.andcode.ui.components.rememberHaptics
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ARCHIVE
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_INBOX
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_ROOMS
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
 
 @Composable
@@ -303,6 +305,12 @@ fun AppDrawerContent(
                         label = stringResource(R.string.nav_schedules),
                         modifier = item,
                         onClick = { onNavigate("schedules") },
+                    )
+                    DrawerDestinationRow(
+                        icon = Icons.Default.Groups,
+                        label = stringResource(R.string.sod_room_nav),
+                        modifier = item,
+                        onClick = { onNavigate(ROUTE_ROOMS) },
                     )
                     DrawerDestinationRow(
                         icon = Icons.Outlined.Insights,

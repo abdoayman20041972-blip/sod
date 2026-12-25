@@ -72,7 +72,7 @@ class LocalProviderCredentialStore(
     fun hasCredential(providerId: String): Boolean = !credentials()[providerId.trim()].isNullOrBlank()
 
     fun syncToRuntime(rootfs: File): File {
-        val authDir = File(rootfs, "root/.local/share/opencode").apply { mkdirs() }
+        val authDir = File(rootfs, AgentPaths.activeRelative("opencode", ".local/share/opencode")).apply { mkdirs() }
         val authFile = File(authDir, "auth.json")
         val managedIds = managedProviderIds()
         if (managedIds.isEmpty()) return authFile

@@ -253,6 +253,16 @@ interface RuntimeTarget : OpenCodeBackend {
 
     fun disconnect()
 
+    /**
+     * Disconnects and returns only once the target's process is stopped, so
+     * a following [connect] cannot reuse a process launched under the
+     * previous account's HOME. Targets whose [disconnect] is already
+     * synchronous keep the default.
+     */
+    suspend fun disconnectAwait() {
+        disconnect()
+    }
+
     suspend fun listWorkspaces(): List<WorkspaceRef>
 
     /**

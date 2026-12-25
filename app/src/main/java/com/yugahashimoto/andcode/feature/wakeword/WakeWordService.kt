@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import com.yugahashimoto.andcode.AndCodeApplication
 import com.yugahashimoto.andcode.MainActivity
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.feature.assistant.AndCodeVoiceInteractionService
 import com.yugahashimoto.andcode.feature.assistant.AssistantStatus
 import kotlinx.coroutines.CoroutineScope
@@ -89,11 +90,11 @@ class WakeWordService : Service() {
                     // typed call throws SecurityException. An untyped promotion still
                     // satisfies the startForeground deadline before onStartCommand stops
                     // the service on the permission failure below.
-                    Log.w(TAG, "Typed foreground failed, retrying untyped", error)
+                    Log.w(TAG, SecretRedaction.logMessage("Typed foreground failed, retrying untyped", error))
                     startForegroundUntyped()
                 }
                 .onFailure { error ->
-                    Log.e(TAG, "Unable to start wake-word foreground service", error)
+                    Log.e(TAG, SecretRedaction.logMessage("Unable to start wake-word foreground service", error))
                 }.isSuccess
     }
 
@@ -283,7 +284,7 @@ class WakeWordService : Service() {
                 // in the microphone - so it is refused rather than run.
                 val unknown = VoskVocabulary.unknownWords(modelDirectory, phrase)
                 if (!unknown.isNullOrEmpty()) {
-                    Log.e(TAG, "The ${language.id} model does not know $unknown - refusing to listen")
+                    Log.e(TAG, "The ${language.id} model does not know a wake-phrase word - refusing to listen")
                     persistEnabled(false)
                     stopSelf()
                     return@launch
@@ -322,7 +323,7 @@ class WakeWordService : Service() {
                             bufferSize,
                         )
                     } catch (e: SecurityException) {
-                        Log.e(TAG, "No microphone permission", e)
+                        Log.e(TAG, SecretRedaction.logMessage("No microphone permission", e))
                         det.release()
                         persistEnabled(false)
                         stopSelf()
@@ -353,14 +354,14 @@ class WakeWordService : Service() {
 
                         val result = det.processAudio(buffer, read)
                         if (result != null) {
-                            Log.i(TAG, "Wake word detected: ${result.phrase} (${result.confidence})")
+                            Log.i(TAG, "Wake word detected (${result.confidence})")
                             detected = true
                             break
                         }
                     }
                 } catch (error: RuntimeException) {
                     if (isActive) {
-                        Log.e(TAG, "Wake-word audio capture failed", error)
+                        Log.e(TAG, SecretRedaction.logMessage("Wake-word audio capture failed", error))
                         persistEnabled(false)
                         stopSelf()
                     }

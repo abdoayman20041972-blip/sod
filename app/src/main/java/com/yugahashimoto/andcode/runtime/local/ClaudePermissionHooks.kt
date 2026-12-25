@@ -27,7 +27,8 @@ object ClaudePermissionHooks {
      * stays just under this so it gets to deny gracefully first.
      */
     const val HOOK_TIMEOUT_SEC = 3600
-    private const val SETTINGS_RELATIVE = "root/.claude/settings.json"
+    private val SETTINGS_RELATIVE: String
+        get() = AgentPaths.activeRelative("claude-code", ".claude/settings.json")
     private const val HOOK_RELATIVE = "usr/local/bin/and-code-claude-permission-hook.sh"
 
     private val json =

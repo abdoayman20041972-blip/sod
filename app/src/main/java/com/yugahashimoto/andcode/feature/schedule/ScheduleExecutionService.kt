@@ -18,6 +18,7 @@ import com.yugahashimoto.andcode.MainActivity
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.PromptRequest
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.data.schedule.Schedule
 import com.yugahashimoto.andcode.data.schedule.ScheduleRun
 import com.yugahashimoto.andcode.data.schedule.ScheduleRunStatus
@@ -243,7 +244,7 @@ class ScheduleExecutionService : Service() {
             if (run == null) {
                 // Nothing was recorded yet - createSession threw, say - so there is no run to fail.
                 // Reporting it as a failed start is what keeps this from vanishing entirely.
-                Log.w(TAG, "Schedule $scheduleId could not open a session", error)
+                Log.w(TAG, SecretRedaction.logMessage("Schedule $scheduleId could not open a session", error))
                 cannotStart(getString(R.string.schedule_session_not_created) + ": " + message)
             } else {
                 recordFailed(run, message)
@@ -463,7 +464,7 @@ class ScheduleExecutionService : Service() {
             } catch (error: Exception) {
                 error.message?.takeIf(String::isNotBlank) ?: error.javaClass.simpleName
             }
-        Log.w(TAG, "Event stream stopped before the run settled: $reason")
+        Log.w(TAG, SecretRedaction.logMessage("Event stream stopped before the run settled: $reason"))
         state.streamFailure = reason
         awaitCancellation()
     }
@@ -484,7 +485,7 @@ class ScheduleExecutionService : Service() {
             delay(TRANSCRIPT_POLL_INTERVAL_MS)
             val messages =
                 runCatching { target.listMessages(run.sessionId) }
-                    .onFailure { error -> Log.w(TAG, "Could not read the run transcript", error) }
+                    .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not read the run transcript", error)) }
                     .getOrNull()
                     ?: continue
             // Once the event stream is gone this is the only sign of life left, so a transcript
@@ -540,7 +541,7 @@ class ScheduleExecutionService : Service() {
                     }
                     is OpenCodeEvent.PermissionAsked -> {
                         if (event.request.sessionId != targetSessionId) return@collect
-                        if (autoAccept) {
+                        if (com.yugahashimoto.andcode.core.security.ApprovalPolicy.mayAutoAccept(event.request, autoAccept)) {
                             runCatching {
                                 target.respondToPermission(
                                     event.request.sessionId,
@@ -605,7 +606,7 @@ class ScheduleExecutionService : Service() {
     private fun enterForeground(text: String): Boolean =
         runCatching { startForeground(NOTIFICATION_ID, notification(text)) }
             .onSuccess { foregroundText = text }
-            .onFailure { error -> Log.w(TAG, "Could not enter the foreground", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not enter the foreground", error)) }
             .isSuccess
 
     private fun createChannel() {
@@ -704,7 +705,7 @@ class ScheduleExecutionService : Service() {
                 ContextCompat.startForegroundService(context, intent)
                 true
             } catch (error: Exception) {
-                Log.w(TAG, "Foreground start refused for schedule $scheduleId", error)
+                Log.w(TAG, SecretRedaction.logMessage("Foreground start refused for schedule $scheduleId", error))
                 false
             }
         }

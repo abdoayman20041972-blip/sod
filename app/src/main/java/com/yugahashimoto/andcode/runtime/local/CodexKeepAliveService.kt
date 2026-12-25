@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.yugahashimoto.andcode.MainActivity
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 
 /**
  * Keeps the app in the foreground while Codex is signing in or running a turn.
@@ -50,7 +51,7 @@ class CodexKeepAliveService : Service() {
 
     private fun enterForeground(): Boolean =
         runCatching { startForeground(NOTIFICATION_ID, notification()) }
-            .onFailure { error -> Log.w(TAG, "Could not enter the foreground", error) }
+            .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Could not enter the foreground", error)) }
             .isSuccess
 
     private fun createChannel() {
@@ -84,7 +85,7 @@ class CodexKeepAliveService : Service() {
 
         fun start(context: Context) {
             runCatching { ContextCompat.startForegroundService(context, Intent(context, CodexKeepAliveService::class.java)) }
-                .onFailure { error -> Log.w(TAG, "Foreground start refused", error) }
+                .onFailure { error -> Log.w(TAG, SecretRedaction.logMessage("Foreground start refused", error)) }
         }
 
         fun stop(context: Context) {

@@ -257,13 +257,7 @@ object ClaudeCodeInstaller {
             File(rootfs, DNS_PRELOAD.removePrefix("/")).apply {
                 if (isFile) return@runCatching
                 parentFile?.mkdirs()
-                writeText(
-                    """
-                    try { require("dns").setServers(["1.1.1.1", "8.8.8.8"]); } catch (e) {}
-                    """.trimIndent()
-                        +
-                        "\n",
-                )
+                writeText("try { require(\"dns\").setServers([\"1.1.1.1\", \"8.8.8.8\"]); } catch (e) {}\n")
             }
         }
     }
@@ -370,7 +364,7 @@ object ClaudeCodeInstaller {
                 )
                 .apply {
                     environment().clear()
-                    environment().putAll(localRuntimeEnvironment(suite.environment(), prootTmp))
+                    environment().putAll(localRuntimeEnvironment(suite.environment(), prootTmp, toolId = "claude-code"))
                 }
                 .start()
         if (!process.waitFor(timeoutMinutes, TimeUnit.MINUTES)) {

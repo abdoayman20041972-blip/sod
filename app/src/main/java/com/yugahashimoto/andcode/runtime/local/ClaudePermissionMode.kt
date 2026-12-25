@@ -42,8 +42,8 @@ enum class ClaudePermissionMode(
     ;
 
     companion object {
-        /** Safe default until the user opts into [ASK] after the bridge is ready. */
-        val DEFAULT = ACCEPT_EDITS
+        /** Sōd strict approvals: ask by default; accept-edits/full access are conscious opt-ins. */
+        val DEFAULT = ASK
 
         fun fromCliValue(value: String?): ClaudePermissionMode = entries.firstOrNull { it.cliValue == value } ?: DEFAULT
     }

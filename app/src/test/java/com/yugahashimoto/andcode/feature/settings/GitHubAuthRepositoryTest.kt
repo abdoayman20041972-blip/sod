@@ -13,9 +13,51 @@ import java.net.UnknownHostException
 @OptIn(ExperimentalCoroutinesApi::class)
 class GitHubAuthRepositoryTest {
     @Test
+    fun `oauth scopes stay limited to account org repository and workflow access`() {
+        assertEquals("read:user read:org repo workflow", GITHUB_OAUTH_SCOPES)
+        assertFalse(GITHUB_OAUTH_SCOPES.split(' ').contains("gist"))
+        assertFalse(GITHUB_OAUTH_SCOPES.split(' ').contains("notifications"))
+        assertFalse(GITHUB_OAUTH_SCOPES.split(' ').contains("admin:org"))
+        assertFalse(GITHUB_OAUTH_SCOPES.split(' ').contains("delete_repo"))
+    }
+
+    @Test
     fun `blank client id disables device flow`() {
         assertFalse(GitHubAuthRepositoryTestProbe.isConfigured(""))
         assertTrue(GitHubAuthRepositoryTestProbe.isConfigured("client-id"))
+    }
+
+    @Test
+    fun `owner-entered client id wins over the build-time one`() {
+        assertEquals("owner-id", resolveGitHubClientId(" owner-id ", "build-id"))
+        assertEquals("build-id", resolveGitHubClientId("", "build-id"))
+        assertEquals("build-id", resolveGitHubClientId(null, " build-id "))
+        assertEquals("", resolveGitHubClientId("  ", ""))
+        assertEquals("", resolveGitHubClientId(null, ""))
+    }
+
+    @Test
+    fun `oauth errors name the fix instead of a bare http code`() {
+        assertTrue(
+            gitHubOAuthErrorMessage("device_flow_disabled", null, 400)
+                .contains("Enable it"),
+        )
+        assertTrue(
+            gitHubOAuthErrorMessage("incorrect_client_credentials", null, 401)
+                .contains("client ID"),
+        )
+        assertEquals(
+            "GitHub authorization was denied",
+            gitHubOAuthErrorMessage("access_denied", "ignored", 200),
+        )
+        assertEquals(
+            "something specific",
+            gitHubOAuthErrorMessage("unknown_error", "something specific", 500),
+        )
+        assertEquals(
+            "GitHub request failed: 500",
+            gitHubOAuthErrorMessage(null, null, 500),
+        )
     }
 
     /**

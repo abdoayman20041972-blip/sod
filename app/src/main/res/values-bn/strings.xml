@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AndCode</string>
+    <string name="app_name">Sōd</string>
     <string name="unofficial_client">অফিশিয়াল নয় এমন ওপেন-সোর্স ক্লায়েন্ট</string>
     <string name="nav_home">হোম</string>
     <string name="nav_chat">চ্যাট</string>
@@ -1600,4 +1600,29 @@
     <string name="remove_chat_quote">উদ্ধৃতি সরান</string>
     <string name="picker_continue_caption">এজেন্ট বদলালেও এই চ্যাট খোলা থাকবে এবং কথোপকথনের প্রসঙ্গ নতুন এজেন্টে চলে যাবে।</string>
     <string name="chat_error_switch_agent">এজেন্ট বদল করুন</string>
+    <string name="analytics_row">বেনামী ব্যবহার বিশ্লেষণ ও ক্র্যাশ রিপোর্ট</string>
+    <string name="scoped_folders_row">এজেন্টদের জন্য ডিভাইস ফোল্ডার</string>
+    <string name="scoped_folders_title">ডিভাইস ফোল্ডার</string>
+    <string name="scoped_folders_intro">ডিফল্টভাবে এজেন্টরা তাদের নিজের ওয়ার্কস্পেসের বাইরে এই ডিভাইসের কোনো ফাইল দেখতে পারে না। এখানে আলাদা ফোল্ডার যোগ করুন, প্রতিটি নতুন এজেন্ট সেশনে /mnt/&lt;name&gt;-এ সরাসরি পাওয়া যাবে। লেখার অনুমতি না দিলে ফোল্ডার শুধু পড়ার জন্য। পরিবর্তন নতুন সেশনে প্রযোজ্য; চলমান এজেন্টরা যা দিয়ে শুরু করেছিল তাই রাখে।</string>
+    <string name="scoped_folders_add">ফোল্ডার যোগ করুন</string>
+    <string name="scoped_folders_empty">কোনো ফোল্ডার যোগ করা হয়নি। এজেন্টদের ডিভাইস স্টোরেজে কোনো অ্যাক্সেস নেই।</string>
+    <string name="scoped_folders_allow_write">লেখার অনুমতি দিন</string>
+    <string name="scoped_folders_remove">সরান</string>
+    <string name="scoped_folders_status_available">নতুন এজেন্ট সেশনে পাওয়া যাচ্ছে।</string>
+    <string name="scoped_folders_status_no_path">বাঁধা হয়নি: এই নির্বাচন থেকে আসল ফোল্ডার পথ পাওয়া যায়নি, তাই এজেন্টরা এটি সরাসরি ব্যবহার করতে পারে না। বদলে কপি করে ওয়ার্কস্পেস হিসেবে আমদানি করুন।</string>
+    <string name="scoped_folders_status_no_access">বাঁধা হয়নি: Android এই অ্যাপকে এই ফোল্ডার সরাসরি খুলতে দেয় না (স্কোপড স্টোরেজ, বা অনুমতি প্রত্যাহার করা হয়েছে)। Android 11+-এ শুধু ফোল্ডার নির্বাচন যথেষ্ট নয়; নিচের সব-ফাইল বিকল্প ব্যবহার করুন, বা কপি করে ওয়ার্কস্পেস হিসেবে আমদানি করুন।</string>
+    <string name="scoped_folders_status_not_writable">বাঁধা হয়নি: এই ফোল্ডারে লেখা অনুমোদিত কিন্তু ফোল্ডারটিই লেখার যোগ্য নয়।</string>
+    <string name="scoped_folders_status_whole_volume">প্রত্যাখ্যাত: এটি পুরো স্টোরেজ ভলিউম, একটি ফোল্ডার নয়। সত্যিই তাই চাইলে নিচের সব-ফাইল বিকল্প ব্যবহার করুন।</string>
+    <string name="scoped_folders_readonly_limit">শুধু-পড়া অনুমোদন গেট দ্বারা প্রয়োগ হয়: শুধু-পড়া ফোল্ডারে লেখার চেষ্টা সবসময় জিজ্ঞাসা করে, কখনো স্বয়ংক্রিয় অনুমোদন বা মনে রাখা হয় না। স্যান্ডবক্স নিজে ফোল্ডার শুধু-পড়া মাউন্ট করতে পারে না, তাই অন্য কারণে অনুমোদিত শেল কমান্ড তবু এতে লিখতে পারে।</string>
+    <string name="scoped_folders_write_warning_title">এজেন্টদের এখানে লিখতে দেবেন?</string>
+    <string name="scoped_folders_write_warning_body">এজেন্টরা «%1$s» (%2$s)-এ আসল ফাইল তৈরি, পরিবর্তন ও মুছতে পারবে, প্রম্পট বা MCP সার্ভার যা-ই বোঝাক। শুধু সেই ফোল্ডারে অনুমতি দিন যেগুলো হারানো বা পুনরুদ্ধার করা আপনার পক্ষে সম্ভব।</string>
+    <string name="scoped_folders_write_warning_confirm">বুঝেছি, অনুমতি দিন</string>
+    <string name="scoped_folders_all_files_title">সব ডিভাইস ফাইল (ঐচ্ছিক)</string>
+    <string name="scoped_folders_all_files_body">ডিফল্টভাবে বন্ধ। চালু করলে এজেন্টরা শুধু উপরের ফোল্ডার নয়, /sdcard ও /storage-এর সব শেয়ার্ড স্টোরেজে পৌঁছাতে পারে। সিস্টেমের সব-ফাইল অনুমতিও লাগে। নির্দিষ্ট প্রয়োজন না হলে বন্ধ রাখুন।</string>
+    <string name="scoped_folders_all_files_toggle">সব ডিভাইস ফাইলের অনুমতি দিন</string>
+    <string name="scoped_folders_all_files_needs_grant">এখানে চালু, কিন্তু Android এখনো সব-ফাইল অ্যাক্সেস দেয়নি, তাই অতিরিক্ত কিছু বাঁধা হয়নি।</string>
+    <string name="scoped_folders_all_files_grant">সিস্টেম সেটিংসে অনুমতি দিন</string>
+    <string name="scoped_folders_all_files_unavailable">এই বিল্ডে উপলব্ধ নয়: এটি সব-ফাইল অ্যাক্সেস ঘোষণা করে না। উপরের স্কোপড ফোল্ডারই ডিভাইস ফাইলের একমাত্র পথ।</string>
+    <string name="provider_auth_api_key">API কী</string>
+    <string name="provider_auth_no_key_needed">কী প্রয়োজন নেই</string>
 </resources>

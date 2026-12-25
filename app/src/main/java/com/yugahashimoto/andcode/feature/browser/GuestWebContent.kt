@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 
 private const val TAG = "GuestBrowser"
 
@@ -69,7 +70,7 @@ fun GuestWebContent(
                         WebView(context)
                     },
                     onFailure = { error ->
-                        Log.w(TAG, "The system WebView could not start", error)
+                        Log.w(TAG, SecretRedaction.logMessage("The system WebView could not start", error))
                         currentOnUnavailable(error)
                     },
                 )

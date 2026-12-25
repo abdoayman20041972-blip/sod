@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.ProvideSafeUriHandler
 import com.yugahashimoto.andcode.core.api.PermissionRequest
+import com.yugahashimoto.andcode.core.security.ApprovalPolicy
 import com.yugahashimoto.andcode.feature.browser.isLoopbackPreviewUrl
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.ui.theme.AppShapes
@@ -294,6 +295,13 @@ fun PermissionCard(
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
             PermissionHeader(tag, warningColor, onTagCut = { tagCut = true })
+            if (ApprovalPolicy.isDangerous(permission)) {
+                Text(
+                    text = stringResource(R.string.sod_dangerous_action_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = warningColor,
+                )
+            }
             if (shown.isNotEmpty()) {
                 PermissionDetails(permission.id, shown)
             } else {
@@ -322,7 +330,7 @@ fun PermissionCard(
                 }
                 // Only when the answer can keep something: a command that chains or redirects is
                 // approved once whatever is tapped.
-                if (permission.canAlwaysAllow) {
+                if (ApprovalPolicy.mayAlwaysAllow(permission)) {
                     OutlinedButton(
                         onClick = { onPermission(permission.id, PermissionResponse.ALWAYS, true) },
                         modifier = buttonModifier,
@@ -439,12 +447,15 @@ private fun PermissionButtonLabel(text: String) {
  */
 internal fun permissionSummary(permission: PermissionRequest): Pair<String, List<String>> {
     val only = permission.patterns.singleOrNull()
+    val shownPermission = ApprovalPolicy.displayText(permission.permission)
+    val shownPatterns = permission.patterns.map { ApprovalPolicy.displayText(it) }
+    val shownOnly = only?.let { ApprovalPolicy.displayText(it) }
     return when {
-        only != null && permission.permission.startsWith("$only: ") -> only to listOf(permission.permission)
+        only != null && permission.permission.startsWith("$only: ") -> shownOnly!! to listOf(shownPermission)
         // The one pattern only repeats the label (Claude Code's bare tool name, as for most MCP tools,
         // or an OpenCode type with that same pattern): the tag already says all of it.
-        only != null && permission.permission == only -> only to emptyList()
-        else -> permission.permission to permission.patterns
+        only != null && permission.permission == only -> shownOnly!! to emptyList()
+        else -> shownPermission to shownPatterns
     }
 }
 

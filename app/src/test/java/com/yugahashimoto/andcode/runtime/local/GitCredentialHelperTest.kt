@@ -17,11 +17,11 @@ class GitCredentialHelperTest {
             assertTrue(file.path.endsWith("usr/local/bin/git-credential-opencode"))
             assertTrue(file.readText().contains("x-access-token"))
             assertFalse(file.readText().contains("secret"))
-            val gitConfig = root.resolve("root/.gitconfig")
+            val gitConfig = root.resolve("root/agents/shell/default/.gitconfig")
             assertTrue(gitConfig.isFile)
             assertTrue(gitConfig.readText().contains("helper = opencode"))
             assertFalse(gitConfig.readText().contains("\\t"))
-            val gitCredentials = root.resolve("root/.git-credentials")
+            val gitCredentials = root.resolve("root/agents/shell/default/.git-credentials")
             assertTrue(gitCredentials.isFile)
             assertTrue(gitCredentials.readText().contains("x-access-token:test-token@github.com"))
 
@@ -38,7 +38,7 @@ class GitCredentialHelperTest {
     fun `install repairs malformed gitconfig`() {
         val root = createTempDirectory("git-helper").toFile()
         try {
-            val gitConfig = root.resolve("root/.gitconfig")
+            val gitConfig = root.resolve("root/agents/shell/default/.gitconfig")
             gitConfig.parentFile?.mkdirs()
             gitConfig.writeText("[credential \"https://github.com\"]\n\\thelper = opencode\n")
 

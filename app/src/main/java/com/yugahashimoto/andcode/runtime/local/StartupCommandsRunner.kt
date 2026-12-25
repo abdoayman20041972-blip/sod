@@ -1,5 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.feature.actions.ProjectActionTrust
+import com.yugahashimoto.andcode.feature.actions.ProjectActionTrustStore
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -36,7 +38,14 @@ import java.util.concurrent.TimeUnit
 class StartupCommandsRunner(
     private val runtimeDirectory: File,
     private val workspaceDirectory: File = File(runtimeDirectory, "workspace"),
-    private val githubToken: () -> String? = { null },
+    /**
+     * Sōd strict approvals: workspace startup commands are code from whatever repository was
+     * cloned, so they run only when the user approved this exact file content (SHA-256) before.
+     * A changed file asks again. Without a trust store nothing runs.
+     */
+    private val trustStore: ProjectActionTrustStore? = null,
+    /** Called with the commands and file hash when approval is needed; must not block. */
+    private val onApprovalNeeded: (commands: List<String>, hash: String) -> Unit = { _, _ -> },
     private val checkTimeoutSeconds: Long = 10L,
     private val maxLogBytes: Long = 1_048_576L,
     /** Overridable so a JVM test can supply a fake [Process] instead of a real guest command. */
@@ -77,7 +86,14 @@ class StartupCommandsRunner(
 
     /** Synchronous for tests; [schedule] is the production entry point. */
     internal fun runAll(installed: LocalRuntimeInstaller.InstalledRuntime) {
-        val config = readConfig() ?: return
+        val (config, hash) = readConfig() ?: return
+        if (trustStore?.trustedHash(TRUST_KEY) != hash) {
+            // Never execute unapproved workspace code silently: ask, and run nothing this start.
+            runCatching {
+                onApprovalNeeded(config.commands.map { it.command }, hash)
+            }
+            return
+        }
         val logs = File(runtimeDirectory, "logs").apply { mkdirs() }
         config.commands.forEachIndexed { index, entry ->
             val commandText = entry.command.trim()
@@ -92,11 +108,12 @@ class StartupCommandsRunner(
         }
     }
 
-    private fun readConfig(): StartupCommandsConfig? {
+    private fun readConfig(): Pair<StartupCommandsConfig, String>? {
         val file = File(workspaceDirectory, CONFIG_FILE_RELATIVE_PATH)
         if (!file.isFile) return null
         return runCatching {
-            json.decodeFromString<StartupCommandsConfig>(file.readText())
+            val bytes = file.readBytes()
+            json.decodeFromString<StartupCommandsConfig>(bytes.decodeToString()) to ProjectActionTrust.hash(bytes)
         }.getOrNull()
     }
 
@@ -157,12 +174,17 @@ class StartupCommandsRunner(
         localRuntimeEnvironment(
             suiteEnvironment = installed.commandSuite.environment(),
             prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
-            githubToken = githubToken(),
+            // Startup commands never see the GitHub token, even after approval.
+            githubToken = null,
+            toolId = "shell",
         )
 
-    private companion object {
-        const val CONFIG_FILE_RELATIVE_PATH = ".and-code/startup-commands.json"
-        const val LOG_FILE_PREFIX = "startup-command"
+    companion object {
+        /** Trust-store key for the workspace startup-commands file. */
+        const val TRUST_KEY = "startup-commands:/workspace/.and-code/startup-commands.json"
+
+        private const val CONFIG_FILE_RELATIVE_PATH = ".and-code/startup-commands.json"
+        private const val LOG_FILE_PREFIX = "startup-command"
     }
 }
 

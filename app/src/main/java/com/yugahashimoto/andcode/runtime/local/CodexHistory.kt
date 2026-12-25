@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.runtime.local
 import android.util.Log
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -315,7 +316,7 @@ internal class CodexHistoryBackfill(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                Log.w(TAG, "Could not backfill Codex history for $sessionId", error)
+                Log.w(TAG, SecretRedaction.logMessage("Could not backfill Codex history for $sessionId", error))
                 return messageStore.list(sessionId)
             }
         if (entries == null) {

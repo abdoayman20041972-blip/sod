@@ -1,5 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.feature.actions.InMemoryProjectActionTrustStore
+import com.yugahashimoto.andcode.feature.actions.ProjectActionTrust
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,15 +30,37 @@ class StartupCommandsRunnerTest {
     private val workspaceDirectory: File
         get() = checkNotNull(workspaceDirectoryValue)
 
-    private fun setUpRunner(githubToken: String? = null): StartupCommandsRunner {
+    private val trustStore = InMemoryProjectActionTrustStore()
+    private var approvalRequests = mutableListOf<Pair<List<String>, String>>()
+
+    private fun setUpRunner(trustConfig: Boolean = true): StartupCommandsRunner {
         val runtimeDir = temporaryFolder.newFolder("runtime")
         val workspaceDir = temporaryFolder.newFolder("workspace")
         runtimeDirectoryValue = runtimeDir
         workspaceDirectoryValue = workspaceDir
+        if (trustConfig) {
+            // Trust whatever config the test writes, as if the user approved its exact hash.
+            trustStore.trust(StartupCommandsRunner.TRUST_KEY, TRUSTED_SENTINEL)
+        }
         return StartupCommandsRunner(
             runtimeDirectory = runtimeDir,
             workspaceDirectory = workspaceDir,
-            githubToken = { githubToken },
+            trustStore =
+                object : com.yugahashimoto.andcode.feature.actions.ProjectActionTrustStore {
+                    override fun trustedHash(projectPath: String): String? =
+                        if (trustStore.trustedHash(projectPath) == TRUSTED_SENTINEL) {
+                            val file = File(workspaceDir, ".and-code/startup-commands.json")
+                            if (file.isFile) ProjectActionTrust.hash(file.readBytes()) else null
+                        } else {
+                            trustStore.trustedHash(projectPath)
+                        }
+
+                    override fun trust(
+                        projectPath: String,
+                        hash: String,
+                    ) = trustStore.trust(projectPath, hash)
+                },
+            onApprovalNeeded = { commands, hash -> approvalRequests += commands to hash },
             processStarter = { command, environment, logFile ->
                 val launch = RecordedLaunch(command, environment, logFile)
                 launches += launch
@@ -93,15 +117,16 @@ class StartupCommandsRunnerTest {
     }
 
     @Test
-    fun `guest environment is the shared local runtime environment`() {
-        val runner = setUpRunner(githubToken = "token-from-encrypted-store")
+    fun `guest environment never carries the GitHub token`() {
+        val runner = setUpRunner()
         writeConfig("""{"commands":[{"command":"echo hi"}]}""")
 
         runner.runAll(installedRuntime())
 
         val environment = launches.single().environment
-        assertEquals("/root", environment["HOME"])
-        assertEquals("token-from-encrypted-store", environment["OPENCODE_GITHUB_TOKEN"])
+        assertEquals("/root/agents/shell/default", environment["HOME"])
+        assertFalse(environment.containsKey("OPENCODE_GITHUB_TOKEN"))
+        assertFalse(environment.containsKey("GH_TOKEN"))
         assertEquals(
             File(runtimeDirectory, "proot-tmp").absolutePath,
             environment["PROOT_TMP_DIR"],
@@ -282,5 +307,38 @@ class StartupCommandsRunnerTest {
         }
 
         override fun destroyForcibly(): Process = apply { onDestroyed() }
+    }
+
+    @Test
+    fun `unapproved config runs nothing and asks for approval`() {
+        val runner = setUpRunner(trustConfig = false)
+        writeConfig("{\"commands\":[{\"command\":\"echo hi\"}]}")
+
+        runner.runAll(installedRuntime())
+
+        assertTrue(launches.isEmpty())
+        assertEquals(1, approvalRequests.size)
+        assertEquals(listOf("echo hi"), approvalRequests.single().first)
+    }
+
+    @Test
+    fun `changed config asks again`() {
+        val runner = setUpRunner(trustConfig = false)
+        writeConfig("{\"commands\":[{\"command\":\"echo one\"}]}")
+        val approvedHash =
+            ProjectActionTrust.hash(
+                File(workspaceDirectory, ".and-code/startup-commands.json").readBytes(),
+            )
+        trustStore.trust(StartupCommandsRunner.TRUST_KEY, approvedHash)
+        writeConfig("{\"commands\":[{\"command\":\"echo two\"}]}")
+
+        runner.runAll(installedRuntime())
+
+        assertTrue(launches.isEmpty())
+        assertEquals(1, approvalRequests.size)
+    }
+
+    private companion object {
+        const val TRUSTED_SENTINEL = "trusted-by-test"
     }
 }

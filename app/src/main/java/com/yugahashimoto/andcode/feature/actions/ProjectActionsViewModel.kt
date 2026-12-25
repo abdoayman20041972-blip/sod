@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.runtime.local.ProjectActionOutcome
 import com.yugahashimoto.andcode.runtime.local.ProjectActionResult
 import kotlinx.coroutines.CancellationException
@@ -140,7 +141,7 @@ class ProjectActionsViewModel(
                 is ProjectActionsParse.Parsed -> parsed.actions
                 is ProjectActionsParse.Malformed -> {
                     // Settings refuses to save such a list; this is only a list stored before a format change.
-                    runCatching { Log.w(TAG, "Global project actions are malformed: ${parsed.reason}") }
+                    runCatching { Log.w(TAG, SecretRedaction.logMessage("Global project actions are malformed: ${parsed.reason}")) }
                     emptyList()
                 }
             }

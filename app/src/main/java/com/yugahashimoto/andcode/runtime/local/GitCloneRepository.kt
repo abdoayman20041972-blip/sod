@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -80,6 +81,7 @@ class GitCloneRepository(
                                     runtime.commandSuite.environment(),
                                     prootTmp,
                                     githubToken(),
+                                    toolId = "shell",
                                 ),
                             )
                         }
@@ -93,7 +95,9 @@ class GitCloneRepository(
                     GitCloneResult(
                         exitCode = process.exitValue(),
                         serverPath = target,
-                        output = outputFile.readText().takeLast(4_000),
+                        // Git can echo a credential-bearing remote URL in an error; scrub the
+                        // output before it reaches the UI.
+                        output = SecretRedaction.redact(outputFile.readText().takeLast(4_000)),
                     )
                 }
             } finally {

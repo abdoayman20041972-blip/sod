@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.feature.schedule
 import android.util.Log
 import com.yugahashimoto.andcode.AndCodeApplication
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.data.schedule.Schedule
 
 private const val TAG = "ScheduleStart"
@@ -26,11 +27,11 @@ fun AndCodeApplication.reportScheduleStartFailure(
 ) {
     val retryDelayMs = if (retryable) ScheduleRetryPolicy.delayAfter(failedAttempts) else null
     if (retryDelayMs != null) {
-        Log.w(TAG, "Schedule ${schedule.id} did not start ($reason); retrying in ${retryDelayMs}ms")
+        Log.w(TAG, SecretRedaction.logMessage("Schedule ${schedule.id} did not start ($reason); retrying in ${retryDelayMs}ms"))
         scheduleManager.scheduleRetry(schedule.id, attempt = failedAttempts, delayMs = retryDelayMs)
         return
     }
-    Log.w(TAG, "Schedule ${schedule.id} did not start after $failedAttempts attempts: $reason")
+    Log.w(TAG, SecretRedaction.logMessage("Schedule ${schedule.id} did not start after $failedAttempts attempts: $reason"))
     // Only the attempt that runs out of retries is written to the history: a row per retry would
     // bury the day's real outcome under three near-identical skips.
     val recorded =

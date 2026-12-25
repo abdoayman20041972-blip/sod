@@ -59,6 +59,13 @@ internal class AntigravityAcpBridge(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectionLock = Mutex()
     private val connection = AtomicReference<ActiveConnection?>(null)
+
+    // A connection whose transport refused to die. It is out of [connection]
+    // so it can never serve another turn, but its process may still be
+    // alive under the previous account's HOME, so it stays referenced
+    // here until a strict close verifies its death; [ensureConnected]
+    // refuses to launch a replacement beside it.
+    private val pendingTeardown = AtomicReference<ActiveConnection?>(null)
     private val appToAcp = ConcurrentHashMap<String, String>()
     private val acpToApp = ConcurrentHashMap<String, String>()
     private val sessionModes = ConcurrentHashMap<String, AntigravityPermissionMode>()
@@ -161,15 +168,50 @@ internal class AntigravityAcpBridge(
     }
 
     fun close() {
-        val active = connection.getAndSet(null) ?: return
-        teardown(active)
+        // Best-effort form; a transport that survives stays in
+        // [pendingTeardown] for the strict form to retry.
+        runCatching { closeStrict() }
+    }
+
+    /**
+     * Strict close for account switching: the bridge process must be
+     * verified dead, or this throws and the switch is rejected. A
+     * transport that survives stays referenced in [pendingTeardown], so
+     * a retry can stop it and no new connection launches beside it.
+     */
+    fun closeStrict() {
+        val failures = mutableListOf<Throwable>()
+        pendingTeardown.get()?.let { pending ->
+            teardown(pending)?.let { failures += it }
+            if (failures.isEmpty()) pendingTeardown.compareAndSet(pending, null)
+        }
+        connection.getAndSet(null)?.let { active ->
+            val failure = teardown(active)
+            if (failure != null) {
+                // Keep the first survivor referenced; a second one is
+                // still reported through [failures] below.
+                pendingTeardown.compareAndSet(null, active)
+                failures += failure
+            }
+        }
+        failures.firstOrNull()?.let { throw it }
     }
 
     private suspend fun ensureConnected(): ActiveConnection {
+        // A survivor of an earlier teardown may still run under the
+        // previous account's HOME: verify its death before reusing or
+        // launching anything, and refuse the turn if it will not die.
+        if (pendingTeardown.get() != null) closeStrict()
         connection.get()?.takeIf { it.transport.isAlive() }?.let { return it }
         return connectionLock.withLock {
+            if (pendingTeardown.get() != null) closeStrict()
             connection.get()?.takeIf { it.transport.isAlive() }?.let { return it }
-            connection.getAndSet(null)?.let(::teardown)
+            connection.getAndSet(null)?.let { active ->
+                teardown(active)?.let { failure ->
+                    pendingTeardown.compareAndSet(null, active)
+                    throw failure
+                }
+            }
             val transport = transportFactory()
             val translator = AcpEventTranslator()
             val activeRef = AtomicReference<ActiveConnection?>(null)
@@ -191,7 +233,16 @@ internal class AntigravityAcpBridge(
             readerJob.invokeOnCompletion { activeRef.get()?.let(::handleDisconnect) }
             runCatching { client.initialize(clientVersion) }.getOrElse { error ->
                 client.close(error)
-                runCatching { transport.close() }
+                readerJob.cancel()
+                // A transport that survives its failed initialize stays
+                // referenced for a strict retry instead of being forgotten
+                // while alive under this account's HOME.
+                runCatching { transport.close() }.onFailure {
+                    pendingTeardown.compareAndSet(
+                        null,
+                        ActiveConnection(transport, client, translator, readerJob),
+                    )
+                }
                 throw error
             }
             ActiveConnection(transport, client, translator, readerJob).also { active ->
@@ -333,14 +384,19 @@ internal class AntigravityAcpBridge(
 
     private fun handleDisconnect(expected: ActiveConnection) {
         if (connection.compareAndSet(expected, null)) {
-            teardown(expected)
+            // Reader EOF is not proof the process died: a transport that
+            // survives teardown stays referenced for a strict retry.
+            if (teardown(expected) != null) {
+                pendingTeardown.compareAndSet(null, expected)
+            }
         }
     }
 
-    private fun teardown(active: ActiveConnection) {
+    /** Returns the transport-close failure, or null once it is verified dead. */
+    private fun teardown(active: ActiveConnection): Throwable? {
         active.client.close()
         active.readerJob.cancel()
-        runCatching { active.transport.close() }
+        val failure = runCatching { active.transport.close() }.exceptionOrNull()
         appToAcp.clear()
         acpToApp.clear()
         pendingPermissions.keys.toList().forEach { id ->
@@ -349,6 +405,7 @@ internal class AntigravityAcpBridge(
             }
         }
         pendingQuestions.clear()
+        return failure
     }
 
     private fun dropPendingForSession(appSessionId: String) {

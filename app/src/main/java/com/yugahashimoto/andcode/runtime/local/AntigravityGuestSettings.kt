@@ -17,7 +17,8 @@ import java.io.File
  * far harder to read.
  */
 object AntigravityGuestSettings {
-    internal const val RELATIVE_PATH = "root/.gemini/antigravity-cli/settings.json"
+    internal val RELATIVE_PATH: String
+        get() = AgentPaths.activeRelative("antigravity", ".gemini/antigravity-cli/settings.json")
     private const val TRUSTED_WORKSPACES_KEY = "trustedWorkspaces"
 
     /**

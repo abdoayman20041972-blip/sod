@@ -20,7 +20,9 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.yugahashimoto.andcode.BuildConfig
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.core.util.pollWhileActive
 import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplayStatus
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionState
@@ -206,11 +208,17 @@ class AppAndroidControlExecutor(
         }
     }
 
+    // Phase 6: the clipboard is the owner's, the reader is an agent. Secret-shaped
+    // content is scrubbed before it crosses; ordinary copied text passes through.
     override fun clipboardGet(): String? =
         runOnMainThread {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clip = cm?.primaryClip
-            if (clip == null || clip.itemCount == 0) null else clip.getItemAt(0).coerceToText(context)?.toString()
+            if (clip == null || clip.itemCount == 0) {
+                null
+            } else {
+                clip.getItemAt(0).coerceToText(context)?.toString()?.let(SecretRedaction::redact)
+            }
         }
 
     override fun clipboardSet(
@@ -221,7 +229,7 @@ class AppAndroidControlExecutor(
             val cm =
                 context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     ?: error("ClipboardManager unavailable")
-            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            cm.setPrimaryClip(ClipData.newPlainText(label, SecretRedaction.redact(text)))
         }
     }
 
@@ -272,8 +280,10 @@ class AppAndroidControlExecutor(
         val sendIntent =
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, text)
-                if (!subject.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, SecretRedaction.redact(text))
+                if (!subject.isNullOrBlank()) {
+                    putExtra(Intent.EXTRA_SUBJECT, SecretRedaction.redact(subject))
+                }
             }
         val chooser =
             Intent.createChooser(sendIntent, null).apply {
@@ -297,9 +307,9 @@ class AppAndroidControlExecutor(
         val notification =
             NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setContentTitle(SecretRedaction.redact(title))
+                .setContentText(SecretRedaction.redact(body))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(SecretRedaction.redact(body)))
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
                 .build()
@@ -344,16 +354,21 @@ class AppAndroidControlExecutor(
 
     override fun uiGlobalAction(action: String): Boolean = requireAccessibilityService().performGlobal(action)
 
-    override fun listNotifications(limit: Int): List<ActiveNotificationInfo> = AndCodeNotificationListenerService.listActive(limit)
+    override fun listNotifications(limit: Int): List<ActiveNotificationInfo> {
+        requireDeviceControl()
+        return AndCodeNotificationListenerService.listActive(limit)
+    }
 
     override fun replyNotification(
         key: String,
         text: String,
     ) {
-        AndCodeNotificationListenerService.reply(key, text)
+        requireDeviceControl()
+        AndCodeNotificationListenerService.reply(key, SecretRedaction.redact(text))
     }
 
     override fun dismissNotification(key: String) {
+        requireDeviceControl()
         AndCodeNotificationListenerService.dismiss(key)
     }
 
@@ -413,9 +428,23 @@ class AppAndroidControlExecutor(
             "was updated during this install."
     }
 
-    private fun requireAccessibilityService(): AndCodeAccessibilityService =
-        AndCodeAccessibilityService.currentInstance()
+    private fun requireAccessibilityService(): AndCodeAccessibilityService {
+        requireDeviceControl()
+        return AndCodeAccessibilityService.currentInstance()
             ?: error("AndCode Accessibility Service is not enabled. Enable it in Android Settings -> Accessibility.")
+    }
+
+    /**
+     * In builds without the device-control services (`standard`, `play`) the services are not
+     * declared at all, so "enable it in Settings" would send the agent and the user chasing a
+     * screen that does not exist. Fail with the actual reason instead.
+     */
+    private fun requireDeviceControl() {
+        check(BuildConfig.HAS_DEVICE_CONTROL) {
+            "Device control is not available in this build: it declares no Accessibility or " +
+                "Notification Listener service. Install the Sōd Full build to use it."
+        }
+    }
 
     private fun requireConnectedAdbTarget(): String {
         val state =

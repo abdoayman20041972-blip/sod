@@ -34,6 +34,7 @@ import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
 import com.yugahashimoto.andcode.feature.assistant.AndCodeVoiceInteractionService
 import com.yugahashimoto.andcode.feature.assistant.AssistantStatus
 import com.yugahashimoto.andcode.feature.chat.InterruptedRunDialog
+import com.yugahashimoto.andcode.feature.room.RoomDeepLink
 import com.yugahashimoto.andcode.feature.support.GitHubStarPromptDialog
 import com.yugahashimoto.andcode.feature.support.openProjectLink
 import com.yugahashimoto.andcode.ui.AndCodeApp
@@ -43,6 +44,7 @@ import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private var chatDeepLink by mutableStateOf<ChatDeepLink?>(null)
+    private var roomDeepLink by mutableStateOf<Pair<String, Long>?>(null)
     private var deepLinkToken = 0L
     private var showInitialStarPrompt by mutableStateOf(false)
     private var assistantActive by mutableStateOf(false)
@@ -97,6 +99,8 @@ class MainActivity : ComponentActivity() {
                         assistantActive = assistantActive,
                         chatDeepLink = chatDeepLink,
                         onChatDeepLinkConsumed = { chatDeepLink = null },
+                        roomDeepLink = roomDeepLink,
+                        onRoomDeepLinkConsumed = { roomDeepLink = null },
                     )
                 }
                 SnackbarHost(
@@ -156,6 +160,19 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         intent ?: return
+        // Phase 5d: sod://room/<id> (or a room notification's extra) opens
+        // that room. Navigation only — nothing is sent or approved.
+        val roomId =
+            RoomDeepLink.parse(intent.dataString)
+                ?: intent.getStringExtra(RuntimeNotificationHelper.EXTRA_ROOM_ID)
+                    ?.takeIf { RoomDeepLink.parse(RoomDeepLink.uri(it)) == it }
+        if (roomId != null) {
+            deepLinkToken += 1
+            roomDeepLink = roomId to deepLinkToken
+            intent.data = null
+            intent.removeExtra(RuntimeNotificationHelper.EXTRA_ROOM_ID)
+            return
+        }
         val sessionId =
             intent.getStringExtra(RuntimeNotificationHelper.EXTRA_TARGET_SESSION_ID)
                 ?.takeIf(String::isNotBlank) ?: return

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import java.security.KeyStore
 
 /**
@@ -50,7 +51,7 @@ object EncryptedPreferences {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
         } catch (error: Exception) {
-            Log.w(TAG, "Encrypted preferences '$name' failed to open", error)
+            Log.w(TAG, SecretRedaction.logMessage("Encrypted preferences '$name' failed to open", error))
             throw error
         }
 

@@ -23,6 +23,7 @@ const val ROUTE_SETTINGS_MODEL_VISIBILITY = "settings-model-visibility"
 const val ROUTE_SETTINGS_SYSTEM_PROMPT = "settings-system-prompt"
 const val ROUTE_SETTINGS_AGENT_INSTRUCTIONS = "settings-agent-instructions"
 const val ROUTE_SETTINGS_PROJECT_ACTIONS = "settings-project-actions"
+const val ROUTE_SETTINGS_SCOPED_FOLDERS = "settings-scoped-folders"
 const val ROUTE_SETTINGS_SERVER_INFO = "settings-server-info"
 const val ROUTE_SETTINGS_LEGAL = "settings-legal"
 const val ROUTE_SETTINGS_LEGAL_DOCUMENT = "settings-legal-document"
@@ -125,6 +126,12 @@ fun decodeRouteArg(value: String): String = String(Base64.getUrlDecoder().decode
 private fun encodeRouteArg(value: String): String =
     Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(Charsets.UTF_8))
 
-val DRAWER_ROOT_ROUTES = setOf(ROUTE_CHAT, ROUTE_SETTINGS, ROUTE_SCHEDULES)
+const val ROUTE_ROOMS = "rooms"
+const val ROUTE_ROOM_DETAIL = "room-detail"
+const val ROOM_DETAIL_ROUTE_PATTERN = "$ROUTE_ROOM_DETAIL/{roomId}"
+
+fun roomDetailRoute(roomId: String): String = "$ROUTE_ROOM_DETAIL/${encodeRouteArg(roomId)}"
+
+val DRAWER_ROOT_ROUTES = setOf(ROUTE_CHAT, ROUTE_SETTINGS, ROUTE_SCHEDULES, ROUTE_ROOMS)
 
 const val ROUTE_USAGE = "usage"

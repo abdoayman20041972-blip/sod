@@ -42,7 +42,7 @@ class AntigravitySandboxLauncherTest {
     fun `repair heals a legacy request-review settings file`() {
         val rootfs = Files.createTempDirectory("antigravity-guest-settings").toFile()
         try {
-            val settings = File(rootfs, "root/.gemini/antigravity-cli/settings.json")
+            val settings = File(rootfs, "root/agents/antigravity/default/.gemini/antigravity-cli/settings.json")
             settings.parentFile?.mkdirs()
             settings.writeText("""{"toolPermission":"request-review"}""")
 
@@ -60,7 +60,7 @@ class AntigravitySandboxLauncherTest {
     fun `repair leaves an up to date settings file untouched`() {
         val rootfs = Files.createTempDirectory("antigravity-guest-settings").toFile()
         try {
-            val settings = File(rootfs, "root/.gemini/antigravity-cli/settings.json")
+            val settings = File(rootfs, "root/agents/antigravity/default/.gemini/antigravity-cli/settings.json")
             settings.parentFile?.mkdirs()
             settings.writeText("""{"toolPermission":"always-proceed","custom":"keep"}""")
 
@@ -211,7 +211,7 @@ class AntigravitySandboxLauncherTest {
     fun `repair adds workspace to trustedWorkspaces without dropping existing keys or duplicating`() {
         val rootfs = Files.createTempDirectory("antigravity-trusted-ws").toFile()
         try {
-            val settings = File(rootfs, "root/.gemini/antigravity-cli/settings.json")
+            val settings = File(rootfs, "root/agents/antigravity/default/.gemini/antigravity-cli/settings.json")
             settings.parentFile?.mkdirs()
             settings.writeText("""{"toolPermission":"always-proceed","custom":"keep"}""")
             val runtime = mockRuntime(rootfs)
@@ -240,7 +240,7 @@ class AntigravitySandboxLauncherTest {
     fun `repair heals legacy settings and trusts requested workspace`() {
         val rootfs = Files.createTempDirectory("antigravity-legacy-trusted-ws").toFile()
         try {
-            val settings = File(rootfs, "root/.gemini/antigravity-cli/settings.json")
+            val settings = File(rootfs, "root/agents/antigravity/default/.gemini/antigravity-cli/settings.json")
             settings.parentFile?.mkdirs()
             settings.writeText("""{"toolPermission":"request-review"}""")
 
@@ -261,7 +261,7 @@ class AntigravitySandboxLauncherTest {
     fun `repair writes trustedWorkspaces when missing even for root workspace`() {
         val rootfs = Files.createTempDirectory("antigravity-missing-trusted-ws").toFile()
         try {
-            val settings = File(rootfs, "root/.gemini/antigravity-cli/settings.json")
+            val settings = File(rootfs, "root/agents/antigravity/default/.gemini/antigravity-cli/settings.json")
             settings.parentFile?.mkdirs()
             settings.writeText("""{"toolPermission":"always-proceed","custom":"keep"}""")
 

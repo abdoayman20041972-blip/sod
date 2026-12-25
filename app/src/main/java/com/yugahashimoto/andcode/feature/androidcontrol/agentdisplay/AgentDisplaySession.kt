@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay
 
 import android.os.Build
 import android.util.Log
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.feature.androidcontrol.withAdbConnect
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionState
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
@@ -77,8 +78,8 @@ class AgentDisplaySession(
         mutableState.value = newState
         if (old != newState) {
             when (newState) {
-                is AgentDisplayState.Lost -> Log.w(TAG, "$old -> $newState")
-                else -> Log.i(TAG, "$old -> $newState")
+                is AgentDisplayState.Lost -> Log.w(TAG, SecretRedaction.logMessage("$old -> $newState"))
+                else -> Log.i(TAG, SecretRedaction.logMessage("$old -> $newState"))
             }
         }
     }

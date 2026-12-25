@@ -104,6 +104,10 @@ data class SettingsUiState(
     val recentModelKeys: List<String> = emptyList(),
     val hiddenModelKeys: Set<String> = emptySet(),
     val githubConfigured: Boolean = false,
+    /** Client ID the owner entered in Settings; blank when only the build has one. */
+    val githubClientId: String = "",
+    /** True when this build itself carries a client ID (env/property at build time). */
+    val githubClientIdFromBuild: Boolean = false,
     val githubLogin: String? = null,
     val githubMessage: String? = null,
     val githubUserCode: String? = null,
@@ -153,7 +157,15 @@ class SettingsViewModel(
     private val githubAuth =
         GitHubAuthRepository(
             settings = settings,
-            clientId = com.yugahashimoto.andcode.BuildConfig.GITHUB_CLIENT_ID,
+            // Owner-entered client ID wins over the build-time one, so
+            // registering the Sōd OAuth App needs no rebuild. The client ID
+            // is a public identifier; no client secret exists in device flow.
+            clientIdProvider = {
+                resolveGitHubClientId(
+                    userEntered = settings.githubClientId,
+                    buildConfig = com.yugahashimoto.andcode.BuildConfig.GITHUB_CLIENT_ID,
+                )
+            },
         )
     var onLocalRuntimeRestartNeeded: (() -> Unit)? = null
     var onProviderAuthCompleted: (() -> Unit)? = null
@@ -290,6 +302,9 @@ class SettingsViewModel(
                 recentModelKeys = core.preferences.recentModelKeys,
                 hiddenModelKeys = core.preferences.hiddenModelKeys,
                 githubConfigured = githubAuth.isConfigured,
+                githubClientId = settings.githubClientId.orEmpty(),
+                githubClientIdFromBuild =
+                    com.yugahashimoto.andcode.BuildConfig.GITHUB_CLIENT_ID.isNotBlank(),
                 githubLogin = settings.githubLogin,
                 githubMessage = github.message,
                 githubUserCode = github.deviceCode?.userCode,
@@ -404,8 +419,42 @@ class SettingsViewModel(
                 settingsTick.update { it + 1 }
                 onLocalRuntimeRestartNeeded?.invoke()
             }.onFailure { error ->
-                githubState.value = GitHubState(message = error.message ?: "GitHub authorization failed")
+                githubState.value =
+                    GitHubState(
+                        message = error.message?.let(SecretRedaction::redact) ?: "GitHub authorization failed",
+                    )
             }
+        }
+    }
+
+    /** Saves (or clears, when blank) the owner's OAuth App client ID. */
+    fun saveGitHubClientId(value: String) {
+        settings.githubClientId = value.trim().takeIf { it.isNotEmpty() }
+        githubState.value = GitHubState()
+        settingsTick.update { it + 1 }
+    }
+
+    /**
+     * Connects with a pasted personal access token — works with no OAuth App
+     * registered. Verified with GitHub before anything is saved.
+     */
+    fun connectGitHubWithToken(token: String) {
+        viewModelScope.launch {
+            githubState.value = GitHubState(polling = true)
+            runCatching { githubAuth.connectWithToken(token) }
+                .onSuccess {
+                    githubState.value = GitHubState()
+                    settingsTick.update { it + 1 }
+                    onLocalRuntimeRestartNeeded?.invoke()
+                }
+                .onFailure { error ->
+                    githubState.value =
+                        GitHubState(
+                            message =
+                                error.message?.let(SecretRedaction::redact)
+                                    ?: "GitHub authorization failed",
+                        )
+                }
         }
     }
 
@@ -631,7 +680,8 @@ class SettingsViewModel(
                                 completed = result.getOrDefault(false)
                                 android.util.Log.w(
                                     TAG,
-                                    "completeProviderOAuth attempt=$attempt completed=$completed error=${result.exceptionOrNull()?.message}",
+                                    "completeProviderOAuth attempt=$attempt completed=$completed " +
+                                        "error=${result.exceptionOrNull()?.message?.let(SecretRedaction::redact)}",
                                 )
                                 if (!completed) delay(AUTO_OAUTH_POLL_MS)
                             }
@@ -644,7 +694,12 @@ class SettingsViewModel(
                         }
                     }
                     .onFailure { error ->
-                        android.util.Log.e(TAG, "authorizeProvider FAILED: ${error.message}", error)
+                        // Do not pass the throwable itself to Log: its message/stack can echo a
+                        // credential returned by a provider or CLI.
+                        android.util.Log.e(
+                            TAG,
+                            "authorizeProvider FAILED: ${error.message?.let(SecretRedaction::redact)}",
+                        )
                         updateProviderAuthError(error)
                     }
             }

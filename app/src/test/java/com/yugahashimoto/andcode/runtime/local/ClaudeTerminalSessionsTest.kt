@@ -35,7 +35,7 @@ class ClaudeTerminalSessionsTest {
     private var nowMillis = Instant.parse("2026-12-01T10:00:00Z").toEpochMilli()
     private val alivePids = mutableSetOf<Long>()
 
-    private fun claudeHome(): File = File(folder.root, "environment/rootfs/root/.claude")
+    private fun claudeHome(): File = File(folder.root, "environment/rootfs/root/agents/claude-code/default/.claude")
 
     private fun writeTranscript(
         directory: String,

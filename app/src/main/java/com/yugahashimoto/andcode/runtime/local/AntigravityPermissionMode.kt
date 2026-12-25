@@ -30,7 +30,8 @@ enum class AntigravityPermissionMode(
     val cliValue: String get() = name
 
     companion object {
-        val DEFAULT = ACCEPT_EDITS
+        /** Sōd strict approvals: plan by default; accept-edits/full access are conscious opt-ins. */
+        val DEFAULT = PLAN
 
         fun fromCliValue(value: String?): AntigravityPermissionMode = entries.firstOrNull { it.cliValue == value } ?: DEFAULT
     }

@@ -302,7 +302,7 @@ class AndCodeVoiceSession(context: Context) :
 
     private fun handlePermissionAsked(event: OpenCodeEvent.PermissionAsked) {
         if (event.request.sessionId != sessionId) return
-        if (settings.autoAcceptPermissions) {
+        if (com.yugahashimoto.andcode.core.security.ApprovalPolicy.mayAutoAccept(event.request, settings.autoAcceptPermissions)) {
             val request = event.request
             val activeBackend = backend ?: return
             scope.launch {
@@ -415,7 +415,7 @@ class AndCodeVoiceSession(context: Context) :
             runCatching {
                 val targetSessionId =
                     sessionId ?: activeBackend.createSession(
-                        title = "Voice: ${text.take(48)}",
+                        title = "${context.getString(R.string.voice)}: ${text.take(48)}",
                         directory = preferredWorkspace,
                     ).id
                 sessionId = targetSessionId
@@ -676,7 +676,7 @@ private fun VoicePermissionCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(stringResource(R.string.allow_once)) }
                 // As on the approval card: offered only when the answer can keep something.
-                if (request.canAlwaysAllow) {
+                if (com.yugahashimoto.andcode.core.security.ApprovalPolicy.mayAlwaysAllow(request)) {
                     Button(
                         onClick = { onPermission(PermissionResponse.ALWAYS) },
                         modifier = Modifier.fillMaxWidth(),

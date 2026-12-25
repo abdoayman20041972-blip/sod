@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The `full` flavor installs beside `standard` (applicationId suffix ".full"), so its
+         launcher label says which one it is. -->
+    <string name="app_name">Sōd Full</string>
+</resources>

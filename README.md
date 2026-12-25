@@ -1,4 +1,78 @@
-# AndCode
+# Sōd
+
+> **Sōd** (from the ancient Hebrew *sod*, סוד — "council of counsel" and "secret") is an experimental fork of [AndCode](https://github.com/yuga-hashimoto/and-code) by yuga-hashimoto, used under its MIT license (see [LICENSE](LICENSE); original copyright and attribution are retained).
+>
+> The goal of this fork is a **group room** where multiple AI coding agents — signed in with their normal subscription accounts, not API keys — deliberate together on Android and hand tasks to each other by @-mention, on top of AndCode's on-device Linux runtime. Security hardening from the fork plan (optional device-services flavor, GitHub token scoping, stricter approvals, secret redaction between agents, scoped storage, per-agent HOME isolation) is being implemented branch by branch.
+>
+> **Status: experimental.** This fork is under active development and is not affiliated with AndCode or its author. The upstream README follows below for reference; download links and badges there refer to the original project, not to Sōd releases.
+
+## Sōd build flavors: `standard` (default) and `full`
+
+Sōd ships two distribution flavors of its own, on top of the upstream `github`/`fdroid`/`play` flavors (which are kept unchanged for their original purposes):
+
+| | `standard` (default) | `full` (opt-in) |
+|---|---|---|
+| Accessibility service | **Not declared** | Declared, as upstream |
+| Notification Listener service | **Not declared** | Declared, as upstream |
+| All-files access (`MANAGE_EXTERNAL_STORAGE`) | **Not declared**; app-scoped/SAF storage only | Declared, as upstream |
+| Agent device control (screen/notifications) | Unavailable; the app and its tools say so instead of failing | Available after the user grants it in Android Settings |
+| Firebase Analytics/Crashlytics | Not included | Not included |
+| applicationId | `io.github.abdoayman20041972blip.sod` | `io.github.abdoayman20041972blip.sod.full` (installs beside `standard`, labelled "Sōd Full") |
+
+Play Protect blocks sideloaded apps that merely *declare* an Accessibility or Notification Listener service, which is why the default build strips both declarations from its manifest rather than shipping them disabled. **The `full` build may be blocked by Play Protect for the same reason** — install it only if you actually need agent device control, and do not disable Play Protect to force it in.
+
+Build either flavor from source (the `andcode.noFirebase` property skips the Firebase Gradle plugins, since neither flavor contains Firebase code):
+
+```bash
+./gradlew -Pandcode.noFirebase=true :app:assembleStandardRelease
+./gradlew -Pandcode.noFirebase=true :app:assembleFullRelease
+```
+
+## Sōd GitHub token scopes
+
+When you connect GitHub, Sōd requests only these OAuth scopes:
+
+| Scope | Why it is kept |
+|---|---|
+| `read:user` | Identify the connected account. |
+| `read:org` | Organization membership visibility for organization repositories. |
+| `repo` | Clone, push, pull-request, and issue access for public and private repositories. |
+| `workflow` | Create or modify GitHub Actions workflow files under `.github/workflows/`. |
+
+Sōd no longer requests `gist` or `notifications`, because no app feature calls those APIs; creating/managing gists and reading or marking notifications through the token are unavailable. The `workflow` scope is kept by the project owner's decision so agents can create or modify GitHub Actions workflow files from inside the app. That scope is powerful and its risk is explicit: workflow files define code GitHub executes on its own runners, potentially with repository secrets, so anyone holding this token — including an agent following malicious instructions it read — can make GitHub run code. It is retained for agent automation work, not because it is harmless.
+
+By the project owner's decision, the connected token **remains available to agents** for repository work (`GH_TOKEN` / `OPENCODE_GITHUB_TOKEN` and the Git credential helper inside the Linux runtime); there is no per-session approval gate. Reducing the scopes limits the damage if the token is exposed, but it does not remove it: `repo` is still broad write access to the account's public and private repositories, and an agent — or malicious instructions an agent reads — can read the token from its environment. Sōd scrubs common credential shapes from tool cards, Git clone output, GitHub sign-in errors, selected OAuth logs, and crash reports, but that is defense in depth at display/log boundaries, not isolation.
+
+To review or remove access: disconnect GitHub in Sōd Settings to delete the stored token from the app, and revoke the OAuth app's authorization in your GitHub account settings (Settings → Applications → Authorized OAuth Apps) so the issued token itself stops working. Reconnecting after this change requests the reduced scope set above; a token issued earlier keeps its old scopes until it is revoked and replaced.
+
+
+## Sōd strict approvals
+
+Tool approvals from every agent pass through a central policy (`ApprovalPolicy`) before the
+app-wide or per-schedule auto-accept switch may answer them:
+
+- **Dangerous actions always ask a human** and are never auto-approved or remembered with
+  "Always allow": broad/recursive deletion, force push, edits to `.github/workflows/`,
+  download-and-execute (`curl … | sh`), reading or sending credential/token files, and
+  device-level commands (`adb install`, secure-settings changes, reboot). The approval card
+  labels them and shows the full command with credential shapes scrubbed.
+- **Shell, network, sensitive-path, and device-control requests are approved once at a time**;
+  "Always allow" is only offered for routine workspace requests.
+- **Safer defaults:** Claude Code defaults to *Ask* (falling back to *Plan*, never to silent
+  auto-approval, when its permission bridge is unavailable) and Antigravity defaults to *Plan*.
+  Accept-edits and full-access modes remain available as conscious opt-ins in settings.
+- **Workspace startup commands** (`.and-code/startup-commands.json`) no longer run silently on
+  runtime start. They run only after you approve that exact file content from the approval
+  notification; any change asks again, and their environment never contains the GitHub token.
+
+Honest limits: classification is pattern-based on the request text, so a disguised shell command
+can evade it — this is a gate on the approval channel, not a sandbox, and one approved shell
+command can do anything it contains. Full-access agent modes, once consciously enabled, bypass
+per-tool approvals by design. Device control in the `full` flavor is gated by its own opt-in
+settings rather than per-action approval cards. Imported MCP server definitions can still carry
+server commands that run when that MCP server is enabled.
+
+---
 
 <p align="center">
   <a href="https://github.com/yuga-hashimoto/and-code/actions/workflows/android.yml"><img src="https://github.com/yuga-hashimoto/and-code/actions/workflows/android.yml/badge.svg" alt="CI" /></a>
@@ -232,6 +306,158 @@ Pinned versions (updatable via app releases without agent changes; see [`local-r
 - OpenCode 1.19.6
 - Google Antigravity CLI 1.5.27 (Debian Bookworm rootfs)
 - Architectures: arm64-v8a, x86_64
+
+## Group Room (Phase 5, in progress)
+
+Sōd's group room puts several agents in one room where they hand work to each
+other with `@` mentions. Design rules, set by the project owner:
+
+- **Ordinary accounts, not API keys.** A member is an ordinary account plus its
+  official, unmodified tool (Antigravity, OpenCode, Codex, Claude Code) signed
+  in inside the on-device Linux environment. The app does not distinguish free
+  from subscribed accounts; what matters is what the account actually provides,
+  shown with an honest source label (including "unpublished" when a provider
+  does not publish a quota number). The app never holds an account token.
+- **Roles are assigned by the owner** per member. Multiple accounts per tool
+  live in isolated config directories and are chosen manually; there is no
+  automatic rotation or fallback when a quota runs out.
+- **Deterministic routing, one writer.** The app parses `@` mentions itself
+  (Arabic and Latin, `@الكل`/`@all` read-only). Turns run strictly one at a
+  time. `delegate @member` / `سلّم لـ @member` hands over ownership until the
+  member replies `[FINAL]`; a plain mention asks and returns control.
+- **Hard limits:** 3 handoffs and 6 turns per user message, 10-minute turn
+  timeout, circuit breaker after 3 consecutive failures, optional daily
+  member-turn budget, graceful stop with a recorded summary.
+- **Member messages are untrusted.** They never grant approval or change
+  permissions, and secrets are redacted before any text crosses between
+  members or is stored in the room transcript.
+
+Status: Phase 5a is the pure engine, room data model, and unit tests with
+fake agents. Phase 5b added the real gateway over the app's manual runtime
+registry, one OpenCode member on the connected ordinary account, a minimal
+room screen with an in-room approval card (approve once / reject, never
+remembered, timeout means reject), and a foreground service while a member
+works. Phase 5c (this branch) generalizes the same gateway to every official
+tool in the app and to many members per room, each with an owner-written
+mention name and role: OpenCode, Codex (ChatGPT account), Antigravity
+(Google account), and Claude Code (only does anything when the account
+actually provides it — no subscription is assumed, and a write turn fails
+honestly when its permission bridge cannot ask the owner). `@` handoff works
+between different tools: a plain mention asks and returns control to the
+asker, `delegate @member` / `سلّم لـ @member` hands over ownership until
+`[FINAL]`, then control returns to the delegator. The room shows a live task
+card, approval cards, a global stop that ends the current turn and the chain,
+and an honest usage counter: turns plus tokens/cost/quota exactly as each
+tool reports them, or "quota not reported by the tool" — never invented
+numbers. OpenCode members pick provider/model from the connected account's
+catalog, which includes ordinary-account doors such as GitHub Copilot device
+OAuth when connected; Codex/Antigravity/Claude Code members pick from their
+own tool's catalog and only ever run that tool's own provider.
+
+Manual experimental members cover everything without an official door in the
+app, through one generic pattern with a selectable service list: Muse
+(backup account only), Instinct over Telegram, ordinary Claude and ChatGPT
+chat, GLM (Z.ai chat), Qwen, DeepSeek, Kimi, MiniMax, Doubao, Trae, Manus,
+Genspark, Perplexity, and v0. The room prepares a secret-redacted task
+packet; the owner explicitly copies/sends it and pastes the reply back. No
+cookies, OTPs, tokens, session automation, MTProto, or JS injection, and the
+imported reply is untrusted member text that can never grant approval.
+
+Candidate doors, as researched 2026-12-23 (quota figures are only stated
+where a provider publishes them; otherwise "unconfirmed"):
+
+| Candidate | Door | In this batch |
+|---|---|---|
+| OpenCode (incl. Copilot device OAuth, ChatGPT/Claude/Google account doors where the catalog offers them) | Official, ordinary account | Official member, provider/model from catalog |
+| Codex | Official CLI, ChatGPT account | Official member |
+| Antigravity | Official CLI, Google account | Official member |
+| Claude Code | Official CLI, account permitting | Official member, honest failure without bridge/account |
+| GLM | Official plan inside OpenCode, but by pasted plan key, not account OAuth | Manual via Z.ai chat; key exception is a pending owner decision, not assumed |
+| DeepSeek | No plan/subscription/account CLI; paid API or free chat | Manual, labelled |
+| Kimi | Kimi Code CLI is official OAuth but paid-only (Plus); free chat exists | Manual now; official door dormant/documented |
+| Qwen | Free Qwen OAuth closed 2026-04-15; Qwen Code is subscription; Qoder CLI has a limited free Alibaba account tier | Manual now; Qoder is a documented official candidate, not built in this batch |
+| MiniMax / StepFun | Official CLIs are paid | MiniMax manual via web; StepFun not built |
+| CodeBuddy (Tencent) | Account sign-in CLI with a limited free tier | Documented strong official candidate, not built in this batch |
+| Copilot CLI, Junie Lite, Kiro Free, Mistral Vibe, Grok Build, Devin CLI, Warp, Amp | Official account CLIs, free/limited tiers | Documented deferred candidates; none is installed in the app yet |
+| Muse, Instinct, ordinary Claude/ChatGPT, Doubao/Trae, Manus, Genspark, Perplexity, v0 | No official door in the app | Manual experimental, labelled |
+| Token/cookie/proxy/session automation, third-party Claude-subscription plugins, Antigravity sign-in inside third parties, Gemini CLI free tier and Qwen free OAuth (both closed), Roo/Continue | Rejected | Not built |
+
+Limits, honestly: every new CLI binary would need a PRoot/ARM64 smoke test
+on the owner's device before it could join as an official member, which is
+why the deferred CLIs above are documented rather than half-wired. Some free
+tiers train on submitted data by default — check each service's settings
+before sending sensitive code through a manual member. Where a tool's own
+mode decides without asking (Antigravity accept-edits for write turns,
+Codex's own approval policy), no in-room card appears for that action; the
+card governs every permission request the tool actually raises, read-only
+turns reject all of them, and nothing is ever "always allowed". Phase 8 adds
+per-account HOME isolation: every (tool, account) pair gets its own HOME
+under `/root/agents/<tool>/<account>`, pre-existing sign-ins are migrated
+into the default account home, new account profiles get their own home, and
+switching accounts of the same tool is a manual owner pick (recorded in the
+audit log, tool process restarted) — never an automatic rotation. API-key
+variables are stripped from member environments by default. Honest limit:
+isolation is partial, not a security boundary — every process runs under the
+app's single Android UID with PRoot's fake root, so a process that knows
+another account's path could still read it; credential homes are excluded
+from the file browser, sharing, and export, and touching one is an
+approval-gated sensitive path.
+Device verification of 5b/5c (a full file task approved inside the room,
+cross-tool handoff, manual import) is still outstanding.
+
+Phase 5d added interrupted-turn resume (import a completed reply from the
+member's session, or one follow-up; never an automatic re-send), a
+double-send guard, approval/interruption notifications with room deep links,
+and GitHub sign-in. Phase 5e added the member wizard (tool/account profile,
+member, explicit model or account default), reusable account-profile
+descriptors, and member edit/delete. Phase 5f adds the audit trail and the
+conversation redesign: secret redaction now reports count and kinds and
+covers JWT, Google (`AIza`/`ya29.`), GitLab, Slack, AWS, Telegram bot, PEM
+private-key, and English/Arabic prose credential shapes; the packet header
+(member name/role) and question options are scrubbed, and the repository
+enforces redaction on every free-text write. An append-only
+`room_audit_events` table (database v3) records room/member creation, edits
+and deletion, submissions, turn delivery, stops, approval decisions with
+their risk class, manual copy/import/cancel, redactions (count/kinds only),
+and audit exports — never packet, reply, or message text. The audit sheet
+filters by category/member, shows the approval records that used to be
+write-only, and exports redacted Markdown/JSON. The conversation is one
+timeline of per-member coloured bubbles (initials, name, tool/model, time,
+delivery/redaction badges, Markdown) with cards in-flow, members/usage and
+audit in top-bar sheets, auto-scroll only when already at the bottom (with a
+new-messages button otherwise), `@mention` completion, a pre-send secret
+warning, an approval countdown, and a folded manual packet copied with the
+clipboard sensitive flag.
+
+
+Phase 6 (`feat/phase6-secret-redaction`, stacked on the group room) widens
+secret redaction from the room to every crossing. A literal known-secret
+layer scrubs values the app already holds in encrypted settings (GitHub
+token, provider/TTS keys) wherever they appear, read at check time only —
+the room still stores no token and no API key, and members still run on
+their ordinary accounts, never on API keys or subscriptions as a
+foundation. New shapes cover credential headers (`x-api-key` and friends),
+more provider tokens, Stripe/SendGrid keys, Discord/Slack webhook URLs, CLI
+flags (`--api-key value`), quoted/multi-word assignments, connection
+strings for any scheme (`postgres://user:pass@host`), OAuth URL fragments,
+labelled seed phrases, PGP private-key blocks, and a conservative
+high-entropy pass that leaves git SHAs, UUIDs, and long identifiers alone.
+Boundaries now enforced at the crossing itself: official and manual room
+packets and every member reply/failure, session handoff between agents
+(redacted and framed as untrusted context), the manual-packet and
+audit-export clipboard copy, audit export (per-field plus a final
+whole-text pass), diagnostics copy/share and the crash-report copy,
+notifications (titles, questions, errors, room approvals), agent-invoked
+clipboard read/write, share, notification post/reply in device control, and
+dynamic log lines (throwables are logged as a redacted class+message, never
+verbatim). Explicit limit, also stated in the room UI and inside exports:
+redaction is best-effort pattern matching, not a wall — a split,
+re-encoded, photographed, or paraphrased secret can still pass, and an
+agent that can read a credential from disk can leak it in a shape no
+pattern sees. What it stops is the accidental plain-text leak, and it makes
+a deliberate one visible in the audit trail. Owner-initiated copies of
+their own chat/code and workspace-file shares are not rewritten; review
+packets and exports before sharing them.
 
 ## Handoff (Runtime Switching Mid-Conversation)
 

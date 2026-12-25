@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AndCode</string>
+    <string name="app_name">Sōd</string>
     <string name="unofficial_client">عميل مفتوح المصدر غير رسمي</string>
 
     <string name="nav_home">الرئيسية</string>
@@ -1746,4 +1746,29 @@
     <string name="remove_chat_quote">إزالة الاقتباس</string>
     <string name="picker_continue_caption">يُبقي تبديل الوكيل هذه المحادثة مفتوحة وينقل سياقها إلى الوكيل الجديد.</string>
     <string name="chat_error_switch_agent">تبديل الوكيل</string>
+    <string name="analytics_row">تحليلات استخدام مجهولة وتقارير أعطال</string>
+    <string name="scoped_folders_row">مجلدات الجهاز للوكلاء</string>
+    <string name="scoped_folders_title">مجلدات الجهاز</string>
+    <string name="scoped_folders_intro">افتراضياً لا يستطيع الوكلاء رؤية أي ملفات على هذا الجهاز خارج مساحة عملهم. أضف مجلدات منفردة هنا وسيتاح كل منها مباشرة لجلسات الوكلاء الجديدة في /mnt/&lt;name&gt;. المجلدات للقراءة فقط ما لم تسمح بالكتابة. تسري التغييرات على الجلسات الجديدة؛ والوكلاء العاملون يحتفظون بما بدأوا به.</string>
+    <string name="scoped_folders_add">إضافة مجلد</string>
+    <string name="scoped_folders_empty">لم تُضف مجلدات. لا وصول للوكلاء إلى تخزين الجهاز.</string>
+    <string name="scoped_folders_allow_write">السماح بالكتابة</string>
+    <string name="scoped_folders_remove">إزالة</string>
+    <string name="scoped_folders_status_available">متاح لجلسات الوكلاء الجديدة.</string>
+    <string name="scoped_folders_status_no_path">غير مربوط: تعذر اشتقاق مسار مجلد حقيقي من هذا الاختيار، فلا يستطيع الوكلاء استخدامه مباشرة. استورده بالنسخ كمساحة عمل بدلاً من ذلك.</string>
+    <string name="scoped_folders_status_no_access">غير مربوط: لا يسمح Android لهذا التطبيق بفتح هذا المجلد مباشرة (التخزين المحدد النطاق، أو أُلغي المنح). اختيار المجلد وحده لا يكفي على Android 11+؛ استخدم خيار كل الملفات الموسوم بالأسفل، أو استورده بالنسخ كمساحة عمل.</string>
+    <string name="scoped_folders_status_not_writable">غير مربوط: الكتابة مسموحة لهذا المجلد لكن المجلد نفسه غير قابل للكتابة.</string>
+    <string name="scoped_folders_status_whole_volume">مرفوض: هذه وحدة التخزين كلها، لا مجلد واحد. استخدم خيار كل الملفات الموسوم بالأسفل إن كان هذا حقاً ما تريده.</string>
+    <string name="scoped_folders_readonly_limit">القراءة فقط تفرضها بوابة الموافقة: محاولات الكتابة في مجلد للقراءة فقط تسأل دائماً ولا تُوافق تلقائياً ولا تُحفظ أبداً. الصندوق نفسه لا يستطيع تركيب مجلد للقراءة فقط، فأمر صدفة توافق عليه لسبب آخر قد يكتب فيه رغم ذلك.</string>
+    <string name="scoped_folders_write_warning_title">السماح للوكلاء بالكتابة هنا؟</string>
+    <string name="scoped_folders_write_warning_body">سيستطيع الوكلاء إنشاء ملفات حقيقية وتغييرها وحذفها في «%1$s» (%2$s)، بما في ذلك أي شيء تقنعهم به مطالبة أو خادم MCP. اسمح بهذا فقط لمجلدات تستطيع تحمل فقدانها أو استعادتها.</string>
+    <string name="scoped_folders_write_warning_confirm">أفهم، اسمح</string>
+    <string name="scoped_folders_all_files_title">كل ملفات الجهاز (اختياري)</string>
+    <string name="scoped_folders_all_files_body">مغلق افتراضياً. تشغيله يتيح للوكلاء الوصول إلى كل التخزين المشترك في /sdcard و/storage، لا المجلدات أعلاه فقط. ويحتاج أيضاً منح النظام للوصول إلى كل الملفات. اتركه مغلقاً ما لم تحتجه تحديداً.</string>
+    <string name="scoped_folders_all_files_toggle">السماح بكل ملفات الجهاز</string>
+    <string name="scoped_folders_all_files_needs_grant">مُشغَّل هنا، لكن Android لم يمنح الوصول إلى كل الملفات بعد، فلا شيء إضافي مربوط.</string>
+    <string name="scoped_folders_all_files_grant">المنح في إعدادات النظام</string>
+    <string name="scoped_folders_all_files_unavailable">غير متاح في هذه النسخة: لا تعلن الوصول إلى كل الملفات. المجلدات المحددة أعلاه هي الطريق الوحيد لملفات الجهاز.</string>
+    <string name="provider_auth_api_key">مفتاح API</string>
+    <string name="provider_auth_no_key_needed">لا حاجة لمفتاح</string>
 </resources>

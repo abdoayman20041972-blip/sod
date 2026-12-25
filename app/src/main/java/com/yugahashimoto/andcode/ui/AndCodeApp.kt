@@ -84,6 +84,7 @@ import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.UrlLauncher
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.data.browser.GuestBrowserLastUrl
 import com.yugahashimoto.andcode.data.repository.RuntimeSessionRef
@@ -126,6 +127,7 @@ import com.yugahashimoto.andcode.feature.inbox.InboxScreen
 import com.yugahashimoto.andcode.feature.inbox.InboxViewModel
 import com.yugahashimoto.andcode.feature.onboarding.AndroidSetupScreen
 import com.yugahashimoto.andcode.feature.onboarding.OnboardingChoiceScreen
+import com.yugahashimoto.andcode.feature.room.RoomViewModel
 import com.yugahashimoto.andcode.feature.schedule.ScheduleEditorScreen
 import com.yugahashimoto.andcode.feature.schedule.ScheduleListScreen
 import com.yugahashimoto.andcode.feature.schedule.ScheduleRunsScreen
@@ -179,6 +181,8 @@ import com.yugahashimoto.andcode.ui.navigation.SCHEDULE_EDIT_ROUTE_PATTERN
 import com.yugahashimoto.andcode.ui.navigation.WORKSPACE_DETAIL_ROUTE
 import com.yugahashimoto.andcode.ui.navigation.decodeRouteArg
 import com.yugahashimoto.andcode.ui.navigation.guestBrowserRoute
+import com.yugahashimoto.andcode.ui.navigation.roomDetailRoute
+import com.yugahashimoto.andcode.ui.navigation.roomNavGraph
 import com.yugahashimoto.andcode.ui.navigation.scheduleDetailRoute
 import com.yugahashimoto.andcode.ui.navigation.scheduleEditRoute
 import com.yugahashimoto.andcode.ui.navigation.settingsNavGraph
@@ -246,6 +250,7 @@ private data class PendingContinuation(
     val continuation: ChatContinuation,
 )
 
+@Suppress("LongMethod", "CyclomaticComplexMethod", "ThrowsCount") // Root composition: navigation plus every top-level surface.
 @Composable
 fun AndCodeApp(
     onOpenAssistantSettings: () -> Unit,
@@ -254,6 +259,9 @@ fun AndCodeApp(
     uiFontSize: Int = 16,
     chatDeepLink: ChatDeepLink? = null,
     onChatDeepLinkConsumed: () -> Unit = {},
+    /** Phase 5d room deep link: room id plus a per-tap token, like [chatDeepLink]. */
+    roomDeepLink: Pair<String, Long>? = null,
+    onRoomDeepLinkConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -375,6 +383,15 @@ fun AndCodeApp(
         )
     val schedules by scheduleViewModel.schedules.collectAsState()
     val scheduleRuns by scheduleViewModel.runs.collectAsState()
+
+    val roomViewModel: RoomViewModel =
+        viewModel(
+            key = "rooms",
+            factory =
+                ViewModelFactory {
+                    RoomViewModel(app.roomRepository, app.roomCoordinator)
+                },
+        )
 
     // A crash the user hit while away from a computer is only recoverable from here. Copying is
     // what discards the record; closing the dialog only hides it, and the diagnostics sheet still
@@ -835,7 +852,7 @@ fun AndCodeApp(
                                 runCatching { importer.importAll(uri) }
                                     .onFailure { error ->
                                         failed++
-                                        android.util.Log.w("AndCodeApp", "Failed to attach file", error)
+                                        android.util.Log.w("AndCodeApp", SecretRedaction.logMessage("Failed to attach file", error))
                                     }.getOrDefault(emptyList())
                             }
                         imported.forEach { attachment ->
@@ -905,7 +922,7 @@ fun AndCodeApp(
                         ).show()
                     }
                 }.onFailure { error ->
-                    android.util.Log.w("AndCodeApp", "Failed to attach file", error)
+                    android.util.Log.w("AndCodeApp", SecretRedaction.logMessage("Failed to attach file", error))
                     android.widget.Toast.makeText(
                         context,
                         context.getString(R.string.attachment_load_failed),
@@ -1057,6 +1074,15 @@ fun AndCodeApp(
         val title = knownSession?.session?.title?.takeIf(String::isNotBlank) ?: link.sessionId
         pendingSession = link.sessionId to title
         navController.navigate(ROUTE_CHAT) { launchSingleTop = true }
+    }
+
+    // Phase 5d: a sod://room/<id> link or a room notification tap opens that
+    // room. Consumed at once so a stale link never navigates again; an id
+    // with no such room drops back to the room list in the nav graph.
+    LaunchedEffect(roomDeepLink) {
+        val link = roomDeepLink ?: return@LaunchedEffect
+        onRoomDeepLinkConsumed()
+        navController.navigate(roomDetailRoute(link.first)) { launchSingleTop = true }
     }
 
     // Lets the in-guest agent open or preview the browser for the user, or hand it over and wait,
@@ -1422,7 +1448,10 @@ fun AndCodeApp(
                                             } catch (cancellation: CancellationException) {
                                                 throw cancellation
                                             } catch (exception: Exception) {
-                                                android.util.Log.w("AndCodeApp", "Failed to rename a chat", exception)
+                                                android.util.Log.w(
+                                                    "AndCodeApp",
+                                                    SecretRedaction.logMessage("Failed to rename a chat", exception),
+                                                )
                                                 false
                                             }
                                         }
@@ -1505,7 +1534,7 @@ fun AndCodeApp(
                                                 throw cancellation
                                             } catch (error: Exception) {
                                                 // A transcript folder the scan can't read must not take the app down.
-                                                Log.w("AndCodeApp", "Importing terminal sessions failed", error)
+                                                Log.w("AndCodeApp", SecretRedaction.logMessage("Importing terminal sessions failed", error))
                                                 snackbarHostState.showSnackbar(
                                                     context.getString(
                                                         R.string.operation_failed_generic,
@@ -2364,6 +2393,12 @@ fun AndCodeApp(
                             )
                         }
 
+                        roomNavGraph(
+                            navController = navController,
+                            roomViewModel = roomViewModel,
+                            onOpenDrawer = { openDrawer() },
+                        )
+
                         workspaceNavGraph(
                             navController = navController,
                             workspaceViewModel = workspaceViewModel,
@@ -2692,7 +2727,9 @@ private fun CrashReportDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                clipboard.setText(AnnotatedString(report))
+                // Phase 6: re-scrub at the copy boundary (CrashLog already
+                // redacts on write and read).
+                clipboard.setText(AnnotatedString(SecretRedaction.redact(report)))
                 onCopied()
             }) {
                 Text(stringResource(R.string.crash_report_copy))

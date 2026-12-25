@@ -19,6 +19,60 @@ private const val DNS_RETRY_ATTEMPTS = 3
 private const val DNS_RETRY_DELAY_MS = 800L
 
 /**
+ * The OAuth scopes Sōd requests when connecting GitHub.
+ *
+ * Kept to what the app and its agents actually use:
+ * - `read:user`: identify the connected account (`GET /user`).
+ * - `read:org`: organization membership visibility for organization repositories.
+ * - `repo`: private/public repository access for clone, push, pull requests, and issues.
+ * - `workflow`: pushing or modifying GitHub Actions workflow files under `.github/workflows/`.
+ *   Kept by the project owner's decision so agents can edit automation files from inside the
+ *   app. This is a powerful scope: workflow files define code GitHub runs on its own runners,
+ *   so a token holder can make GitHub execute code, potentially with repository secrets.
+ *
+ * Deliberately not requested: `gist` (creating or managing gists) and `notifications`
+ * (reading/marking notifications). No app feature calls those APIs.
+ */
+internal const val GITHUB_OAUTH_SCOPES = "read:user read:org repo workflow"
+
+/**
+ * Which client ID the device flow uses: one the owner entered in Settings
+ * (from their own registered Sōd OAuth App) wins over the build-time
+ * `GITHUB_CLIENT_ID`. A client ID is a public identifier, not a secret —
+ * device flow needs no client secret, and none is ever accepted, stored, or
+ * shipped. Blank from both sources means GitHub sign-in is not configured
+ * and the UI must say so honestly instead of offering a dead button.
+ */
+internal fun resolveGitHubClientId(
+    userEntered: String?,
+    buildConfig: String,
+): String = userEntered?.trim()?.takeIf { it.isNotEmpty() } ?: buildConfig.trim()
+
+/**
+ * Honest wording for a GitHub OAuth error response. GitHub's own
+ * `error_description` is safe to show (it never echoes credentials); the
+ * mapped cases name the fix the owner actually has to make.
+ */
+internal fun gitHubOAuthErrorMessage(
+    error: String?,
+    description: String?,
+    httpCode: Int,
+): String =
+    when (error) {
+        "device_flow_disabled" ->
+            "Device flow is not enabled for this OAuth App. Enable it in the app's " +
+                "settings on GitHub (Settings → Developer settings → OAuth Apps), then retry."
+        "incorrect_client_credentials" ->
+            "GitHub rejected the client ID. Check the client ID saved in Settings " +
+                "against the OAuth App registered for Sōd."
+        "access_denied" -> "GitHub authorization was denied"
+        "expired_token" -> "GitHub authorization expired"
+        else ->
+            description?.takeIf { it.isNotBlank() }
+                ?: "GitHub request failed: $httpCode"
+    }
+
+/**
  * Retries [block] when it fails with [UnknownHostException] - a transient DNS resolution blip.
  *
  * Confirmed on a real device: connecting GitHub failed with "Unable to resolve host github.com:
@@ -74,8 +128,13 @@ class GitHubAuthRepository(
             ignoreUnknownKeys = true
             isLenient = true
         },
-    private val clientId: String,
+    /**
+     * Resolved at call time so a client ID the owner just saved in Settings
+     * works without restarting the app. See [resolveGitHubClientId].
+     */
+    private val clientIdProvider: () -> String,
 ) {
+    private val clientId: String get() = clientIdProvider().trim()
     val isConfigured: Boolean get() = clientId.isNotBlank()
     val token: String? get() = settings.githubToken
     val accountLogin: String? get() = settings.githubLogin
@@ -83,13 +142,11 @@ class GitHubAuthRepository(
     suspend fun requestDeviceCode(): GitHubDeviceCode =
         withContext(Dispatchers.IO) {
             require(isConfigured) { "GitHub client ID is not configured" }
-            // repo: git push, PR creation, private repos. workflow: push/modify .github/workflows.
-            // read:org: org repo visibility. gist: log/output sharing. notifications: PR updates.
             val body =
                 FormBody.Builder().add(
                     "client_id",
                     clientId,
-                ).add("scope", "read:user read:org repo workflow gist notifications").build()
+                ).add("scope", GITHUB_OAUTH_SCOPES).build()
             executeJson("https://github.com/login/device/code", body)
         }
 
@@ -126,9 +183,14 @@ class GitHubAuthRepository(
                 when (responseJson["error"]?.jsonPrimitive?.content) {
                     null, "authorization_pending" -> Unit
                     "slow_down" -> delaySeconds += 5L
-                    "access_denied" -> error("GitHub authorization was denied")
-                    "expired_token" -> error("GitHub authorization expired")
-                    else -> error("GitHub authorization failed")
+                    else ->
+                        error(
+                            gitHubOAuthErrorMessage(
+                                responseJson["error"]?.jsonPrimitive?.content,
+                                responseJson["error_description"]?.jsonPrimitive?.content,
+                                200,
+                            ),
+                        )
                 }
                 delaySeconds =
                     (responseJson["interval"]?.jsonPrimitive?.content?.toLongOrNull() ?: delaySeconds)
@@ -170,6 +232,27 @@ class GitHubAuthRepository(
             }
         }
 
+    /**
+     * Connects with a personal access token the owner created on GitHub and
+     * pasted here — the path that works with no OAuth App registered at all.
+     * The token is verified against `GET /user` first and saved only when
+     * GitHub accepts it; an invalid or revoked token changes nothing. For the
+     * same access as device flow, a classic token needs the
+     * [GITHUB_OAUTH_SCOPES] scopes.
+     */
+    suspend fun connectWithToken(value: String): GitHubAccount {
+        val normalized = value.trim()
+        require(normalized.isNotEmpty()) { "Paste a GitHub token first" }
+        val account =
+            refreshAccount(normalized)
+                ?: error(
+                    "GitHub did not accept that token. Check it was copied whole, " +
+                        "has not expired or been revoked, and try again.",
+                )
+        saveToken(normalized)
+        return account
+    }
+
     fun saveToken(value: String) {
         val normalized = value.trim().takeIf { it.isNotEmpty() }
         if (normalized != settings.githubToken) invalidateStarVerification()
@@ -193,8 +276,19 @@ class GitHubAuthRepository(
     ): T {
         val request = Request.Builder().url(url).post(body).header("Accept", "application/json").build()
         retryOnUnknownHost { client.newCall(request).execute() }.use { response ->
-            check(response.isSuccessful) { "GitHub request failed: ${response.code}" }
-            return json.decodeFromString<T>(response.body?.string().orEmpty())
+            val responseBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val errorJson =
+                    runCatching { json.parseToJsonElement(responseBody).jsonObject }.getOrNull()
+                error(
+                    gitHubOAuthErrorMessage(
+                        errorJson?.get("error")?.jsonPrimitive?.content,
+                        errorJson?.get("error_description")?.jsonPrimitive?.content,
+                        response.code,
+                    ),
+                )
+            }
+            return json.decodeFromString<T>(responseBody)
         }
     }
 }

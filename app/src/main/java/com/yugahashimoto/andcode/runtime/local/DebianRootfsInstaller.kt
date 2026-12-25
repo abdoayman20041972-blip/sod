@@ -85,8 +85,8 @@ class DebianRootfsInstaller(
             writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
         }
         File(rootfs, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
-        File(rootfs, "root/.config/antigravity").mkdirs()
-        File(rootfs, "root/.gemini").mkdirs()
+        File(rootfs, AgentPaths.relativeCredentialPath("antigravity", null, ".config/antigravity")).mkdirs()
+        File(rootfs, AgentPaths.relativeCredentialPath("antigravity", null, ".gemini")).mkdirs()
         AntigravityGuestSettings.write(rootfs)
     }
 

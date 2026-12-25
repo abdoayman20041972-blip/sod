@@ -37,7 +37,7 @@ class ClaudePermissionModeTest {
     }
 
     @Test
-    fun `default remains accept edits until ask is opted in`() {
-        assertEquals(ClaudePermissionMode.ACCEPT_EDITS, ClaudePermissionMode.DEFAULT)
+    fun `default asks, accept edits is an opt-in`() {
+        assertEquals(ClaudePermissionMode.ASK, ClaudePermissionMode.DEFAULT)
     }
 }

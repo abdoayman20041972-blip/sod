@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.yugahashimoto.andcode.AndCodeApplication
+import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +19,21 @@ class PermissionActionReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent?,
     ) {
+        if (intent?.action == RuntimeNotificationHelper.ACTION_STARTUP_COMMANDS_APPROVAL) {
+            val hash = intent.getStringExtra(RuntimeNotificationHelper.EXTRA_STARTUP_HASH) ?: return
+            val approve = intent.getBooleanExtra(RuntimeNotificationHelper.EXTRA_STARTUP_APPROVE, false)
+            val app = context.applicationContext as? AndCodeApplication ?: return
+            if (approve) {
+                runCatching {
+                    app.settings.trust(
+                        com.yugahashimoto.andcode.runtime.local.StartupCommandsRunner.TRUST_KEY,
+                        hash,
+                    )
+                }
+            }
+            runCatching { app.notifications.cancelStartupCommandsApproval() }
+            return
+        }
         if (intent?.action != RuntimeNotificationHelper.ACTION_PERMISSION_RESPONSE) return
         val sessionId = intent.getStringExtra(RuntimeNotificationHelper.EXTRA_SESSION_ID) ?: return
         val permissionId = intent.getStringExtra(RuntimeNotificationHelper.EXTRA_PERMISSION_ID) ?: return
@@ -55,7 +71,7 @@ class PermissionActionReceiver : BroadcastReceiver() {
                         }
                     }
                     .onFailure { error ->
-                        Log.w(TAG, "Failed to answer permission $permissionId", error)
+                        Log.w(TAG, SecretRedaction.logMessage("Failed to answer permission $permissionId", error))
                     }
             } finally {
                 runCatching { pending.finish() }
@@ -68,7 +84,7 @@ class PermissionActionReceiver : BroadcastReceiver() {
         private const val RESPONSE_TIMEOUT_MS = 8_000L
         private val handler =
             CoroutineExceptionHandler { _, error ->
-                Log.e(TAG, "Unhandled permission response failure", error)
+                Log.e(TAG, SecretRedaction.logMessage("Unhandled permission response failure", error))
             }
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + handler)
     }
