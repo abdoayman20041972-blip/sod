@@ -394,14 +394,6 @@ object AgentSettingsCatalog {
                 read = { it.floatingTodoOverlayEnabled },
                 protectedReason = PROTECTED_SECURITY,
             ),
-            AgentSettingDescriptor(
-                key = "analyticsEnabled",
-                category = "security",
-                description = "Send anonymous usage analytics and crash reports.",
-                type = AgentSettingType.BOOLEAN,
-                read = { it.analyticsEnabled },
-                protectedReason = PROTECTED_SECURITY,
-            ),
         )
 
     private val byKey: Map<String, AgentSettingDescriptor> = descriptors.associateBy { it.key }

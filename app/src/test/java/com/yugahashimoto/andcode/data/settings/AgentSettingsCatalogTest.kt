@@ -47,7 +47,6 @@ class AgentSettingsCatalogTest {
             "autoAcceptPermissions",
             "guestBrowserAgentControlEnabled",
             "androidDeviceControlEnabled",
-            "analyticsEnabled",
             "wakeWordEnabled",
         ).forEach {
             assertFalse(it, AgentSettingsCatalog.find(it).writable)

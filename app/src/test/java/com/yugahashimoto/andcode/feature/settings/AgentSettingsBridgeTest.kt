@@ -129,7 +129,7 @@ class AgentSettingsBridgeTest {
         val response = call(bridge, "set", JSONObject().put("key", "autoAcceptPermissions").put("value", true))
         assertFalse(response.getBoolean("ok"))
         assertTrue(response.getString("error").contains("read-only"))
-        assertFalse(call(bridge, "reset", JSONObject().put("key", "analyticsEnabled")).getBoolean("ok"))
+        assertFalse(call(bridge, "reset", JSONObject().put("key", "wakeWordEnabled")).getBoolean("ok"))
         assertTrue(store.writes.isEmpty())
     }
 

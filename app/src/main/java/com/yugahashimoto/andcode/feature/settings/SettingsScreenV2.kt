@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.HistoryToggleOff
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
@@ -96,8 +95,6 @@ fun SettingsScreenV2(
     assistantConfigured: Boolean,
     notificationsEnabled: Boolean,
     onToggleNotifications: (Boolean) -> Unit,
-    analyticsEnabled: Boolean = false,
-    onToggleAnalytics: (Boolean) -> Unit = {},
     onOpenDrawer: () -> Unit,
     onOpenAssistantSettings: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
@@ -518,13 +515,6 @@ fun SettingsScreenV2(
                     title = stringResource(R.string.notifications_row),
                     checked = notificationsEnabled,
                     onCheckedChange = onToggleNotifications,
-                )
-                SettingsDivider()
-                SettingsToggleRow(
-                    icon = Icons.Default.Insights,
-                    title = stringResource(R.string.analytics_row),
-                    checked = analyticsEnabled,
-                    onCheckedChange = onToggleAnalytics,
                 )
                 SettingsDivider()
                 SettingsRow(

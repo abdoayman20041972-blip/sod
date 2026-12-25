@@ -90,8 +90,6 @@ fun NavGraphBuilder.settingsNavGraph(
             assistantConfigured = assistantActive(),
             notificationsEnabled = notificationsEnabled(),
             onToggleNotifications = onToggleNotifications,
-            analyticsEnabled = preferences().analyticsEnabled,
-            onToggleAnalytics = appPreferences::setAnalyticsEnabled,
             onOpenDrawer = onOpenDrawer,
             onOpenAssistantSettings = onOpenAssistantSettings,
             onOpenVoiceSettings = { navController.navigate(ROUTE_SETTINGS_VOICE) },
