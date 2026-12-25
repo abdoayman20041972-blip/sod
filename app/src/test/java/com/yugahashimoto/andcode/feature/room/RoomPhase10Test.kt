@@ -293,4 +293,45 @@ class RoomPhase10Test {
             release.complete(Unit)
             withTimeout(5_000) { first.await() }
         }
+
+    @Test
+    fun `five named accounts of one provider derive member names automatically`() {
+        // Owner flow: pick the provider (OpenCode) at the top, then pick
+        // one of five accounts he named himself. The member name is the
+        // mention name, derived from the account name; nothing else to type.
+        val accountNames = listOf("الأول", "الثاني", "الثالث", "الرابع", "الخامس")
+        val taken = mutableListOf<String>()
+        val setups =
+            accountNames.mapIndexed { index, accountName ->
+                val slug = suggestedSlugForAccountName(accountName, taken)!!
+                taken += slug
+                withAutoNames(
+                    MemberSetup(
+                        memberName = "",
+                        mentionSlug = slug,
+                        role = "",
+                        toolId = "opencode",
+                        modelChoice = ModelChoice.AccountDefault,
+                        profileChoice =
+                            ProfileChoice.Existing(
+                                profileId = "acct-${index + 1}",
+                                displayName = accountName,
+                                sourceLabel = "test",
+                            ),
+                    ),
+                )
+            }
+        assertEquals(accountNames, setups.map { it.mentionSlug })
+        assertEquals(accountNames, setups.map { it.memberName })
+        assertEquals(accountNames, setups.map { it.role })
+        assertTrue(setups.all { it.toolId == "opencode" })
+        // Each member stays bound to the account explicitly picked for it.
+        assertEquals(
+            listOf("acct-1", "acct-2", "acct-3", "acct-4", "acct-5"),
+            setups.map { (it.profileChoice as ProfileChoice.Existing).profileId },
+        )
+        // A second member from the same-named account gets a distinct slug,
+        // never the same mention name as its sibling.
+        assertEquals("الأول-2", suggestedSlugForAccountName("الأول", taken))
+    }
 }

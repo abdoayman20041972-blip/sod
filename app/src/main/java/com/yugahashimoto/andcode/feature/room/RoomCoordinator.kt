@@ -432,9 +432,11 @@ class RoomCoordinator(
         MemberEntity(
             id = memberId,
             roomId = roomId,
-            displayName = setup.memberName.trim(),
+            // Phase 10: the member's name is its mention name; a blank
+            // role derives from it too (see withAutoNames).
+            displayName = setup.mentionSlug,
             mentionSlug = setup.mentionSlug,
-            role = setup.role.trim(),
+            role = setup.role.trim().ifBlank { setup.mentionSlug },
             accountProfileId = profileId,
             toolId = setup.toolId,
             providerId = model.providerId,
