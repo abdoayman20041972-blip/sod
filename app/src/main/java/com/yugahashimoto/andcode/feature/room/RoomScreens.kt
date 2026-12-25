@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
@@ -74,6 +75,8 @@ private val TOOL_LABELS =
         "codex" to R.string.sod_room_tool_codex,
         "antigravity" to R.string.sod_room_tool_antigravity,
         "claude-code" to R.string.sod_room_tool_claude_code,
+        "external:muse" to R.string.sod_room_external_muse,
+        "external:instinct" to R.string.sod_room_external_instinct,
         "manual:muse" to R.string.sod_room_manual_muse,
         "manual:instinct" to R.string.sod_room_manual_instinct,
         "manual:claude" to R.string.sod_room_manual_claude,
@@ -102,6 +105,7 @@ private fun sourceLabelFor(toolId: String): String =
             "antigravity" -> R.string.sod_room_source_antigravity
             "claude-code" -> R.string.sod_room_source_claude_code
             "opencode" -> R.string.sod_room_account_source_default
+            "external:muse", "external:instinct" -> R.string.sod_room_source_external
             else -> R.string.sod_room_source_manual
         },
     )
@@ -210,6 +214,27 @@ private fun RoomCard(
     }
 }
 
+/**
+ * Phase 12 wizard gate for external setup: a new dedicated profile must name
+ * a valid endpoint (and, for Instinct, its MTProto API credentials); editing
+ * an existing profile may leave fields blank to keep the saved setup.
+ */
+private fun externalSetupValid(
+    toolId: String,
+    endpoint: String,
+    telegramApiId: String,
+    telegramApiHash: String,
+    existingProfile: Boolean,
+): Boolean {
+    val preset = ExternalPreset.fromToolId(toolId) ?: return true
+    if (existingProfile && endpoint.isBlank() && telegramApiId.isBlank() && telegramApiHash.isBlank()) {
+        return true
+    }
+    if (ExternalBoundary.endpointError(preset, endpoint) != null) return false
+    return preset != ExternalPreset.INSTINCT ||
+        (telegramApiId.isNotBlank() && telegramApiHash.isNotBlank())
+}
+
 private enum class WizardMode { CREATE_ROOM, ADD_MEMBER, EDIT_MEMBER }
 
 /**
@@ -235,7 +260,10 @@ private fun MemberWizardDialog(
     val profiles by viewModel.accountProfiles.collectAsState(initial = emptyList())
     val allMembers by viewModel.allMembers.collectAsState(initial = emptyList())
     val catalogState by viewModel.catalog.collectAsState()
-    val toolIds = OFFICIAL_TOOLS + RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
+    val toolIds =
+        OFFICIAL_TOOLS +
+            RoomTools.EXTERNAL_PRESETS.map { RoomTools.EXTERNAL_PREFIX + it } +
+            RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
     val defaultSources = toolIds.associateWith { sourceLabelFor(it) }
 
     var step by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(0) }
@@ -270,19 +298,27 @@ private fun MemberWizardDialog(
         )
     }
     var modelSearch by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
+    // Phase 12 external setup; blank on edit keeps the saved dedicated-account setup.
+    var externalEndpoint by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
+    var telegramApiId by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
+    var telegramApiHash by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
     var errorResult by remember(initialMember?.id, initialProfile?.id) { mutableStateOf<MemberSetupResult?>(null) }
 
     LaunchedEffect(toolId) {
-        if (!RoomTools.isManual(toolId)) viewModel.loadCatalog(toolId)
+        if (!RoomTools.isManual(toolId) && !RoomTools.isExternal(toolId)) viewModel.loadCatalog(toolId)
     }
 
     val slugValid = isValidMentionSlug(slug)
     val slugTaken = slug.isNotEmpty() && isSlugTaken(roomMembers, slug, initialMember?.id)
     val stepValid =
         when (step) {
-            0 -> profileName.isNotBlank() && sourceLabel.isNotBlank()
+            0 ->
+                profileName.isNotBlank() && sourceLabel.isNotBlank() &&
+                    externalSetupValid(toolId, externalEndpoint, telegramApiId, telegramApiHash, profileId != null)
             1 -> memberName.isNotBlank() && slugValid && !slugTaken && role.isNotBlank()
-            else -> RoomTools.isManual(toolId) || modelChoice != ModelChoice.Undecided
+            else ->
+                RoomTools.isManual(toolId) || RoomTools.isExternal(toolId) ||
+                    modelChoice != ModelChoice.Undecided
         }
     val stepTitle =
         stringResource(
@@ -328,7 +364,7 @@ private fun MemberWizardDialog(
                                     profileName = ""
                                     sourceLabel = defaultSources[picked].orEmpty()
                                     modelChoice =
-                                        if (RoomTools.isManual(picked)) {
+                                        if (RoomTools.isManual(picked) || RoomTools.isExternal(picked)) {
                                             ModelChoice.AccountDefault
                                         } else {
                                             ModelChoice.Undecided
@@ -351,6 +387,12 @@ private fun MemberWizardDialog(
                             onProfileNameChange = { profileName = it },
                             sourceLabel = sourceLabel,
                             onSourceLabelChange = { sourceLabel = it },
+                            externalEndpoint = externalEndpoint,
+                            onExternalEndpointChange = { externalEndpoint = it },
+                            telegramApiId = telegramApiId,
+                            onTelegramApiIdChange = { telegramApiId = it },
+                            telegramApiHash = telegramApiHash,
+                            onTelegramApiHashChange = { telegramApiHash = it },
                             editingMemberId = initialMember?.id,
                             sessionReset =
                                 initialMember != null &&
@@ -428,6 +470,9 @@ private fun MemberWizardDialog(
                                 permission = permission,
                                 isLeader = isLeader,
                                 enabled = enabled,
+                                externalEndpoint = externalEndpoint.trim(),
+                                telegramApiId = telegramApiId.trim(),
+                                telegramApiHash = telegramApiHash.trim(),
                             )
                         onConfirm(setup, roomTitle.trim()) { result ->
                             when (result) {
@@ -498,6 +543,12 @@ private fun WizardAccountStep(
     onProfileNameChange: (String) -> Unit,
     sourceLabel: String,
     onSourceLabelChange: (String) -> Unit,
+    externalEndpoint: String,
+    onExternalEndpointChange: (String) -> Unit,
+    telegramApiId: String,
+    onTelegramApiIdChange: (String) -> Unit,
+    telegramApiHash: String,
+    onTelegramApiHashChange: (String) -> Unit,
     editingMemberId: String?,
     sessionReset: Boolean,
 ) {
@@ -543,9 +594,52 @@ private fun WizardAccountStep(
         label = { Text(stringResource(R.string.sod_room_account_source)) },
         modifier = Modifier.fillMaxWidth(),
     )
+    if (RoomTools.isExternal(toolId)) {
+        // Phase 12 dedicated-account setup, entered by the owner here and
+        // saved encrypted under the profile; never shown again or audited.
+        OutlinedTextField(
+            value = externalEndpoint,
+            onValueChange = onExternalEndpointChange,
+            label = {
+                Text(
+                    stringResource(
+                        if (toolId == "external:instinct") {
+                            R.string.sod_room_external_endpoint_instinct
+                        } else {
+                            R.string.sod_room_external_endpoint_muse
+                        },
+                    ),
+                )
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (toolId == "external:instinct") {
+            OutlinedTextField(
+                value = telegramApiId,
+                onValueChange = onTelegramApiIdChange,
+                label = { Text(stringResource(R.string.sod_room_external_telegram_api_id)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = telegramApiHash,
+                onValueChange = onTelegramApiHashChange,
+                label = { Text(stringResource(R.string.sod_room_external_telegram_api_hash)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Text(
+            text = stringResource(R.string.sod_room_external_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
     Text(
         text =
-            if (RoomTools.isManual(toolId)) {
+            if (RoomTools.isManual(toolId) || RoomTools.isExternal(toolId)) {
                 stringResource(R.string.sod_room_profile_manual_no_signin)
             } else if (selectedProfile == null || isProfileIsolated(selectedProfile)) {
                 // Phase 8: a new profile gets its own isolated account home.
@@ -711,9 +805,16 @@ private fun WizardModelStep(
     onRetry: () -> Unit,
     editing: Boolean,
 ) {
-    if (RoomTools.isManual(toolId)) {
+    if (RoomTools.isManual(toolId) || RoomTools.isExternal(toolId)) {
         Text(
-            text = stringResource(R.string.sod_room_model_manual_note),
+            text =
+                stringResource(
+                    if (RoomTools.isExternal(toolId)) {
+                        R.string.sod_room_model_external_note
+                    } else {
+                        R.string.sod_room_model_manual_note
+                    },
+                ),
             style = MaterialTheme.typography.bodyMedium,
         )
         return
@@ -865,7 +966,10 @@ private fun ToolPicker(
     toolId: String,
     onPick: (String) -> Unit,
 ) {
-    val toolIds = OFFICIAL_TOOLS + RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
+    val toolIds =
+        OFFICIAL_TOOLS +
+            RoomTools.EXTERNAL_PRESETS.map { RoomTools.EXTERNAL_PREFIX + it } +
+            RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
     val options = mutableListOf<Pair<String?, String>>()
     for (id in toolIds) {
         options += id to toolLabel(id)

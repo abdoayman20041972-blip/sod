@@ -38,6 +38,7 @@ import com.yugahashimoto.andcode.data.repository.RuntimeCatalogRepository
 import com.yugahashimoto.andcode.data.repository.SessionAutoArchiver
 import com.yugahashimoto.andcode.data.repository.SessionPullRequestDiscovery
 import com.yugahashimoto.andcode.data.repository.UsageRepository
+import com.yugahashimoto.andcode.data.room.ExternalMemberConfigStore
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.SodRoomDatabase
 import com.yugahashimoto.andcode.data.schedule.ScheduleRepository
@@ -54,8 +55,11 @@ import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.withAgentDi
 import com.yugahashimoto.andcode.feature.androidcontrol.apkArchivePackageName
 import com.yugahashimoto.andcode.feature.chat.InterruptedRunTracker
 import com.yugahashimoto.andcode.feature.chat.ProcessExitReasons
+import com.yugahashimoto.andcode.feature.room.ExternalPreset
+import com.yugahashimoto.andcode.feature.room.MusedAcpTransport
 import com.yugahashimoto.andcode.feature.room.RoomApprovalBroker
 import com.yugahashimoto.andcode.feature.room.RoomCoordinator
+import com.yugahashimoto.andcode.feature.room.TelegramRelayTransport
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleStore
 import com.yugahashimoto.andcode.feature.schedule.ScheduleBridge
 import com.yugahashimoto.andcode.feature.schedule.ScheduleManager
@@ -100,6 +104,7 @@ import com.yugahashimoto.andcode.runtime.local.LocalRuntimeAccessCoordinator
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeCommandRunner
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeDiagnosticsCollector
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeInstaller
+import com.yugahashimoto.andcode.runtime.local.MusedProotLauncher
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeManager
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeMessages
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeProcessLauncher
@@ -916,6 +921,23 @@ class AndCodeApplication : Application() {
                 runtimeWork = runtimeWork,
                 workspaceHostDir = File(File(filesDir, "runtime"), "workspace"),
                 scope = applicationScope,
+                // Phase 12 experimental external members, dedicated accounts
+                // only: mused is discovered/launched inside PRoot when the
+                // owner installed one (never bundled or invented); the
+                // Telegram relay sits behind its bindable MTProto layer,
+                // unbound in this build and failing explicitly.
+                externalConfigStore = ExternalMemberConfigStore(this),
+                externalTransports =
+                    mapOf(
+                        ExternalPreset.MUSE to
+                            MusedAcpTransport(
+                                MusedProotLauncher(
+                                    runtimeDirectory = File(filesDir, "runtime"),
+                                    installedRuntimeProvider = localRuntimeInstaller::installedRuntime,
+                                ),
+                            ),
+                        ExternalPreset.INSTINCT to TelegramRelayTransport(),
+                    ),
             )
         // A room turn left unfinished by a killed process is marked interrupted and
         // announced in its room; it is never re-sent automatically.

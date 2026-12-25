@@ -62,6 +62,15 @@ data class MemberSetup(
     val permission: MemberPermission = MemberPermission.WRITE_WITH_APPROVAL,
     val isLeader: Boolean = false,
     val enabled: Boolean = true,
+    /**
+     * Phase 12 external setup entered in the wizard: mused guest path (blank
+     * discovers) or Telegram peer, plus the dedicated account's MTProto API
+     * credentials for Instinct. Saved encrypted under the account profile by
+     * the coordinator; never persisted on the member row or audited.
+     */
+    val externalEndpoint: String = "",
+    val telegramApiId: String = "",
+    val telegramApiHash: String = "",
 )
 
 /** Why a member setup was refused; [Success] carries nothing extra. */
@@ -94,7 +103,8 @@ fun normalizeModelChoice(
     toolId: String,
     choice: ModelChoice,
 ): ProviderModel? {
-    if (RoomTools.isManual(toolId)) return ProviderModel(null, null)
+    // Manual and external members have no model picked in the app.
+    if (RoomTools.isManual(toolId) || RoomTools.isExternal(toolId)) return ProviderModel(null, null)
     return when (choice) {
         ModelChoice.Undecided -> null
         ModelChoice.AccountDefault -> ProviderModel(null, null)
@@ -116,7 +126,7 @@ fun modelChoiceOf(
     modelId: String?,
 ): ModelChoice =
     when {
-        RoomTools.isManual(toolId) -> ModelChoice.AccountDefault
+        RoomTools.isManual(toolId) || RoomTools.isExternal(toolId) -> ModelChoice.AccountDefault
         providerId != null && modelId != null -> ModelChoice.Specific(providerId, modelId)
         modelId != null -> {
             // Legacy fixed-provider rows may carry a model without a provider;
@@ -149,7 +159,7 @@ fun catalogModelOptions(
     catalog: ProviderCatalog,
     toolId: String,
 ): List<CatalogModelOption> {
-    if (RoomTools.isManual(toolId)) return emptyList()
+    if (RoomTools.isManual(toolId) || RoomTools.isExternal(toolId)) return emptyList()
     val fixedProvider = RoomTools.fixedProviderId(toolId)
     return catalog.all
         .filter { provider ->
@@ -224,10 +234,14 @@ fun configDirRefFor(
     toolId: String,
     profileId: String,
 ): String =
-    if (RoomTools.isManual(toolId)) {
-        CONFIG_DIR_MANUAL
-    } else {
-        AgentPaths.configDirRef(toolId, profileId)
+    when {
+        RoomTools.isManual(toolId) -> CONFIG_DIR_MANUAL
+        // Phase 12: the profile is the dedicated external account; its setup
+        // (mused path / Telegram peer and API credentials) lives encrypted in
+        // ExternalMemberConfigStore under this profile id, never in this ref.
+        RoomTools.isExternal(toolId) ->
+            "external:${RoomTools.externalPreset(toolId)}:${AgentPaths.sanitizeAccountId(profileId)}"
+        else -> AgentPaths.configDirRef(toolId, profileId)
     }
 
 /**
@@ -255,7 +269,7 @@ fun currentSlotConflicts(
     toolId: String,
     excludingProfileId: String? = null,
 ): List<AccountProfileEntity> {
-    if (RoomTools.isManual(toolId)) return emptyList()
+    if (RoomTools.isManual(toolId) || RoomTools.isExternal(toolId)) return emptyList()
     return profiles.filter { profile ->
         profile.id != excludingProfileId &&
             profile.toolId == toolId &&

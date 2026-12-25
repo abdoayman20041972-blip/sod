@@ -214,4 +214,14 @@
     <string name="sod_room_manual_redacted">نُقّي %1$d سر من هذه الحزمة (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">النسخ يوسم الحزمة حساسة في الحافظة.</string>
     <string name="sod_room_redaction_limit">التنقية مطابقة أنماط بأفضل جهد، لا جدار: سر مُجزأ أو مُعاد ترميزه أو مُصوّر أو مُعاد صياغته قد يمر. راجع الحزم والتصديرات قبل مشاركتها.</string>
+    <string name="sod_room_external_muse">Muse عبر mused (خارجي، حساب مخصص)</string>
+    <string name="sod_room_external_instinct">Instinct عبر ريلاي Telegram (خارجي، حساب مخصص)</string>
+    <string name="sod_room_external_badge">خارجي تجريبي</string>
+    <string name="sod_room_source_external">خارجي تجريبي على حساب مخصص؛ خطر الحظر مقبول على هذا الحساب فقط؛ الحصة غير مبلغة</string>
+    <string name="sod_room_external_endpoint_muse">مسار mused داخل PRoot (فارغ = اكتشاف)</string>
+    <string name="sod_room_external_endpoint_instinct">اسم مستخدم نظير Telegram</string>
+    <string name="sod_room_external_telegram_api_id">معرف Telegram API (الحساب المخصص)</string>
+    <string name="sod_room_external_telegram_api_hash">مفتاح Telegram API (الحساب المخصص)</string>
+    <string name="sod_room_external_note">عضو خارجي: قراءة فقط ولا يقود أبدًا. كل إرسال يحتاج بطاقة موافقتك لمرة واحدة؛ ردوده بيانات غير موثوقة ولا تمنح موافقة أبدًا. استخدم حسابًا مخصصًا فقط.</string>
+    <string name="sod_room_model_external_note">عضو خارجي تجريبي: لا يُختار نموذج هنا؛ الحساب المخصص يوفره.</string>
 </resources>

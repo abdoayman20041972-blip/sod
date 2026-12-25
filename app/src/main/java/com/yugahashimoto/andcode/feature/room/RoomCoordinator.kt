@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
 import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
+import com.yugahashimoto.andcode.data.room.ExternalMemberConfigStore
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
 import com.yugahashimoto.andcode.data.room.RoomMessageEntity
@@ -58,6 +59,10 @@ class RoomCoordinator(
     private val workspaceHostDir: File,
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Phase 12 external setup store; null means external members cannot be configured. */
+    private val externalConfigStore: ExternalMemberConfigStore? = null,
+    /** Phase 12 transports by preset, handed to each room gateway. */
+    private val externalTransports: Map<ExternalPreset, ExternalTransport> = emptyMap(),
 ) {
     private val mutableRunningRooms = MutableStateFlow<Set<String>>(emptySet())
     val runningRooms: StateFlow<Set<String>> = mutableRunningRooms.asStateFlow()
@@ -236,7 +241,9 @@ class RoomCoordinator(
             profile == null -> profileError(setup)
             else -> {
                 val memberId = UUID.randomUUID().toString()
-                if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
+                if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
+                    repository.clearOtherLeaders(roomId, memberId)
+                }
                 repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
                 audit(
                     roomId,
@@ -299,7 +306,9 @@ class RoomCoordinator(
             refused != null -> refused
             profile == null || existing == null || model == null -> profileError(setup)
             else -> {
-                if (setup.isLeader) repository.clearOtherLeaders(roomId, memberId)
+                if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
+                    repository.clearOtherLeaders(roomId, memberId)
+                }
                 repository.upsertMember(
                     memberEntity(roomId, memberId, setup, model, profile.id)
                         .copy(lastSeenSeq = existing.lastSeenSeq),
@@ -389,6 +398,39 @@ class RoomCoordinator(
     private suspend fun resolveProfile(
         setup: MemberSetup,
         model: ProviderModel,
+    ): AccountProfileEntity? {
+        val profile = resolveProfileDescriptor(setup, model)
+        // Phase 12: bind the external setup to the dedicated account profile.
+        // It is saved encrypted, never on the member row and never audited;
+        // blank fields on an edit keep the previously saved setup.
+        val preset = ExternalPreset.fromToolId(setup.toolId)
+        if (profile != null && preset != null) {
+            val store = externalConfigStore
+            if (store != null) {
+                val existing = store.load(profile.id)
+                val hasNewSetup =
+                    setup.externalEndpoint.isNotBlank() ||
+                        setup.telegramApiId.isNotBlank() ||
+                        setup.telegramApiHash.isNotBlank()
+                if (hasNewSetup || existing == null) {
+                    store.save(
+                        ExternalMemberConfig(
+                            profileId = profile.id,
+                            preset = preset,
+                            endpoint = setup.externalEndpoint.ifBlank { existing?.endpoint.orEmpty() },
+                            telegramApiId = setup.telegramApiId.ifBlank { existing?.telegramApiId.orEmpty() },
+                            telegramApiHash = setup.telegramApiHash.ifBlank { existing?.telegramApiHash.orEmpty() },
+                        ),
+                    )
+                }
+            }
+        }
+        return profile
+    }
+
+    private suspend fun resolveProfileDescriptor(
+        setup: MemberSetup,
+        model: ProviderModel,
     ): AccountProfileEntity? =
         when (val choice = setup.profileChoice) {
             is ProfileChoice.New -> {
@@ -438,8 +480,10 @@ class RoomCoordinator(
             toolId = setup.toolId,
             providerId = model.providerId,
             modelId = model.modelId,
-            permission = setup.permission.name,
-            isLeader = setup.isLeader,
+            // Role ceiling (Phase 12): external members persist read-only and
+            // never leader, whatever the wizard sent.
+            permission = ExternalBoundary.cappedPermission(setup.toolId, setup.permission).name,
+            isLeader = ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader),
             enabled = setup.enabled,
         )
 
@@ -463,7 +507,7 @@ class RoomCoordinator(
     private fun localCatalogTarget(toolId: String): Result<RuntimeTarget> {
         val agent =
             LocalAgent.fromId(toolId)
-                ?: return Result.failure(IllegalStateException("No catalog for manual member '$toolId'."))
+                ?: return Result.failure(IllegalStateException("No catalog for member tool '$toolId'."))
         val target =
             registry.targets.value.firstOrNull {
                 it.agent == agent &&
@@ -743,6 +787,8 @@ class RoomCoordinator(
             manual = manual,
             ensureLocalRuntime = ensureLocalRuntime,
             approvalTimeoutMillis = approvalTimeoutMillis,
+            externalConfig = externalConfigStore,
+            externalTransports = externalTransports,
         )
 
     /** How an owner's continue/dismiss decision on an interrupted turn ended. */
