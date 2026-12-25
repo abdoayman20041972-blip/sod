@@ -147,6 +147,24 @@ object RoomTools {
     const val MANUAL_PREFIX = "manual:"
 
     /**
+     * Phase 13 ACP members (`acp:claude-code`, `acp:codex`, `acp:muse-code`):
+     * official tools driven over the Agent Client Protocol beside their
+     * direct doors, never replacing them silently. Muse Code is Meta's
+     * coding agent — not the owner's personal Muse and none of its memory;
+     * `manual:muse` remains the separate manual experimental member.
+     * Definitions live in [com.yugahashimoto.andcode.core.acp.OfficialAcpMembers].
+     */
+    fun isAcp(toolId: String): Boolean =
+        com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.isAcpTool(toolId)
+
+    fun acpMember(toolId: String) =
+        com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.fromToolId(toolId)
+
+    /** The base official tool behind a direct or ACP [toolId]. */
+    fun baseToolId(toolId: String): String =
+        com.yugahashimoto.andcode.core.acp.OfficialAcpMembers.baseToolId(toolId)
+
+    /**
      * Manual experimental destinations, by preset id after [MANUAL_PREFIX]: one
      * generic manual pattern with a selectable service list, not a special
      * member type per service. Chinese models sit here because inside OpenCode
@@ -185,7 +203,7 @@ object RoomTools {
      * rejects it instead.
      */
     fun fixedProviderId(toolId: String): String? =
-        when (toolId) {
+        when (baseToolId(toolId)) {
             "codex" -> "openai"
             "antigravity" -> "antigravity"
             "claude-code" -> "claude-code"
@@ -194,7 +212,7 @@ object RoomTools {
 
     /** Provider aliases a fixed-provider tool also answers to, normalized to [fixedProviderId]. */
     fun providerAliases(toolId: String): Set<String> =
-        when (toolId) {
+        when (baseToolId(toolId)) {
             "claude-code" -> setOf("anthropic")
             else -> emptySet()
         }

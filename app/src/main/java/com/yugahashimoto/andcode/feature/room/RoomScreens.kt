@@ -66,7 +66,19 @@ import com.yugahashimoto.andcode.data.room.RoomEntity
  * paste reply), send/stop.
  */
 
-private val OFFICIAL_TOOLS = listOf("opencode", "codex", "antigravity", "claude-code")
+// Phase 13: ACP doors sit beside the direct doors; picking one never
+// silently replaces the other. acp:muse-code is Meta's Muse Code coding
+// agent, not personal Muse (manual:muse below stays the manual member).
+private val OFFICIAL_TOOLS =
+    listOf(
+        "opencode",
+        "codex",
+        "antigravity",
+        "claude-code",
+        "acp:claude-code",
+        "acp:codex",
+        "acp:muse-code",
+    )
 
 private val TOOL_LABELS =
     mapOf(
@@ -74,6 +86,9 @@ private val TOOL_LABELS =
         "codex" to R.string.sod_room_tool_codex,
         "antigravity" to R.string.sod_room_tool_antigravity,
         "claude-code" to R.string.sod_room_tool_claude_code,
+        "acp:claude-code" to R.string.sod_room_tool_claude_code,
+        "acp:codex" to R.string.sod_room_tool_codex,
+        "acp:muse-code" to R.string.sod_room_tool_muse_code_acp,
         "manual:muse" to R.string.sod_room_manual_muse,
         "manual:instinct" to R.string.sod_room_manual_instinct,
         "manual:claude" to R.string.sod_room_manual_claude,
@@ -92,15 +107,20 @@ private val TOOL_LABELS =
     )
 
 @Composable
-internal fun toolLabel(toolId: String): String = stringResource(TOOL_LABELS[toolId] ?: R.string.sod_room_manual_service)
+internal fun toolLabel(toolId: String): String {
+    val label = stringResource(TOOL_LABELS[toolId] ?: R.string.sod_room_manual_service)
+    // The ACP door is named as such; Muse Code's own label already says ACP.
+    return if (RoomTools.isAcp(toolId) && toolId != "acp:muse-code") "$label · ACP" else label
+}
 
 @Composable
 private fun sourceLabelFor(toolId: String): String =
     stringResource(
-        when (toolId) {
+        when (RoomTools.baseToolId(toolId)) {
             "codex" -> R.string.sod_room_source_codex
             "antigravity" -> R.string.sod_room_source_antigravity
             "claude-code" -> R.string.sod_room_source_claude_code
+            "muse-code" -> R.string.sod_room_tool_muse_code_acp
             "opencode" -> R.string.sod_room_account_source_default
             else -> R.string.sod_room_source_manual
         },
@@ -273,7 +293,8 @@ private fun MemberWizardDialog(
     var errorResult by remember(initialMember?.id, initialProfile?.id) { mutableStateOf<MemberSetupResult?>(null) }
 
     LaunchedEffect(toolId) {
-        if (!RoomTools.isManual(toolId)) viewModel.loadCatalog(toolId)
+        // ACP members run the account default model; no catalog is loaded.
+        if (!RoomTools.isManual(toolId) && !RoomTools.isAcp(toolId)) viewModel.loadCatalog(toolId)
     }
 
     val slugValid = isValidMentionSlug(slug)
@@ -715,6 +736,22 @@ private fun WizardModelStep(
         Text(
             text = stringResource(R.string.sod_room_model_manual_note),
             style = MaterialTheme.typography.bodyMedium,
+        )
+        return
+    }
+    if (RoomTools.isAcp(toolId)) {
+        if (modelChoice == ModelChoice.Undecided) {
+            Text(
+                text = stringResource(R.string.sod_room_model_choose_required),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        ModelChoiceRow(
+            title = stringResource(R.string.sod_room_model_default),
+            subtitle = stringResource(R.string.sod_room_model_default_note),
+            selected = modelChoice == ModelChoice.AccountDefault,
+            onClick = { onModelChoice(ModelChoice.AccountDefault) },
         )
         return
     }

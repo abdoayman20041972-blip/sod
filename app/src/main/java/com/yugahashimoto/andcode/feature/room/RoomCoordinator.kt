@@ -57,6 +57,8 @@ class RoomCoordinator(
     /** Host directory bound to the guest `/workspace` inside PRoot. */
     private val workspaceHostDir: File,
     private val scope: CoroutineScope,
+    /** Phase 13 ACP door launcher; null fails ACP members explicitly. */
+    private val acpTransportFactory: RoomAcpTransportFactory? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutableRunningRooms = MutableStateFlow<Set<String>>(emptySet())
@@ -451,6 +453,14 @@ class RoomCoordinator(
      * never treats an API key as the foundation.
      */
     suspend fun loadProviderCatalog(toolId: String = LocalAgent.OPEN_CODE.id): Result<ProviderCatalog> {
+        if (RoomTools.isAcp(toolId)) {
+            // ACP members run the account default model; there is no
+            // verified catalog to offer, and inventing one would mislabel
+            // the model that actually runs.
+            return Result.failure(
+                IllegalStateException("ACP members use the account default model; no catalog is offered."),
+            )
+        }
         val target = localCatalogTarget(toolId).getOrElse { return Result.failure(it) }
         ensureLocalRuntime()?.let { reason ->
             return Result.failure(IllegalStateException(reason))
@@ -743,6 +753,8 @@ class RoomCoordinator(
             manual = manual,
             ensureLocalRuntime = ensureLocalRuntime,
             approvalTimeoutMillis = approvalTimeoutMillis,
+            turnTimeoutMillis = room.turnTimeoutMillis,
+            acpTransportFactory = acpTransportFactory,
         )
 
     /** How an owner's continue/dismiss decision on an interrupted turn ended. */

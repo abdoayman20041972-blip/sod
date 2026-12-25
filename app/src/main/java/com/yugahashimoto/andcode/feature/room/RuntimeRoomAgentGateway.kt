@@ -86,6 +86,13 @@ class RuntimeRoomAgentGateway(
     /** Null when the local PRoot runtime is ready, else a user-readable reason. */
     private val ensureLocalRuntime: suspend () -> String?,
     private val approvalTimeoutMillis: Long = RoomPolicy().approvalTimeoutMillis,
+    private val turnTimeoutMillis: Long = RoomPolicy().turnTimeoutMillis,
+    /**
+     * Phase 13 ACP door launcher; null when ACP members cannot run in this
+     * build/wiring, which fails their turns explicitly instead of silently
+     * falling back to the direct door.
+     */
+    private val acpTransportFactory: RoomAcpTransportFactory? = null,
     private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : RoomAgentGateway {
@@ -96,6 +103,8 @@ class RuntimeRoomAgentGateway(
         val result =
             if (RoomTools.isManual(request.member.toolId)) {
                 runManualTurn(request)
+            } else if (RoomTools.isAcp(request.member.toolId)) {
+                runAcpTurn(request)
             } else {
                 when (val preparation = prepareTurn(request)) {
                     is Preparation.Rejected -> preparation.failure
@@ -107,6 +116,232 @@ class RuntimeRoomAgentGateway(
             is RoomTurnResult.Failure -> result.copy(message = SecretRedaction.redact(result.message))
             else -> result
         }
+    }
+
+    /**
+     * Phase 13 ACP turn: the member's official tool driven over the Agent
+     * Client Protocol through its adapter, in PRoot, under the account
+     * profile's isolated HOME (shared with the base tool's direct door).
+     * Claude Code/Codex keep their existing direct members untouched; this
+     * door runs only for a member the owner explicitly made an ACP member.
+     * Muse Code is Meta's coding agent, not personal Muse or its memory.
+     *
+     * Strictness, same as every official member: the account is resolved
+     * with no substitution, the base tool's direct process is stopped and
+     * verified dead before the adapter launches (one process per account
+     * HOME at a time), the packet is secret-redacted at the send, every
+     * tool permission request goes to the in-room card once (read-only and
+     * timeout reject, `allow_always` is never selected), and the adapter
+     * process is verified dead before the turn returns, so the next turn
+     * may switch accounts. The session binding is per member and account;
+     * a missing adapter/CLI fails explicitly naming what is missing.
+     */
+    @Suppress("LongMethod", "ReturnCount") // One ACP turn, preflight to settlement, kept whole.
+    private suspend fun runAcpTurn(request: RoomTurnRequest): RoomTurnResult {
+        val member = request.member
+        val definition =
+            RoomTools.acpMember(member.toolId)
+                ?: return RoomTurnResult.Failure(
+                    "Member @${member.mentionSlug} uses unknown ACP tool '${member.toolId}'.",
+                )
+        if (member.providerId != null || member.modelId != null) {
+            return RoomTurnResult.Failure(
+                "Member @${member.mentionSlug} names a provider/model, but ACP members run " +
+                    "the account's own default model; pick the account default for this member.",
+            )
+        }
+        val factory =
+            acpTransportFactory
+                ?: return RoomTurnResult.Failure(
+                    "${definition.displayName} cannot run: no ACP launcher is wired in this build. " +
+                        "The direct ${definition.baseToolId} door was not substituted.",
+                )
+        ensureLocalRuntime()?.let { reason ->
+            return RoomTurnResult.Failure("Local runtime is not ready: $reason")
+        }
+        // Stop the base tool's direct process (verified dead) before the
+        // adapter touches the same account HOME, switching or not: two
+        // processes of one tool in one config directory can corrupt each
+        // other's session store. Muse Code has no direct target yet.
+        val directTarget =
+            LocalAgent.fromId(definition.baseToolId)?.let { localTargetFor(it) }
+        val accountId =
+            when (
+                val activated =
+                    activateMemberAccount(member) {
+                        directTarget?.disconnectAwait()
+                    }
+            ) {
+                is Preparation.Rejected -> return activated.failure
+                is Preparation.Ready -> activated.value
+            }
+        if (directTarget != null) {
+            val stopped = runCatching { directTarget.disconnectAwait() }
+            if (stopped.isFailure) {
+                return RoomTurnResult.Failure(
+                    "Cannot run @${member.mentionSlug}: the direct ${definition.baseToolId} " +
+                        "process could not be verified dead, so the ACP adapter was not launched " +
+                        "beside it under the same account HOME.",
+                )
+            }
+        }
+        val runtimeId = "${member.toolId}:$accountId"
+        val existing = repository.latestMemberSession(member.id)
+        val existingSessionId =
+            existing
+                ?.takeIf { it.state == SESSION_ACTIVE && it.runtimeId == runtimeId }
+                ?.sessionId
+        val run =
+            RunEntity(
+                id = UUID.randomUUID().toString(),
+                roomId = roomId,
+                memberId = member.id,
+                state = RUN_SENDING,
+                startedAtMillis = clock(),
+                sessionId = existingSessionId,
+                runtimeId = runtimeId,
+                sendFingerprint = RoomFingerprints.turn(roomId, member.id, request.contextPacket),
+                kind = request.kind.name,
+                readOnly = request.readOnly,
+            )
+        repository.upsertRun(run)
+        return try {
+            val packetReport = SecretRedaction.redactWithReport(request.contextPacket)
+            if (packetReport.hasSecrets) {
+                audit(
+                    RoomAuditType.REDACTION_APPLIED,
+                    member,
+                    actorKind = "SYSTEM",
+                    redaction = packetReport,
+                    detail = "acp-packet",
+                )
+            }
+            audit(
+                RoomAuditType.TURN_DELIVERED,
+                member,
+                actorKind = "SYSTEM",
+                detail = "${request.kind.name} acp${if (request.readOnly) " read-only" else ""}",
+            )
+            val outcome =
+                RoomAcpTurnRunner(factory).runTurn(
+                    member = definition,
+                    accountId = accountId,
+                    workspaceGuestPath = workspacePath,
+                    existingSessionId = existingSessionId,
+                    prompt = packetReport.text,
+                    turnTimeoutMillis = turnTimeoutMillis,
+                    decidePermission = { permission ->
+                        decideAcpPermission(member, permission, request.readOnly)
+                    },
+                )
+            if (outcome.sessionCreated || outcome.sessionId != existingSessionId) {
+                repository.upsertMemberSession(
+                    MemberSessionEntity(
+                        id = UUID.randomUUID().toString(),
+                        memberId = member.id,
+                        runtimeId = runtimeId,
+                        sessionId = outcome.sessionId,
+                        generation = (existing?.generation ?: 0) + 1,
+                        state = SESSION_ACTIVE,
+                        updatedAtMillis = clock(),
+                    ),
+                )
+            }
+            val result: RoomTurnResult =
+                when {
+                    outcome.cancelled ->
+                        RoomTurnResult.Failure(
+                            "@${member.mentionSlug}'s ACP turn was cancelled by the tool.",
+                        )
+                    outcome.text.isBlank() ->
+                        RoomTurnResult.Failure(
+                            "@${member.mentionSlug} returned an empty ACP reply.",
+                        )
+                    else ->
+                        RoomTurnResult.Reply(
+                            text = outcome.text,
+                            inputTokens = outcome.inputTokens,
+                            outputTokens = outcome.outputTokens,
+                        )
+                }
+            repository.upsertRun(
+                run.copy(
+                    state = if (result is RoomTurnResult.Reply) RUN_COMPLETED else RUN_FAILED,
+                    finishedAtMillis = clock(),
+                    sessionId = outcome.sessionId,
+                    inputTokens = (result as? RoomTurnResult.Reply)?.inputTokens,
+                    outputTokens = (result as? RoomTurnResult.Reply)?.outputTokens,
+                ),
+            )
+            result
+        } catch (cancellation: CancellationException) {
+            runCatching {
+                repository.upsertRun(run.copy(state = RUN_INTERRUPTED, finishedAtMillis = clock()))
+            }
+            throw cancellation
+        } catch (error: Exception) {
+            repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
+            RoomTurnResult.Failure(
+                "@${member.mentionSlug} failed: ${error.message ?: error.javaClass.simpleName}",
+            )
+        }
+    }
+
+    /**
+     * One ACP permission request decided on the in-room card: approve once
+     * or reject, read-only and timeout reject, never remembered. The
+     * description arrived secret-redacted and is classified by the Phase 4
+     * policy exactly like a direct member's request.
+     */
+    private suspend fun decideAcpPermission(
+        member: RoomMember,
+        permission: RoomAcpPermissionRequest,
+        readOnly: Boolean,
+    ): Boolean {
+        val report = SecretRedaction.redactWithReport(permission.description)
+        val risk =
+            ApprovalPolicy.classify(
+                PermissionRequest(
+                    id = UUID.randomUUID().toString(),
+                    sessionId = member.id,
+                    permission = permission.kind,
+                    patterns = listOf(report.text),
+                    canAlwaysAllow = false,
+                ),
+            )
+        if (readOnly) {
+            recordApproval(member, report.text, DECISION_REJECTED_READ_ONLY, risk, "SYSTEM", report, "acp-permission")
+            return false
+        }
+        val item =
+            PendingRoomApproval(
+                id = UUID.randomUUID().toString(),
+                roomId = roomId,
+                memberId = member.id,
+                memberSlug = member.mentionSlug,
+                memberName = member.displayName,
+                kind = PendingRoomApproval.Kind.PERMISSION,
+                description = report.text,
+                riskClass = risk,
+                createdAtMillis = clock(),
+                timeoutMillis = approvalTimeoutMillis,
+            )
+        val decision = withTimeoutOrNull(approvalTimeoutMillis) { approvals.awaitDecision(item) }
+        val approved = decision == RoomApprovalDecision.ApproveOnce
+        recordApproval(
+            member,
+            report.text,
+            when {
+                approved -> DECISION_APPROVED_ONCE
+                decision == null -> DECISION_TIMEOUT_REJECTED
+                else -> DECISION_REJECTED
+            },
+            risk,
+            if (decision == null) "SYSTEM" else "USER",
+            report,
+            "acp-permission",
+        )
+        return approved
     }
 
     /**
@@ -263,7 +498,8 @@ class RuntimeRoomAgentGateway(
         if (LocalAgent.fromId(member.toolId) == null) {
             return RoomTurnResult.Failure(
                 "Member @${member.mentionSlug} uses unknown tool '${member.toolId}'; " +
-                    "official members run OpenCode, Codex, Antigravity, or Claude Code, " +
+                    "official members run OpenCode, Codex, Antigravity, Claude Code, " +
+                    "or an ACP member (acp:claude-code, acp:codex, acp:muse-code), " +
                     "and everything else is a manual experimental member.",
             )
         }
@@ -379,13 +615,28 @@ class RuntimeRoomAgentGateway(
     private suspend fun activateMemberAccount(
         member: RoomMember,
         target: RuntimeTarget,
-    ): Preparation<Unit> {
+    ): Preparation<Unit> =
+        when (val activated = activateMemberAccount(member) { target.disconnectAwait() }) {
+            is Preparation.Rejected -> activated
+            is Preparation.Ready -> Preparation.Ready(Unit)
+        }
+
+    /**
+     * The account activation itself, returning the resolved account id.
+     * [disconnectPrevious] must stop the base tool's running process and
+     * verify its death before a switch is recorded; it runs only when the
+     * owner's pick actually changes.
+     */
+    private suspend fun activateMemberAccount(
+        member: RoomMember,
+        disconnectPrevious: suspend () -> Unit,
+    ): Preparation<String> {
         // P0: resolving the member's account must never fall back to
         // whichever account happens to be active. A deleted profile, a
         // profile of another tool, or a malformed/manual configDirRef on an
         // official member fails the turn explicitly before connecting, so
         // no other account's sign-in or quota is ever consumed silently.
-        fun reject(reason: String): Preparation<Unit> =
+        fun reject(reason: String): Preparation<String> =
             Preparation.Rejected(
                 RoomTurnResult.Failure(
                     "Cannot run @${member.mentionSlug}: $reason. " +
@@ -432,7 +683,7 @@ class RuntimeRoomAgentGateway(
             // Stop the previous account's process and wait for it: an
             // async disconnect could let connect() reuse the old server
             // (and its HOME) for this member's turn.
-            val stopped = runCatching { target.disconnectAwait() }
+            val stopped = runCatching { disconnectPrevious() }
             if (stopped.isFailure) {
                 return reject("the previous ${member.toolId} account process could not be stopped")
             }
@@ -447,7 +698,7 @@ class RuntimeRoomAgentGateway(
                 detail = "account:$accountId",
             )
         }
-        return Preparation.Ready(Unit)
+        return Preparation.Ready(accountId)
     }
 
     /** The connected local target for [member]'s tool, or why it cannot reach it. */

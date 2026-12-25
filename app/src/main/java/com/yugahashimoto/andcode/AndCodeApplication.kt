@@ -108,6 +108,7 @@ import com.yugahashimoto.andcode.runtime.local.LocalRuntimeServiceController
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeTarget
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeUpdater
 import com.yugahashimoto.andcode.runtime.local.LocalTerminalSessionFactory
+import com.yugahashimoto.andcode.runtime.local.OfficialAcpLauncher
 import com.yugahashimoto.andcode.runtime.local.ProjectActionRunner
 import com.yugahashimoto.andcode.runtime.local.ProotTmpPruner
 import com.yugahashimoto.andcode.runtime.local.StaleAttachmentPruner
@@ -629,7 +630,7 @@ class AndCodeApplication : Application() {
                     ),
                 additionalTargets = listOf(claudeCodeTarget, antigravityTarget, codexTarget),
             )
-        createGroupRooms()
+        createGroupRooms(installer, runtimeDirectory)
         // Surface the installed/version state to the workspace picker without waiting for the
         // first chat to touch Antigravity.
         applicationScope.launch { antigravityTarget.connect() }
@@ -871,7 +872,10 @@ class AndCodeApplication : Application() {
         }
     }
 
-    private fun createGroupRooms() {
+    private fun createGroupRooms(
+        installer: LocalRuntimeInstaller,
+        runtimeDirectory: File,
+    ) {
         // Group rooms (Sōd Phase 5b): wired to this MANUAL registry only — the Koin
         // registry has no Claude and must never serve the room. The gateway resolves
         // the local OpenCode target itself and refuses remote substitution.
@@ -914,8 +918,17 @@ class AndCodeApplication : Application() {
                     }
                 },
                 runtimeWork = runtimeWork,
-                workspaceHostDir = File(File(filesDir, "runtime"), "workspace"),
+                workspaceHostDir = File(runtimeDirectory, "workspace"),
                 scope = applicationScope,
+                // Phase 13 ACP members: adapter + official CLI inside PRoot
+                // under the account's isolated HOME; explicit failure when
+                // either is absent, never a silent direct-door fallback.
+                acpTransportFactory =
+                    OfficialAcpLauncher(
+                        runtimeDirectory = runtimeDirectory,
+                        installedRuntimeProvider = installer::installedRuntime,
+                        githubToken = { settings.githubToken },
+                    ),
             )
         // A room turn left unfinished by a killed process is marked interrupted and
         // announced in its room; it is never re-sent automatically.
