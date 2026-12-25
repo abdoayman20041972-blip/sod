@@ -293,8 +293,7 @@ fun canConfirmMemberSetup(
     roomName: String,
     accountName: String,
     roomNameRequired: Boolean,
-): Boolean =
-    accountName.isNotBlank() && (!roomNameRequired || roomName.isNotBlank())
+): Boolean = accountName.isNotBlank() && (!roomNameRequired || roomName.isNotBlank())
 
 /**
  * The stored role text: the preset roles picked on the setup screen (in
