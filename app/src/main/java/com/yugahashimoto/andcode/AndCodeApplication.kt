@@ -878,7 +878,11 @@ class AndCodeApplication : Application() {
         roomRepository =
             RoomRepository(
                 Room.databaseBuilder(this, SodRoomDatabase::class.java, SodRoomDatabase.DATABASE_NAME)
-                    .addMigrations(SodRoomDatabase.MIGRATION_1_2, SodRoomDatabase.MIGRATION_2_3)
+                    .addMigrations(
+                        SodRoomDatabase.MIGRATION_1_2,
+                        SodRoomDatabase.MIGRATION_2_3,
+                        SodRoomDatabase.MIGRATION_3_4,
+                    )
                     .build()
                     .roomDao(),
                 // Phase 6 known-secret layer: values the app already holds in

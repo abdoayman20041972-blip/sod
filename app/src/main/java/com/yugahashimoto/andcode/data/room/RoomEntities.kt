@@ -73,6 +73,15 @@ data class MemberSessionEntity(
     val generation: Int = 1,
     val state: String,
     val updatedAtMillis: Long,
+    /**
+     * Phase 10 identity of the account this session was opened under.
+     * Null on pre-Phase-10 bindings, whose account cannot be proven; such
+     * a binding is never resumed, a fresh session replaces it instead.
+     */
+    val accountProfileId: String? = null,
+    val toolId: String? = null,
+    /** SHA-256 over member+account+tool+runtime+session (RoomFingerprints.session). */
+    val identityFingerprint: String? = null,
 )
 
 @Entity(
@@ -141,6 +150,13 @@ data class RunEntity(
     val kind: String? = null,
     /** True when the turn was read-only; a resume follow-up stays read-only. */
     val readOnly: Boolean = false,
+    /**
+     * Phase 10 identity the turn ran under. Null on pre-Phase-10 runs.
+     * A reply is only imported for the same member+account+tool, so an
+     * interrupted turn's session is never read under another account.
+     */
+    val accountProfileId: String? = null,
+    val toolId: String? = null,
 )
 
 @Entity(tableName = "approval_records")

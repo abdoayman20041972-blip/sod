@@ -169,31 +169,26 @@ class RoomEngineTest {
         }
 
     @Test
-    fun `circuit breaker stops after consecutive failures`() =
+    fun `circuit breaker is per member and others continue`() =
         runTest {
+            // Phase 10: three different members failing once each must not
+            // trip a shared breaker and stop the fourth member.
             val fake =
-                gateway(
-                    "a" to listOf(RoomTurnResult.Failure("boom @b")),
-                    "b" to listOf(RoomTurnResult.Failure("boom")),
-                )
-            // Failures do not hand off; use @الكل plus a third member to reach 3.
-            val fake3 =
                 gateway(
                     "a" to listOf(RoomTurnResult.Failure("x")),
                     "b" to listOf(RoomTurnResult.Failure("x")),
                     "c" to listOf(RoomTurnResult.Failure("x")),
-                    "d" to listOf(RoomTurnResult.Reply("never")),
+                    "d" to listOf(RoomTurnResult.Reply("still here")),
                 )
             val engine =
                 RoomEngine(
                     listOf(member("a"), member("b"), member("c"), member("d")),
                     policy = RoomPolicy(circuitBreakerFailures = 3),
-                    gateway = fake3,
+                    gateway = fake,
                 )
             val outcome = engine.submitUserMessage("@الكل go")
-            assertEquals(RoomStopReason.CIRCUIT_BREAKER, outcome.reason)
-            assertEquals(3, fake3.requests.size)
-            assertTrue(fake.requests.isEmpty())
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            assertEquals(4, fake.requests.size)
         }
 
     @Test

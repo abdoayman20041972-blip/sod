@@ -87,6 +87,39 @@ object RoomFingerprints {
         contextPacket: String,
     ): String = sha256("turn\n$roomId\n$memberId\n$contextPacket")
 
+    /**
+     * Phase 10 turn fingerprint bound to the full member identity: the same
+     * packet sent by two members of the same tool/model, or by one member
+     * after its account profile changed, is a different turn — never a
+     * duplicate of, or a resume of, the other account's turn.
+     */
+    fun turn(
+        roomId: String,
+        identity: MemberIdentity,
+        contextPacket: String,
+    ): String =
+        sha256(
+            "turn\n$roomId\n${identity.memberId}\n${identity.accountProfileId}\n" +
+                "${identity.toolId}\n$contextPacket",
+        )
+
+    /**
+     * Phase 10 session-binding fingerprint: which member, on which account
+     * profile, through which tool and runtime, owns [sessionId]. A binding
+     * whose fingerprint does not match the member's current identity is
+     * never resumed — a session opened under one account must not continue
+     * under another, even when the tool would still answer for its id.
+     */
+    fun session(
+        identity: MemberIdentity,
+        runtimeId: String,
+        sessionId: String,
+    ): String =
+        sha256(
+            "session\n${identity.memberId}\n${identity.accountProfileId}\n" +
+                "${identity.toolId}\n$runtimeId\n$sessionId",
+        )
+
     /** Fingerprint of an explicit dedup key (e.g. one interrupted run's resume). */
     fun key(dedupKey: String): String = sha256("key\n$dedupKey")
 

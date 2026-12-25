@@ -88,14 +88,27 @@ class RoomPhase5dTest {
                 updatedAtMs = 5_000L,
             )
 
-        val reported = RoomUsage.summarize("member-1", null, runs, snapshot, quotaCheckedAtMillis = 9_000L)
+        val reported =
+            RoomUsage.summarize(
+                "member-1", null, runs, snapshot,
+                quotaCheckedAtMillis = 9_000L,
+                accountProfileId = "acct-1",
+                toolId = "codex",
+                quotaAccountProfileId = "acct-1",
+            )
         assertEquals(40f, reported.quotaUsedPercent)
         assertEquals(99L, reported.quotaResetsAtEpochSeconds)
         // The snapshot's own time wins over the later check: no false freshness.
         assertEquals(5_000L, reported.quotaUpdatedAtMillis)
 
         val notReported =
-            RoomUsage.summarize("member-1", null, runs, null, quotaCheckedAtMillis = 9_000L)
+            RoomUsage.summarize(
+                "member-1", null, runs, null,
+                quotaCheckedAtMillis = 9_000L,
+                accountProfileId = "acct-1",
+                toolId = "codex",
+                quotaAccountProfileId = "acct-1",
+            )
         assertNull(notReported.quotaUsedPercent)
         assertEquals(9_000L, notReported.quotaUpdatedAtMillis)
 
