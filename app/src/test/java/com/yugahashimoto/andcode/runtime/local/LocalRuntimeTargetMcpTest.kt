@@ -97,7 +97,7 @@ class LocalRuntimeTargetMcpTest {
         assertTrue(error is IllegalArgumentException)
     }
 
-    private fun openCodeConfig() = File(runtimeDir, "environment/rootfs/root/.config/opencode/opencode.json")
+    private fun openCodeConfig() = File(runtimeDir, "environment/rootfs/root/agents/opencode/default/.config/opencode/opencode.json")
 
     private fun target(): LocalRuntimeTarget {
         runtimeDir.resolve("environment/rootfs/usr/local/bin/opencode").apply {

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import androidx.room.Room
 import androidx.startup.AppInitializer
 import com.yugahashimoto.andcode.core.api.GitHubApiClient
@@ -71,6 +72,8 @@ import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
+import com.yugahashimoto.andcode.runtime.local.AgentHomeMigration
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
 import com.yugahashimoto.andcode.runtime.local.AndroidClaudeMessages
 import com.yugahashimoto.andcode.runtime.local.AndroidCodexMessages
@@ -362,6 +365,30 @@ class AndCodeApplication : Application() {
         // The registry is read when a search runs, by which time it is set.
         messageSearch = MessageSearchRepository(targets = { runtimeRegistry.targets.value })
         val runtimeDirectory = File(filesDir, "runtime")
+        // Phase 8: restore the owner's manual per-tool account picks, then move
+        // any pre-phase-8 sign-in out of the shared /root home into each tool's
+        // isolated default-account home. Synchronous and before any agent
+        // process or provisioning touches those paths; idempotent after the
+        // first run. Partial isolation only (one Android UID) - see AgentPaths.
+        AgentAccountStore.init(File(filesDir, "agent-accounts.txt"))
+        // Migration failures are surfaced in the log, never swallowed: a
+        // failed entry keeps its legacy/backup copy for the next run.
+        runCatching {
+            val reports = mutableListOf<AgentHomeMigration.Report>()
+            val sharedRootfs = File(runtimeDirectory, "environment/rootfs")
+            if (sharedRootfs.isDirectory) reports += AgentHomeMigration.migrateSharedRootfs(sharedRootfs)
+            val antigravityRootfs = File(runtimeDirectory, "environment/antigravity-rootfs")
+            if (antigravityRootfs.isDirectory) reports += AgentHomeMigration.migrate(antigravityRootfs, "antigravity")
+            reports.filter { !it.isClean }.forEach { report ->
+                Log.e(
+                    "AgentHomeMigration",
+                    "home migration failed for ${report.toolId}: failed=${report.failed} " +
+                        "conflicts=${report.conflicts}; legacy copies kept for recovery",
+                )
+            }
+        }.onFailure { error ->
+            Log.e("AgentHomeMigration", "home migration crashed; legacy copies kept", error)
+        }
         val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
         val accessCoordinator = LocalRuntimeAccessCoordinator()
         val installer =

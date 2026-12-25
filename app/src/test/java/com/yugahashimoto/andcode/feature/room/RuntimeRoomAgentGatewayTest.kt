@@ -37,6 +37,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -53,12 +54,16 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
+@Suppress("LargeClass") // One gateway surface, fakes included; split by phase if it grows further.
 class RuntimeRoomAgentGatewayTest {
     private class FakeDao : RoomDao {
         val runs = mutableListOf<RunEntity>()
         val sessions = mutableListOf<MemberSessionEntity>()
         val approvals = mutableListOf<ApprovalRecordEntity>()
         val auditEvents = mutableListOf<RoomAuditEventEntity>()
+
+        /** Explicit profiles by id; a null value means the profile is deleted. */
+        val profiles = mutableMapOf<String, AccountProfileEntity?>()
 
         override fun observeRooms(): Flow<List<RoomEntity>> = flowOf(emptyList())
 
@@ -76,7 +81,20 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun members(roomId: String): List<MemberEntity> = emptyList()
 
-        override suspend fun accountProfile(profileId: String): AccountProfileEntity? = null
+        override suspend fun accountProfile(profileId: String): AccountProfileEntity? {
+            if (profiles.containsKey(profileId)) return profiles[profileId]
+            // Default: a valid isolated profile whose id encodes its tool,
+            // e.g. "acct-codex" -> home:codex:acct-codex.
+            val toolId = profileId.removePrefix("acct-")
+            return AccountProfileEntity(
+                id = profileId,
+                displayName = profileId,
+                toolId = toolId,
+                providerId = null,
+                configDirRef = "home:$toolId:$profileId",
+                sourceLabel = "test",
+            )
+        }
 
         override suspend fun updateLastSeenSeq(
             memberId: String,
@@ -282,7 +300,7 @@ class RuntimeRoomAgentGatewayTest {
         displayName = slug,
         mentionSlug = slug,
         role = "implementer",
-        accountProfileId = "acct-1",
+        accountProfileId = "acct-$toolId",
         toolId = toolId,
         providerId = providerId,
         modelId = modelId,
@@ -872,5 +890,91 @@ class RuntimeRoomAgentGatewayTest {
                 RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED,
                 dao.runs.single().state,
             )
+        }
+
+    @Test
+    fun `deleted or corrupt account profile fails explicitly and never runs the active account`() =
+        runTest {
+            val cases: List<Pair<String, AccountProfileEntity?>> =
+                listOf(
+                    // Deleted profile.
+                    "deleted" to null,
+                    // Profile of another tool.
+                    "other-tool" to
+                        AccountProfileEntity(
+                            id = "acct-opencode",
+                            displayName = "x",
+                            toolId = "codex",
+                            configDirRef = "home:codex:acct-opencode",
+                            sourceLabel = "test",
+                        ),
+                    // Manual ref on an official member.
+                    "manual-ref" to
+                        AccountProfileEntity(
+                            id = "acct-opencode",
+                            displayName = "x",
+                            toolId = "opencode",
+                            configDirRef = "manual",
+                            sourceLabel = "test",
+                        ),
+                    // Corrupt ref.
+                    "corrupt-ref" to
+                        AccountProfileEntity(
+                            id = "acct-opencode",
+                            displayName = "x",
+                            toolId = "opencode",
+                            configDirRef = "home:opencode:../escape",
+                            sourceLabel = "test",
+                        ),
+                    // Ref naming another profile's home.
+                    "other-home" to
+                        AccountProfileEntity(
+                            id = "acct-opencode",
+                            displayName = "x",
+                            toolId = "opencode",
+                            configDirRef = "home:opencode:someone-else",
+                            sourceLabel = "test",
+                        ),
+                )
+            for ((name, profile) in cases) {
+                val dao = FakeDao()
+                dao.profiles["acct-opencode"] = profile
+                val target = FakeTarget()
+                val result = gateway(target, dao).runTurn(request())
+                assertTrue("$name must fail explicitly", result is RoomTurnResult.Failure)
+                assertTrue(
+                    "$name must say no account was substituted",
+                    (result as RoomTurnResult.Failure).message.contains("No account was substituted"),
+                )
+                // Nothing was sent and no session opened on the active account.
+                assertTrue("$name sent a prompt", target.sentPrompts.isEmpty())
+                assertEquals("$name opened a session", 0, target.createdSessions)
+            }
+        }
+
+    @Test
+    fun `a malformed persisted pick recovers through the member explicit profile`() =
+        runTest {
+            AgentAccountStore.resetForTest()
+            try {
+                val dir = Files.createTempDirectory("sod-store").toFile()
+                val file = File(dir, "agent-accounts.txt")
+                file.writeText("opencode=../escape")
+                AgentAccountStore.init(file)
+                // The persisted pick alone fails explicitly...
+                assertTrue(runCatching { AgentAccountStore.activeAccount("opencode") }.isFailure)
+                // ...but the room is not bricked: the member's own valid
+                // profile is the fresh explicit pick that recovers it.
+                val target = FakeTarget()
+                target.onSend = { sessionId ->
+                    reply(sessionId, "a-1", "recovered [FINAL]")
+                    eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+                }
+                val result = gateway(target).runTurn(request())
+                assertEquals(RoomTurnResult.Reply("recovered [FINAL]"), result)
+                assertEquals("acct-opencode", AgentAccountStore.activeAccount("opencode"))
+            } finally {
+                AgentAccountStore.resetForTest()
+            }
         }
 }

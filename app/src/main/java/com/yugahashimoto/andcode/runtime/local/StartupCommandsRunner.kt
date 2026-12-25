@@ -176,6 +176,7 @@ class StartupCommandsRunner(
             prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
             // Startup commands never see the GitHub token, even after approval.
             githubToken = null,
+            toolId = "shell",
         )
 
     companion object {

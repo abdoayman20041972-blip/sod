@@ -19,6 +19,7 @@ data class AntigravityAuthStart(val process: Process, val url: String? = null)
  * opening the printed URL and pasting the code back. The process and its token store remain inside
  * the Debian rootfs; only the URL and the user-entered code cross the Android boundary.
  */
+@Suppress("TooManyFunctions") // Sign-in lifecycle plus the strict account-switch cancel.
 class AntigravityAuthCoordinator(
     private val runtimeDirectory: File,
     private val installedRuntimeProvider: () -> LocalRuntimeInstaller.InstalledRuntime?,
@@ -152,6 +153,22 @@ class AntigravityAuthCoordinator(
         current = null
     }
 
+    /**
+     * Strict form for account switching: the sign-in TUI runs under the
+     * previous account's HOME and could write its token after the
+     * switch, so it must be verified dead or this throws. The attempt
+     * stays current on failure so a retry can stop it.
+     */
+    @Synchronized
+    fun cancelAwait() {
+        val attempt = current
+        if (attempt != null) {
+            terminate(attempt.process)
+            if (current === attempt) current = null
+        }
+        if (mutableState.value !is State.SignedIn) mutableState.value = State.Idle
+    }
+
     @Synchronized
     private fun isCurrent(attempt: Attempt): Boolean = current === attempt
 
@@ -198,7 +215,7 @@ class AntigravityAuthCoordinator(
                 },
                 visibleDiagnostics(clean),
             )
-        terminate(attempt.process)
+        runCatching { terminate(attempt.process) }
     }
 
     @Synchronized
@@ -232,7 +249,7 @@ class AntigravityAuthCoordinator(
             }
             if (AntigravityAuthParser.isSignedIn(clean) || verifyModels()) {
                 releaseIfCurrent(attempt)
-                terminate(attempt.process)
+                runCatching { terminate(attempt.process) }
                 mutableState.value = State.SignedIn()
                 return
             }
@@ -423,13 +440,15 @@ class AntigravityAuthCoordinator(
      */
     private fun terminate(target: Process) {
         killProcessTree(target)
-        if (target.isAlive) target.waitFor(GRACEFUL_KILL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        // P0: an ignored wait timeout left a live previous-account
+        // process behind. Verify death and throw if it survives.
+        ensureProcessDead(target, "Antigravity sign-in")
     }
 
     /** Same as [terminate], but never blocks the caller - for call sites that may run on the UI thread. */
     private fun terminateAsync(target: Process) {
         if (!target.isAlive) return
-        scope.launch { terminate(target) }
+        scope.launch { runCatching { terminate(target) } }
     }
 
     private fun java.io.BufferedReader.forEachChunk(onChunk: (String) -> Unit) {
@@ -474,7 +493,8 @@ class AntigravityAuthCoordinator(
         const val NOT_LOGGED_IN = "not logged into Antigravity"
 
         /** Where the official CLI keeps its token inside the guest `$HOME`. */
-        const val GUEST_TOKEN_PATH = "root/.gemini/antigravity-cli/antigravity-oauth-token"
+        val GUEST_TOKEN_PATH: String
+            get() = AgentPaths.activeRelative("antigravity", ".gemini/antigravity-cli/antigravity-oauth-token")
     }
 }
 

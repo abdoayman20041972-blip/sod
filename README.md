@@ -390,9 +390,18 @@ before sending sensitive code through a manual member. Where a tool's own
 mode decides without asking (Antigravity accept-edits for write turns,
 Codex's own approval policy), no in-room card appears for that action; the
 card governs every permission request the tool actually raises, read-only
-turns reject all of them, and nothing is ever "always allowed". One sign-in
-slot per tool today (no per-account HOME isolation yet), so several members
-of the same tool share that tool's account with different models/roles.
+turns reject all of them, and nothing is ever "always allowed". Phase 8 adds
+per-account HOME isolation: every (tool, account) pair gets its own HOME
+under `/root/agents/<tool>/<account>`, pre-existing sign-ins are migrated
+into the default account home, new account profiles get their own home, and
+switching accounts of the same tool is a manual owner pick (recorded in the
+audit log, tool process restarted) — never an automatic rotation. API-key
+variables are stripped from member environments by default. Honest limit:
+isolation is partial, not a security boundary — every process runs under the
+app's single Android UID with PRoot's fake root, so a process that knows
+another account's path could still read it; credential homes are excluded
+from the file browser, sharing, and export, and touching one is an
+approval-gated sensitive path.
 Device verification of 5b/5c (a full file task approved inside the room,
 cross-tool handoff, manual import) is still outstanding.
 

@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.workspace
 
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import com.yugahashimoto.andcode.runtime.local.AgentPaths
 import java.io.File
 
 /**
@@ -115,6 +116,8 @@ object WorkspaceFolders {
         deviceStorage: DeviceStorage.Mounts = DeviceStorage.Mounts.None,
     ): File? {
         val normalized = normalize(path)
+        // Phase 8: credential homes are not browsable/selectable workspaces.
+        if (AgentPaths.isCredentialPath(normalized)) return null
         if (normalized == WORKSPACE_ROOT) return workspaceHostDir
         if (isInsideWorkspaceRoot(normalized)) {
             return containedIn(workspaceHostDir, normalized.removePrefix(WORKSPACE_ROOT).trim('/'))

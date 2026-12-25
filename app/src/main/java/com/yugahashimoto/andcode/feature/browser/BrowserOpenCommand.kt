@@ -4,6 +4,8 @@ import android.os.Process
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceFolders
 import com.yugahashimoto.andcode.runtime.LocalAgent
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
+import com.yugahashimoto.andcode.runtime.local.AgentPaths
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
@@ -12,12 +14,13 @@ internal const val BROWSER_COMMAND_FILE = ".and-code/browser-command.json"
 internal const val BROWSER_STATUS_FILE = ".and-code/browser-status.json"
 
 /**
- * Rootfs-relative path (`/root/.and-code/browser-devtools.txt` inside the guest) where the app
- * publishes its WebView devtools socket name for `andcode-browser-mcp.py`. Kept in the guest home
- * rather than the active project directory so it never dirties `git status` or travels with
- * project handoff transfers.
+ * Home-relative path where the app publishes its WebView devtools socket name
+ * for `andcode-browser-mcp.py`, which reads it from `$HOME`. Phase 8: each
+ * tool/account has its own HOME, so the name is published into every official
+ * tool's active account home (and the shell home) rather than one shared
+ * `/root`. Kept out of the project directory so it never dirties `git status`.
  */
-internal const val BROWSER_DEVTOOLS_FILE = "root/.and-code/browser-devtools.txt"
+internal const val BROWSER_DEVTOOLS_FILE = ".and-code/browser-devtools.txt"
 
 internal const val BROWSER_STATUS_AWAITING_USER = "awaiting_user"
 internal const val BROWSER_STATUS_USER = "user"
@@ -68,7 +71,7 @@ internal fun readBrowserStatus(file: File): String? =
  * to `untrusted_app`), so it cannot discover the socket by scanning; it can still connect to it once
  * it knows the name.
  *
- * Written into the guest rootfs home (`/root/.and-code/browser-devtools.txt`) instead of the active
+ * Written into each isolated agent home (`$HOME/.and-code/browser-devtools.txt`) instead of the active
  * project folder so it never shows up in `git status`, gets committed, or travels with project
  * handoff transfers. The socket is process-global, so one file per rootfs serves every workspace.
  * Rewritten only when it changes, as this runs on every poll.
@@ -77,12 +80,22 @@ internal fun publishDevtoolsSocketName(
     rootfsDir: File,
     pid: Int = Process.myPid(),
 ) {
-    runCatching {
-        val file = File(rootfsDir, BROWSER_DEVTOOLS_FILE)
-        val name = "webview_devtools_remote_$pid"
-        if (file.isFile && file.readText() == name) return
-        file.parentFile?.mkdirs()
-        file.writeText(name)
+    val name = "webview_devtools_remote_$pid"
+    (AgentPaths.OFFICIAL_TOOLS + "shell").forEach { toolId ->
+        runCatching {
+            val file =
+                File(
+                    rootfsDir,
+                    AgentPaths.relativeCredentialPath(
+                        toolId,
+                        AgentAccountStore.activeAccount(toolId),
+                        BROWSER_DEVTOOLS_FILE,
+                    ),
+                )
+            if (file.isFile && file.readText() == name) return@runCatching
+            file.parentFile?.mkdirs()
+            file.writeText(name)
+        }
     }
 }
 

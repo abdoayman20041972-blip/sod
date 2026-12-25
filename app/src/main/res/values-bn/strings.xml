@@ -1600,6 +1600,7 @@
     <string name="remove_chat_quote">উদ্ধৃতি সরান</string>
     <string name="picker_continue_caption">এজেন্ট বদলালেও এই চ্যাট খোলা থাকবে এবং কথোপকথনের প্রসঙ্গ নতুন এজেন্টে চলে যাবে।</string>
     <string name="chat_error_switch_agent">এজেন্ট বদল করুন</string>
+    <string name="analytics_row">বেনামী ব্যবহার বিশ্লেষণ ও ক্র্যাশ রিপোর্ট</string>
     <string name="scoped_folders_row">এজেন্টদের জন্য ডিভাইস ফোল্ডার</string>
     <string name="scoped_folders_title">ডিভাইস ফোল্ডার</string>
     <string name="scoped_folders_intro">ডিফল্টভাবে এজেন্টরা তাদের নিজের ওয়ার্কস্পেসের বাইরে এই ডিভাইসের কোনো ফাইল দেখতে পারে না। এখানে আলাদা ফোল্ডার যোগ করুন, প্রতিটি নতুন এজেন্ট সেশনে /mnt/&lt;name&gt;-এ সরাসরি পাওয়া যাবে। লেখার অনুমতি না দিলে ফোল্ডার শুধু পড়ার জন্য। পরিবর্তন নতুন সেশনে প্রযোজ্য; চলমান এজেন্টরা যা দিয়ে শুরু করেছিল তাই রাখে।</string>
@@ -1622,4 +1623,6 @@
     <string name="scoped_folders_all_files_needs_grant">এখানে চালু, কিন্তু Android এখনো সব-ফাইল অ্যাক্সেস দেয়নি, তাই অতিরিক্ত কিছু বাঁধা হয়নি।</string>
     <string name="scoped_folders_all_files_grant">সিস্টেম সেটিংসে অনুমতি দিন</string>
     <string name="scoped_folders_all_files_unavailable">এই বিল্ডে উপলব্ধ নয়: এটি সব-ফাইল অ্যাক্সেস ঘোষণা করে না। উপরের স্কোপড ফোল্ডারই ডিভাইস ফাইলের একমাত্র পথ।</string>
+    <string name="provider_auth_api_key">API কী</string>
+    <string name="provider_auth_no_key_needed">কী প্রয়োজন নেই</string>
 </resources>

@@ -113,7 +113,7 @@ class LocalTerminalLauncherTest {
         val environment = LocalTerminalLauncher.environment(runtime(), temporaryFolder.newFolder("proot-tmp"))
 
         assertEquals("xterm-256color", environment["TERM"])
-        assertEquals("/root", environment["HOME"])
+        assertEquals("/root/agents/shell/default", environment["HOME"])
         assertEquals("C.UTF-8", environment["LANG"])
         assertTrue(environment.containsKey("PROOT_TMP_DIR"))
     }

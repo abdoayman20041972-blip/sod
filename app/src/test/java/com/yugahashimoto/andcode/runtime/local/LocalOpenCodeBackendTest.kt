@@ -1487,7 +1487,7 @@ class LocalOpenCodeBackendTest {
                         providerCredentials = credentials,
                         customProviders = custom,
                     )
-                val configFile = File(installed.rootfs, "root/.config/opencode/opencode.json")
+                val configFile = File(installed.rootfs, "root/agents/opencode/default/.config/opencode/opencode.json")
 
                 fun acmeOptions() =
                     Json.parseToJsonElement(configFile.readText()).jsonObject["provider"]!!
@@ -1779,7 +1779,7 @@ class LocalOpenCodeBackendTest {
             val runtimeDir = temporaryFolder.newFolder("skills-runtime")
             val rootfs = File(runtimeDir, "environment/rootfs")
             val workspace = File(runtimeDir, "workspace")
-            File(rootfs, "root/.config/opencode/skills/code-review/SKILL.md").apply {
+            File(rootfs, "root/agents/opencode/default/.config/opencode/skills/code-review/SKILL.md").apply {
                 parentFile?.mkdirs()
                 writeText("---\nname: code-review\ndescription: Review diffs\n---\n")
             }
@@ -2591,7 +2591,7 @@ class LocalOpenCodeBackendTest {
                     }
                 }
 
-            val configFile = File(runtimeDir, "environment/rootfs/root/.config/opencode/opencode.json")
+            val configFile = File(runtimeDir, "environment/rootfs/root/agents/opencode/default/.config/opencode/opencode.json")
             configFile.parentFile?.mkdirs()
             configFile.writeText(
                 """

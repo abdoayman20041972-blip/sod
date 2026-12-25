@@ -1708,6 +1708,7 @@
     <string name="remove_chat_quote">Убрать цитату</string>
     <string name="picker_continue_caption">При смене агента этот чат остаётся открытым, а контекст беседы передаётся новому агенту.</string>
     <string name="chat_error_switch_agent">Сменить агента</string>
+    <string name="analytics_row">Анонимная аналитика использования и отчёты о сбоях</string>
     <string name="scoped_folders_row">Папки устройства для агентов</string>
     <string name="scoped_folders_title">Папки устройства</string>
     <string name="scoped_folders_intro">По умолчанию агенты не видят никаких файлов на этом устройстве вне своей рабочей области. Добавьте здесь отдельные папки, и каждая будет доступна новым сессиям агентов вживую в /mnt/&lt;name&gt;. Папки только для чтения, если вы не разрешите запись. Изменения действуют для новых сессий; работающие агенты сохраняют то, с чем начали.</string>
@@ -1730,4 +1731,6 @@
     <string name="scoped_folders_all_files_needs_grant">Включено здесь, но Android ещё не дал доступ ко всем файлам, поэтому ничего лишнего не привязано.</string>
     <string name="scoped_folders_all_files_grant">Выдать в системных настройках</string>
     <string name="scoped_folders_all_files_unavailable">Недоступно в этой сборке: она не заявляет доступ ко всем файлам. Ограниченные папки выше — единственный путь к файлам устройства.</string>
+    <string name="provider_auth_api_key">Ключ API</string>
+    <string name="provider_auth_no_key_needed">Ключ не нужен</string>
 </resources>

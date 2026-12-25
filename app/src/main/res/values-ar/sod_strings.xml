@@ -135,6 +135,8 @@
     <string name="sod_room_profile_name_hint">مثل: حسابي الأساسي</string>
     <string name="sod_room_profile_reuse_note">يمكن إعادة استخدام الملفات المحفوظة في أي غرفة. وتحرير الاسم أو وسم المصدر يحدّث الملف المشترك في كل مكان يُستخدم فيه. ولا يُحفظ أي توكن أو مفتاح في الملف أبداً.</string>
     <string name="sod_room_profile_not_isolated">غير معزول بعد: خانة الدخول الحالية</string>
+    <string name="sod_room_profile_isolated">بيت حساب معزول: لهذا الملف مجلد دخول خاص به. تبديل الحسابات يدوي فقط.</string>
+    <string name="sod_room_isolation_limit">حدّ صادق: العزل جزئي وليس حداً أمنياً. كل الأدوات تعمل بـUID واحد للتطبيق، فعملية تعرف مسار حساب آخر قد تستطيع قراءته. الوصول المتعمد يحتاج موافقتك.</string>
     <string name="sod_room_profile_manual_no_signin">لا تسجيل دخول داخل التطبيق</string>
     <string name="sod_room_profile_current_conflict">تحذير: %1$d ملف محفوظ آخر لهذه الأداة يشير إلى خانة الدخول الحالية نفسها، فهي نفس تسجيل الدخول ونفس الكوتا رغم اختلاف الأسماء. يمكنك المتابعة رغم ذلك.</string>
     <string name="sod_room_profile_shared_users">هذا الملف مستخدم أصلاً لدى %1$d عضو آخر؛ فهم يشاركون نفس الحساب والكوتا.</string>
@@ -186,6 +188,7 @@
     <string name="sod_room_audit_type_member_added">أُضيف عضو</string>
     <string name="sod_room_audit_type_member_updated">حُدّث عضو</string>
     <string name="sod_room_audit_type_member_deleted">حُذف عضو</string>
+    <string name="sod_room_audit_type_account_switched">بُدّل الحساب</string>
     <string name="sod_room_audit_type_message_submitted">أُرسلت رسالة</string>
     <string name="sod_room_audit_type_turn_delivered">سُلّم دور</string>
     <string name="sod_room_audit_type_run_stopped">أُوقف التشغيل</string>

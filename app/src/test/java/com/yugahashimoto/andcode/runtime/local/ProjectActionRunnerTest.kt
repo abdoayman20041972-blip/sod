@@ -59,7 +59,7 @@ class ProjectActionRunnerTest {
             assertEquals(listOf("/bin/sh", "-lc"), command.subList(command.size - 3, command.size - 1))
             assertEquals("cd -- '/workspace/Projects/my app' || exit 1\nnpm test", command.last())
             assertEquals("gh-token", environments.single()["GH_TOKEN"])
-            assertEquals("/root", environments.single()["HOME"])
+            assertEquals("/root/agents/shell/default", environments.single()["HOME"])
         }
 
     @Test

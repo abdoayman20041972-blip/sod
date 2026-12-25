@@ -48,7 +48,7 @@ class LocalRuntimeCommandRunner(
                         .redirectOutput(ProcessBuilder.Redirect.to(outputFile))
                         .apply {
                             environment().clear()
-                            environment().putAll(localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp))
+                            environment().putAll(localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp, toolId = "shell"))
                         }
                         .start()
                 val completed = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)

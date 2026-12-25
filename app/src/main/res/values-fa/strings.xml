@@ -1693,6 +1693,7 @@
     <string name="remove_chat_quote">حذف نقل‌قول</string>
     <string name="picker_continue_caption">با تغییر عامل، این گفتگو باز می‌ماند و زمینه آن به عامل جدید منتقل می‌شود.</string>
     <string name="chat_error_switch_agent">تغییر عامل</string>
+    <string name="analytics_row">تحلیل استفاده ناشناس و گزارش خرابی</string>
     <string name="scoped_folders_row">پوشه‌های دستگاه برای عامل‌ها</string>
     <string name="scoped_folders_title">پوشه‌های دستگاه</string>
     <string name="scoped_folders_intro">به‌طور پیش‌فرض عامل‌ها هیچ فایلی روی این دستگاه بیرون از فضای کاری خودشان را نمی‌بینند. پوشه‌های جداگانه را اینجا اضافه کنید تا هر یک برای نشست‌های تازه عامل در /mnt/&lt;name&gt; زنده در دسترس باشد. پوشه‌ها فقط‌خواندنی‌اند مگر نوشتن را اجازه دهید. تغییرات برای نشست‌های تازه اعمال می‌شود؛ عامل‌های در حال اجرا همان را نگه می‌دارند که با آن شروع کردند.</string>
@@ -1715,4 +1716,6 @@
     <string name="scoped_folders_all_files_needs_grant">اینجا روشن است، اما Android هنوز دسترسی همه فایل‌ها را نداده، پس چیز اضافه‌ای متصل نیست.</string>
     <string name="scoped_folders_all_files_grant">اعطا در تنظیمات سیستم</string>
     <string name="scoped_folders_all_files_unavailable">در این نسخه در دسترس نیست: دسترسی همه فایل‌ها را اعلام نمی‌کند. پوشه‌های محدود بالا تنها راه فایل‌های دستگاه‌اند.</string>
+    <string name="provider_auth_api_key">کلید API</string>
+    <string name="provider_auth_no_key_needed">کلیدی لازم نیست</string>
 </resources>

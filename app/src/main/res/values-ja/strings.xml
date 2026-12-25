@@ -1671,6 +1671,7 @@
     <string name="remove_chat_quote">引用を削除</string>
     <string name="picker_continue_caption">エージェントを切り替えても、このチャットと会話の文脈はそのまま引き継がれます。</string>
     <string name="chat_error_switch_agent">別のエージェントに切り替え</string>
+    <string name="analytics_row">匿名の利用分析とクラッシュレポート</string>
     <string name="scoped_folders_row">エージェント用のデバイスフォルダー</string>
     <string name="scoped_folders_title">デバイスフォルダー</string>
     <string name="scoped_folders_intro">既定では、エージェントは自分のワークスペース外のこのデバイスのファイルを一切見られません。ここに個別のフォルダーを追加すると、各フォルダーが新しいエージェントセッションに /mnt/&lt;name&gt; でライブに提供されます。書き込みを許可しない限り読み取り専用です。変更は新しいセッションに適用され、実行中のエージェントは開始時の状態を保ちます。</string>
@@ -1693,4 +1694,6 @@
     <string name="scoped_folders_all_files_needs_grant">ここではオンですが、Android がまだ全ファイルアクセスを許可していないため、追加では何もバインドされていません。</string>
     <string name="scoped_folders_all_files_grant">システム設定で許可</string>
     <string name="scoped_folders_all_files_unavailable">このビルドでは利用できません。全ファイルアクセスを宣言していません。上のスコープ付きフォルダーがデバイスファイルへの唯一の経路です。</string>
+    <string name="provider_auth_api_key">APIキー</string>
+    <string name="provider_auth_no_key_needed">キーは不要</string>
 </resources>

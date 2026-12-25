@@ -18,6 +18,8 @@ import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
+import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
+import com.yugahashimoto.andcode.runtime.local.AgentPaths
 import com.yugahashimoto.andcode.runtime.local.AntigravityPermissionMode
 import com.yugahashimoto.andcode.runtime.local.AntigravityTarget
 import com.yugahashimoto.andcode.runtime.local.ClaudeCodeTarget
@@ -50,9 +52,13 @@ import java.util.UUID
  * - The target must be the member tool's LOCAL runtime. A remote server is never
  *   substituted: the member's account and workspace live on this device.
  * - No token is ever read or held here. Provider auth stays inside each tool's own
- *   store, in the account's own sign-in. The room passes no API key; note the shared
- *   tool processes mean per-member environment stripping is not possible yet — that
- *   needs the isolated-HOME phase, and the UI must not claim otherwise.
+ *   store, in the account's own sign-in. The room passes no API key. Phase 8:
+ *   each member's account profile names an isolated HOME; before a turn the
+ *   gateway activates that account manually (the owner's pick, recorded in
+ *   the audit log) and restarts the tool process when the pick changed, so
+ *   the turn runs under that account's HOME with API keys stripped. Nothing
+ *   rotates automatically on quota or failure. Isolation is partial — one
+ *   Android UID — and the UI states that limit.
  * - A fixed-provider tool (Codex/Antigravity/Claude Code) only ever receives its own
  *   provider id, so the model the room shows is the model that runs; a mismatched
  *   provider is rejected before sending, never silently ignored by the tool.
@@ -361,29 +367,117 @@ class RuntimeRoomAgentGateway(
         return Preparation.Ready(member.copy(providerId = pick.first, modelId = pick.second))
     }
 
-    /** The connected local target for [member]'s tool, or why it cannot reach it. */
-    private suspend fun connectLocalTarget(member: RoomMember): Preparation<RuntimeTarget> {
-        val agent = LocalAgent.fromId(member.toolId)
-        val target =
-            agent?.let { localTargetFor(it) }
-                ?: return Preparation.Rejected(
-                    RoomTurnResult.Failure(
-                        "The local ${member.toolId} runtime is not available, so @${member.mentionSlug} cannot run. " +
-                            "A remote server is never substituted for the on-device account.",
-                    ),
-                )
-        ensureLocalRuntime()?.let { reason ->
-            return Preparation.Rejected(RoomTurnResult.Failure("Local runtime is not ready: $reason"))
-        }
-        target.connect().onFailure { error ->
-            return Preparation.Rejected(
+    /**
+     * Phase 8 manual account switch: activates the account home [member]'s
+     * profile names before the tool connects. The room is sequential
+     * (single writer), so switching the tool's active account between turns
+     * cannot race another member of the same tool. A changed pick restarts
+     * the tool process — a live process keeps the HOME it launched with.
+     * The switch is the owner's recorded pick, never an automatic rotation:
+     * quota exhaustion or failure never triggers it.
+     */
+    private suspend fun activateMemberAccount(
+        member: RoomMember,
+        target: RuntimeTarget,
+    ): Preparation<Unit> {
+        // P0: resolving the member's account must never fall back to
+        // whichever account happens to be active. A deleted profile, a
+        // profile of another tool, or a malformed/manual configDirRef on an
+        // official member fails the turn explicitly before connecting, so
+        // no other account's sign-in or quota is ever consumed silently.
+        fun reject(reason: String): Preparation<Unit> =
+            Preparation.Rejected(
                 RoomTurnResult.Failure(
-                    "Could not connect to the local ${member.toolId} runtime: " +
-                        (error.message ?: error.javaClass.simpleName),
+                    "Cannot run @${member.mentionSlug}: $reason. " +
+                        "No account was substituted; fix the member's account profile and retry.",
                 ),
             )
+        val profile = repository.accountProfile(member.accountProfileId)
+        // The ref must name this profile's own home (or the legacy shared
+        // "current" slot, which is the migrated default account). A ref
+        // pointing at another profile's home would run that account.
+        val accountId =
+            profile
+                ?.takeIf { it.id == member.accountProfileId && it.toolId == member.toolId }
+                ?.let { AgentPaths.accountIdOf(member.toolId, it.configDirRef) }
+                ?.takeIf { resolved ->
+                    val expected =
+                        if (profile.configDirRef == "current") {
+                            AgentPaths.DEFAULT_ACCOUNT
+                        } else if (profile.id == AgentPaths.sanitizeAccountId(profile.id)) {
+                            // Strict: an id that only matches after
+                            // sanitizing could collide with another
+                            // profile's home and run that account.
+                            profile.id
+                        } else {
+                            null
+                        }
+                    resolved == expected
+                }
+                ?: return reject(
+                    when {
+                        profile == null -> "its account profile no longer exists"
+                        profile.toolId != member.toolId -> "its account profile belongs to a different tool"
+                        else -> "its account profile names no isolated ${member.toolId} home of its own"
+                    },
+                )
+        // A malformed persisted pick throws in activeAccount; that must
+        // not brick the room. The member's own explicit profile is the
+        // fresh pick that recovers it: treat it as a switch, disconnect
+        // whatever may be running, and record this account explicitly.
+        val switching =
+            runCatching { AgentAccountStore.activeAccount(member.toolId) }
+                .getOrNull() != accountId
+        if (switching) {
+            // Stop the previous account's process and wait for it: an
+            // async disconnect could let connect() reuse the old server
+            // (and its HOME) for this member's turn.
+            val stopped = runCatching { target.disconnectAwait() }
+            if (stopped.isFailure) {
+                return reject("the previous ${member.toolId} account process could not be stopped")
+            }
+            val recorded = runCatching { AgentAccountStore.setActive(member.toolId, accountId) }
+            if (recorded.isFailure) {
+                return reject("the account switch could not be recorded")
+            }
+            audit(
+                RoomAuditType.ACCOUNT_SWITCHED,
+                member,
+                actorKind = "USER",
+                detail = "account:$accountId",
+            )
         }
-        return Preparation.Ready(target)
+        return Preparation.Ready(Unit)
+    }
+
+    /** The connected local target for [member]'s tool, or why it cannot reach it. */
+    private suspend fun connectLocalTarget(member: RoomMember): Preparation<RuntimeTarget> {
+        val target = LocalAgent.fromId(member.toolId)?.let { localTargetFor(it) }
+        val failure =
+            when {
+                target == null ->
+                    "The local ${member.toolId} runtime is not available, so @${member.mentionSlug} cannot run. " +
+                        "A remote server is never substituted for the on-device account."
+                else -> ensureLocalRuntime()?.let { reason -> "Local runtime is not ready: $reason" }
+            }
+        if (target == null || failure != null) {
+            return Preparation.Rejected(RoomTurnResult.Failure(failure.orEmpty()))
+        }
+        return when (val activated = activateMemberAccount(member, target)) {
+            is Preparation.Rejected -> activated
+            is Preparation.Ready ->
+                target.connect().fold(
+                    onSuccess = { Preparation.Ready(target) },
+                    onFailure = { error ->
+                        Preparation.Rejected(
+                            RoomTurnResult.Failure(
+                                "Could not connect to the local ${member.toolId} runtime: " +
+                                    (error.message ?: error.javaClass.simpleName),
+                            ),
+                        )
+                    },
+                )
+        }
     }
 
     /** Records the run, executes the prepared turn, and records how it settled. */

@@ -1687,6 +1687,7 @@
     <string name="remove_chat_quote">Remover citação</string>
     <string name="picker_continue_caption">Trocar de agente mantém esta conversa aberta e leva o contexto para o novo agente.</string>
     <string name="chat_error_switch_agent">Trocar de agente</string>
+    <string name="analytics_row">Análises de uso anônimas e relatórios de falha</string>
     <string name="scoped_folders_row">Pastas do dispositivo para agentes</string>
     <string name="scoped_folders_title">Pastas do dispositivo</string>
     <string name="scoped_folders_intro">Por padrão, os agentes não veem nenhum arquivo deste dispositivo fora do próprio espaço de trabalho. Adicione pastas individuais aqui e cada uma fica disponível ao vivo para novas sessões em /mnt/&lt;name&gt;. As pastas são somente leitura, salvo se você permitir escrita. As mudanças valem para sessões novas; agentes em execução mantêm o que tinham ao começar.</string>
@@ -1709,4 +1710,6 @@
     <string name="scoped_folders_all_files_needs_grant">Ativado aqui, mas o Android ainda não concedeu acesso a todos os arquivos, então nada extra está vinculado.</string>
     <string name="scoped_folders_all_files_grant">Conceder nas configurações do sistema</string>
     <string name="scoped_folders_all_files_unavailable">Indisponível nesta compilação: ela não declara acesso a todos os arquivos. As pastas com escopo acima são a única via para arquivos do dispositivo.</string>
+    <string name="provider_auth_api_key">Chave de API</string>
+    <string name="provider_auth_no_key_needed">Nenhuma chave necessária</string>
 </resources>

@@ -392,13 +392,14 @@ class RoomCoordinator(
     ): AccountProfileEntity? =
         when (val choice = setup.profileChoice) {
             is ProfileChoice.New -> {
+                val profileId = UUID.randomUUID().toString()
                 val profile =
                     AccountProfileEntity(
-                        id = UUID.randomUUID().toString(),
+                        id = profileId,
                         displayName = choice.displayName.trim(),
                         toolId = setup.toolId,
                         providerId = model.providerId,
-                        configDirRef = configDirRefFor(setup.toolId),
+                        configDirRef = configDirRefFor(setup.toolId, profileId),
                         sourceLabel = choice.sourceLabel.trim(),
                     )
                 repository.upsertAccountProfile(profile)
