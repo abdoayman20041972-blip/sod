@@ -38,13 +38,19 @@ object MentionParser {
         text: String,
         knownSlugs: Set<String>,
     ): ParseResult {
+        // Phase 10: slugs are unique case-insensitively in a room (setup and
+        // the engine both enforce it), so a mention typed in another case
+        // still routes to that one member — resolved to the member's own
+        // canonical slug, never to a different member of the same tool.
+        val canonicalByLowercase = knownSlugs.associateBy { it.lowercase() }
         val mentions = mutableListOf<ParsedMention>()
         val unknown = mutableListOf<String>()
         for (match in MENTION.findAll(text)) {
-            val slug = match.groupValues[1]
-            val isAll = slug == ALL_SLUG_AR || slug.equals(ALL_SLUG_EN, ignoreCase = true)
-            if (!isAll && slug !in knownSlugs) {
-                if (slug !in unknown) unknown += slug
+            val typed = match.groupValues[1]
+            val isAll = typed == ALL_SLUG_AR || typed.equals(ALL_SLUG_EN, ignoreCase = true)
+            val slug = if (isAll) typed else canonicalByLowercase[typed.lowercase()]
+            if (slug == null) {
+                if (typed !in unknown) unknown += typed
                 continue
             }
             val before = text.substring(0, match.range.first)

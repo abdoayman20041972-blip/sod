@@ -304,3 +304,39 @@ fun needsNewSession(
     newToolId: String,
     newProfileId: String,
 ): Boolean = oldToolId != newToolId || oldProfileId != newProfileId
+
+/**
+ * Phase 10 auto naming (owner clarification): the owner picks the provider
+ * at the top, then picks one of his named accounts of that provider (for
+ * example five OpenCode accounts he named الأول، الثاني، ...). The
+ * member's name IS its mention name, and every other name is derived
+ * automatically — no separate member-name field to keep in sync.
+ *
+ * The suggested mention slug for an account name: the name itself when it
+ * is a routable slug (Arabic account names are), spaces folded to '-',
+ * with a numeric suffix when another member already answers to it. Null
+ * when the account name cannot be a slug at all; the owner then types one.
+ */
+fun suggestedSlugForAccountName(
+    accountName: String,
+    takenSlugs: Collection<String>,
+): String? {
+    val candidate = accountName.trim().replace(Regex("\\s+"), "-")
+    if (!isValidMentionSlug(candidate)) return null
+    if (takenSlugs.none { it.equals(candidate, ignoreCase = true) }) return candidate
+    var suffix = 2
+    while (takenSlugs.any { it.equals("$candidate-$suffix", ignoreCase = true) }) suffix++
+    return "$candidate-$suffix"
+}
+
+/**
+ * [setup] with the auto-derived names applied: member name = mention slug,
+ * and a blank role falls back to the slug instead of blocking the wizard.
+ * The account profile choice is untouched — the account is always the one
+ * the owner explicitly picked, never rotated or substituted.
+ */
+fun withAutoNames(setup: MemberSetup): MemberSetup =
+    setup.copy(
+        memberName = setup.mentionSlug,
+        role = setup.role.ifBlank { setup.mentionSlug },
+    )

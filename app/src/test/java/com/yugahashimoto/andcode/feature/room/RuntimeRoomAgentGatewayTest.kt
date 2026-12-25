@@ -54,7 +54,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
-@Suppress("LargeClass") // One gateway surface, fakes included; split by phase if it grows further.
+@Suppress("LargeClass", "TooManyFunctions") // One gateway surface, fakes included; split by phase if it grows further.
 class RuntimeRoomAgentGatewayTest {
     private class FakeDao : RoomDao {
         val runs = mutableListOf<RunEntity>()
@@ -74,6 +74,8 @@ class RuntimeRoomAgentGatewayTest {
         override suspend fun upsertAccountProfile(profile: AccountProfileEntity) = Unit
 
         override fun observeAccountProfiles(): Flow<List<AccountProfileEntity>> = flowOf(emptyList())
+
+        override suspend fun accountProfiles(): List<AccountProfileEntity> = emptyList()
 
         override suspend fun upsertMember(member: MemberEntity) = Unit
 
@@ -647,6 +649,9 @@ class RuntimeRoomAgentGatewayTest {
                                 ),
                             ),
                     ),
+                accountProfileId = "acct-codex",
+                toolId = "codex",
+                quotaAccountProfileId = "acct-codex",
             )
         assertEquals(2, withQuota.turns)
         assertEquals(100L, withQuota.inputTokens)
@@ -784,7 +789,11 @@ class RuntimeRoomAgentGatewayTest {
             // distinct from null (unread), which disables import.
             assertEquals("", run.baselineMessageIds)
             assertEquals(
-                RoomFingerprints.turn("room-1", run.memberId, "do the task"),
+                RoomFingerprints.turn(
+                    "room-1",
+                    MemberIdentity(run.memberId, "acct-opencode", "opencode"),
+                    "do the task",
+                ),
                 run.sendFingerprint,
             )
             assertEquals(HandoffKind.DELEGATE.name, run.kind)
@@ -976,5 +985,91 @@ class RuntimeRoomAgentGatewayTest {
             } finally {
                 AgentAccountStore.resetForTest()
             }
+        }
+
+    @Test
+    fun `session from another account is never resumed under this account`() =
+        runTest {
+            // Phase 10: the stored binding belongs to a different account
+            // profile (and, in the second case, a pre-Phase-10 binding with
+            // no recorded identity). The tool would still answer for that
+            // session id, but resuming it would continue one account's
+            // session under another account.
+            val bindings =
+                listOf(
+                    MemberSessionEntity(
+                        id = "binding-other",
+                        memberId = "member-منفذ",
+                        runtimeId = "local-android",
+                        sessionId = "session-other-account",
+                        generation = 1,
+                        state = RuntimeRoomAgentGateway.SESSION_ACTIVE,
+                        updatedAtMillis = 1L,
+                        accountProfileId = "acct-other",
+                        toolId = "opencode",
+                        identityFingerprint =
+                            RoomFingerprints.session(
+                                MemberIdentity("member-منفذ", "acct-other", "opencode"),
+                                "local-android",
+                                "session-other-account",
+                            ),
+                    ),
+                    MemberSessionEntity(
+                        id = "binding-legacy",
+                        memberId = "member-منفذ",
+                        runtimeId = "local-android",
+                        sessionId = "session-legacy",
+                        generation = 1,
+                        state = RuntimeRoomAgentGateway.SESSION_ACTIVE,
+                        updatedAtMillis = 1L,
+                    ),
+                )
+            for (binding in bindings) {
+                val dao = FakeDao()
+                dao.sessions += binding
+                val target = FakeTarget()
+                target.onSend = { sessionId ->
+                    reply(sessionId, "a-1", "fresh [FINAL]")
+                    eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+                }
+                val result = gateway(target, dao).runTurn(request())
+                assertEquals(RoomTurnResult.Reply("fresh [FINAL]"), result)
+                // A fresh session was opened; the foreign one was not reused.
+                assertEquals(1, target.createdSessions)
+                assertEquals("session-1", dao.runs.single().sessionId)
+                assertEquals("acct-opencode", dao.runs.single().accountProfileId)
+                val stored = dao.sessions.maxByOrNull { it.generation }!!
+                assertEquals("acct-opencode", stored.accountProfileId)
+                assertEquals(
+                    RoomFingerprints.session(
+                        MemberIdentity("member-منفذ", "acct-opencode", "opencode"),
+                        target.id,
+                        "session-1",
+                    ),
+                    stored.identityFingerprint,
+                )
+            }
+        }
+
+    @Test
+    fun `interrupted reply is not imported under another account`() =
+        runTest {
+            val target = FakeTarget()
+            target.reply("session-1", "a-1", "done [FINAL]")
+            val run =
+                RunEntity(
+                    id = "run-1",
+                    roomId = "room-1",
+                    memberId = "member-منفذ",
+                    state = RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                    startedAtMillis = 1L,
+                    sessionId = "session-1",
+                    runtimeId = target.id,
+                    baselineMessageIds = "",
+                    accountProfileId = "acct-other",
+                    toolId = "opencode",
+                )
+            val imported = gateway(target).importCompletedReply(run, member())
+            assertEquals(null, imported)
         }
 }

@@ -52,9 +52,11 @@ class RoomEngine(
 
     init {
         val enabled = members.filter { it.enabled }
-        require(enabled.map { it.mentionSlug }.distinct().size == enabled.size) {
-            "mention slugs must be unique among enabled members"
-        }
+        // Phase 10: same tool/model across members is fine; identity is not
+        // shareable. Member ids and mention slugs (case-insensitively) must
+        // be unique, or @ routing and per-member state could cross members.
+        val problem = rosterProblem(enabled)
+        require(problem == null) { problem.orEmpty() }
         membersBySlug = enabled.associateBy { it.mentionSlug }
         membersById = enabled.associateBy { it.id }
     }
@@ -64,7 +66,9 @@ class RoomEngine(
     private var nextSeq = (messages.maxOfOrNull { it.seq } ?: 0L) + 1L
     private val lastSeenSeq = initialLastSeenSeq.toMutableMap()
     private var lastUserFingerprint: String? = null
-    private var consecutiveFailures = 0
+
+    /** Phase 10: consecutive failures per member id; one member's failures never trip another's breaker. */
+    private val consecutiveFailures = mutableMapOf<String, Int>()
     private var dailyDay = -1L
     private var dailyMemberTurns = 0
 
@@ -281,8 +285,13 @@ class RoomEngine(
     ): RoomRunOutcome? {
         return when (result) {
             null -> {
+                // Phase 10: a timeout is this member's failure, not the
+                // room's. Queued members of the same tool/model still run
+                // under their own accounts; the outcome still reports it.
                 append(RoomAuthorKind.SYSTEM, null, "@${item.member.mentionSlug} timed out.", item.depth)
-                outcome(RoomStopReason.TIMEOUT, state.turns, state.hops, "@${item.member.mentionSlug} timed out.")
+                if (state.limitReason == null) state.limitReason = RoomStopReason.TIMEOUT
+                recordMemberFailure(item, queue, state)
+                null
             }
             is RoomTurnResult.NeedsApproval -> {
                 // Member output never grants approval; the user decides outside
@@ -300,7 +309,10 @@ class RoomEngine(
                     "Waiting for your approval for @${item.member.mentionSlug}.",
                 )
             }
-            is RoomTurnResult.Failure -> handleFailure(item, result, state)
+            is RoomTurnResult.Failure -> {
+                handleFailure(item, result, queue, state)
+                null
+            }
             is RoomTurnResult.Reply -> {
                 handleReply(item, result, queue, state)
                 null
@@ -308,28 +320,47 @@ class RoomEngine(
         }
     }
 
-    /** Records a failed turn; returns the circuit-breaker outcome when it trips. */
+    /**
+     * Records a failed turn. Phase 10: the breaker is per member — when a
+     * member trips it (quota exhausted, signed out, tool broken), only that
+     * member's queued turns are dropped. Other members, including members
+     * of the same tool/model on other accounts, keep their queued turns;
+     * nothing rotates this member's work onto another account.
+     */
     private fun handleFailure(
         item: WorkItem,
         result: RoomTurnResult.Failure,
+        queue: ArrayDeque<WorkItem>,
         state: RunState,
-    ): RoomRunOutcome? {
-        consecutiveFailures++
+    ) {
         append(
             RoomAuthorKind.SYSTEM,
             null,
             "@${item.member.mentionSlug} failed: ${SecretRedaction.redact(result.message)}",
             item.depth,
         )
-        if (consecutiveFailures >= policy.circuitBreakerFailures) {
-            return outcome(
-                RoomStopReason.CIRCUIT_BREAKER,
-                state.turns,
-                state.hops,
-                "Stopped after $consecutiveFailures consecutive failures.",
+        recordMemberFailure(item, queue, state)
+    }
+
+    /** Counts one failure against [item]'s member only; trips only that member. */
+    private fun recordMemberFailure(
+        item: WorkItem,
+        queue: ArrayDeque<WorkItem>,
+        state: RunState,
+    ) {
+        val failures = (consecutiveFailures[item.member.id] ?: 0) + 1
+        consecutiveFailures[item.member.id] = failures
+        if (failures >= policy.circuitBreakerFailures) {
+            queue.removeAll { it.member.id == item.member.id }
+            if (state.limitReason == null) state.limitReason = RoomStopReason.CIRCUIT_BREAKER
+            append(
+                RoomAuthorKind.SYSTEM,
+                null,
+                "@${item.member.mentionSlug} stopped after $failures consecutive failures; " +
+                    "other members continue.",
+                item.depth,
             )
         }
-        return null
     }
 
     /** Records a reply and routes its mentions onward. */
@@ -339,7 +370,7 @@ class RoomEngine(
         queue: ArrayDeque<WorkItem>,
         state: RunState,
     ) {
-        consecutiveFailures = 0
+        consecutiveFailures[item.member.id] = 0
         val reply = append(RoomAuthorKind.MEMBER, item.member.id, result.text, item.depth)
         lastSeenSeq[item.member.id] = reply.seq
 

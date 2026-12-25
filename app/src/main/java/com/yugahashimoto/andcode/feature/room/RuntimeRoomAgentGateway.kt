@@ -19,7 +19,6 @@ import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
-import com.yugahashimoto.andcode.runtime.local.AgentPaths
 import com.yugahashimoto.andcode.runtime.local.AntigravityPermissionMode
 import com.yugahashimoto.andcode.runtime.local.AntigravityTarget
 import com.yugahashimoto.andcode.runtime.local.ClaudeCodeTarget
@@ -93,8 +92,18 @@ class RuntimeRoomAgentGateway(
     private val approvalTimeoutMillis: Long = RoomPolicy().approvalTimeoutMillis,
     private val pollIntervalMillis: Long = DEFAULT_POLL_INTERVAL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Phase 10 per-member/per-tool turn queue. Shared process-wide by
+     * default: one tool has one process and one active account, so turns
+     * of same-tool members (even in different rooms) must serialize here,
+     * or one member's account switch would kill another's live turn.
+     */
+    private val turnGate: MemberTurnGate = MemberTurnGate.shared,
 ) : RoomAgentGateway {
-    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult {
+    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult =
+        turnGate.withTurn(request.member.identity) { runTurnLocked(request) }
+
+    private suspend fun runTurnLocked(request: RoomTurnRequest): RoomTurnResult {
         // Phase 6 boundary: whatever a member (official or manual) returns is
         // secret-redacted here, before the engine stores it or hands it to the
         // next member - the engine/repository scrub again at rest.
@@ -133,9 +142,11 @@ class RuntimeRoomAgentGateway(
                 memberId = member.id,
                 state = RUN_RUNNING,
                 startedAtMillis = clock(),
-                sendFingerprint = RoomFingerprints.turn(roomId, member.id, request.contextPacket),
+                sendFingerprint = RoomFingerprints.turn(roomId, member.identity, request.contextPacket),
                 kind = request.kind.name,
                 readOnly = request.readOnly,
+                accountProfileId = member.accountProfileId,
+                toolId = member.toolId,
             )
         repository.upsertRun(run)
         val packetReport = SecretRedaction.redactWithReport(request.contextPacket)
@@ -555,27 +566,12 @@ class RuntimeRoomAgentGateway(
                 ),
             )
         val profile = repository.accountProfile(member.accountProfileId)
-        // The ref must name this profile's own home (or the legacy shared
-        // "current" slot, which is the migrated default account). A ref
-        // pointing at another profile's home would run that account.
+        // Phase 10: one resolver for "which account is this member" — the
+        // ref must name this profile's own home (or the legacy shared
+        // "current" slot, the migrated default account). A ref pointing
+        // at another profile's home would run that account, so it fails.
         val accountId =
-            profile
-                ?.takeIf { it.id == member.accountProfileId && it.toolId == member.toolId }
-                ?.let { AgentPaths.accountIdOf(member.toolId, it.configDirRef) }
-                ?.takeIf { resolved ->
-                    val expected =
-                        if (profile.configDirRef == "current") {
-                            AgentPaths.DEFAULT_ACCOUNT
-                        } else if (profile.id == AgentPaths.sanitizeAccountId(profile.id)) {
-                            // Strict: an id that only matches after
-                            // sanitizing could collide with another
-                            // profile's home and run that account.
-                            profile.id
-                        } else {
-                            null
-                        }
-                    resolved == expected
-                }
+            resolvedAccountId(profile, member)
                 ?: return reject(
                     when {
                         profile == null -> "its account profile no longer exists"
@@ -667,9 +663,11 @@ class RuntimeRoomAgentGateway(
                 sessionId = sessionId,
                 runtimeId = target.id,
                 baselineMessageIds = baselineIds?.joinToString("\n"),
-                sendFingerprint = RoomFingerprints.turn(roomId, member.id, request.contextPacket),
+                sendFingerprint = RoomFingerprints.turn(roomId, member.identity, request.contextPacket),
                 kind = request.kind.name,
                 readOnly = request.readOnly,
+                accountProfileId = member.accountProfileId,
+                toolId = member.toolId,
             )
         // Outbox first: a kill after this point leaves a recorded, unfinished run that
         // startup reconciliation marks interrupted instead of silently re-running it.
@@ -716,11 +714,27 @@ class RuntimeRoomAgentGateway(
      * anything else (no baseline recorded, session gone, reply still in
      * flight, manual member) returns null and the owner chooses a follow-up.
      * This reads the transcript only — it sends nothing.
+     *
+     * Reading the session switches the tool to this member's account, so it
+     * queues on the same gate as a turn: it must never switch the account
+     * under another member's live turn.
      */
     suspend fun importCompletedReply(
         run: RunEntity,
         member: RoomMember,
+    ): RoomTurnResult.Reply? = turnGate.withTurn(member.identity) { importCompletedReplyLocked(run, member) }
+
+    private suspend fun importCompletedReplyLocked(
+        run: RunEntity,
+        member: RoomMember,
     ): RoomTurnResult.Reply? {
+        // Phase 10: a run recorded under another member/account/tool is
+        // never read back under this member's account. Legacy runs without
+        // a recorded identity still require the same member id.
+        val foreignAccount =
+            run.accountProfileId != null && run.accountProfileId != member.accountProfileId
+        val foreignTool = run.toolId != null && run.toolId != member.toolId
+        if (run.memberId != member.id || foreignAccount || foreignTool) return null
         val sessionId = run.sessionId.takeUnless { isExperimentalTool(member.toolId) }
         val baselineIds =
             run.baselineMessageIds?.split("\n")?.filter { it.isNotEmpty() }?.toSet()
@@ -1305,12 +1319,25 @@ class RuntimeRoomAgentGateway(
      * A binding whose session no longer answers is replaced (generation + 1); the context
      * packet's delta carries continuity, and the replacement is visible in the binding.
      */
+    @Suppress("ComplexCondition") // Every identity field must match before a session resumes.
     private suspend fun resolveSession(
         target: RuntimeTarget,
         member: RoomMember,
     ): Preparation<SessionRef> {
         val existing = repository.latestMemberSession(member.id)
-        if (existing != null && existing.state == SESSION_ACTIVE && existing.runtimeId == target.id) {
+        // Phase 10: resume only a binding proven to belong to this exact
+        // identity (member + account profile + tool + runtime + session).
+        // A binding from another account, or a pre-Phase-10 binding with no
+        // recorded identity, is never resumed under this account — even if
+        // the tool would still answer for that session id.
+        val resumable =
+            existing != null &&
+                existing.state == SESSION_ACTIVE &&
+                existing.runtimeId == target.id &&
+                existing.accountProfileId == member.accountProfileId &&
+                existing.toolId == member.toolId &&
+                existing.identityFingerprint == RoomFingerprints.session(member.identity, target.id, existing.sessionId)
+        if (resumable && existing != null) {
             val alive =
                 runCatching { target.listMessages(existing.sessionId) }.isSuccess
             if (alive) return Preparation.Ready(SessionRef(existing.sessionId))
@@ -1338,6 +1365,10 @@ class RuntimeRoomAgentGateway(
                 generation = (existing?.generation ?: 0) + 1,
                 state = SESSION_ACTIVE,
                 updatedAtMillis = clock(),
+                accountProfileId = member.accountProfileId,
+                toolId = member.toolId,
+                identityFingerprint =
+                    RoomFingerprints.session(member.identity, target.id, created.id),
             ),
         )
         return Preparation.Ready(SessionRef(created.id))
