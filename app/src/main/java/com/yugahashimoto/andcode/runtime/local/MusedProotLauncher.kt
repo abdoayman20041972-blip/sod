@@ -72,7 +72,8 @@ class MusedProotLauncher(
         return try {
             val process =
                 ProcessBuilder(command)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    // Redirect.DISCARD is API 34; minSdk is 26, so discard via /dev/null.
+                    .redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
                     .apply {
                         environment().clear()
                         environment().putAll(
