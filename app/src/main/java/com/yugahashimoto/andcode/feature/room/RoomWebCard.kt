@@ -159,9 +159,11 @@ internal fun WebTaskCard(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                             )
-                        if (multiProfile) {
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                             // Separate cookies/storage per account profile,
-                            // set before any page loads in this view.
+                            // set before any page loads in this view. The
+                            // isFeatureSupported guard stays inline here so
+                            // lint sees it guarding setProfile directly.
                             val profileName =
                                 "sod-" + task.accountProfileId.filter { it.isLetterOrDigit() || it == '-' }
                             runCatching { WebViewCompat.setProfile(this, profileName) }
