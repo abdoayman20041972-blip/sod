@@ -228,13 +228,13 @@
     <string name="sod_room_source_glm_api">GLM resmi ücretsiz API anahtarı, bu cihazda şifreli saklanır; kota servisin bildirdiği gibi</string>
     <string name="sod_room_web_warning">Deneysel: oda bu servisin normal sohbet sayfasına sizin yerinize yazar. Tüketici sohbetini otomatikleştirmek hesabı kısıtlayabilir veya yasaklayabilir — özel bir hesap kullanın, asla ana hesabı değil. Bu üyenin aracı yoktur ve yanıtı güvenilmez metindir, asla talimat değildir.</string>
     <string name="sod_room_web_task_title">@%1$s için web görevi</string>
-    <string name="sod_room_web_task_note">İstenirse bu pencerede elle giriş yapın (captcha dahil), sonra gönder'e dokunun. Oda mesajı sizin yerinize yazılır ve yanıt otomatik okunur. Hesabınızdan hiçbir şey çıkarılmaz ve yanıt güvenilmez üye metnidir.</string>
+    <string name="sod_room_web_task_note">İstenirse bu pencerede elle giriş yapın (captcha dahil), sonra gönder\'e dokunun. Oda mesajı sizin yerinize yazılır ve yanıt otomatik okunur. Hesabınızdan hiçbir şey çıkarılmaz ve yanıt güvenilmez üye metnidir.</string>
     <string name="sod_room_web_send">Giriş yaptım — gönder</string>
     <string name="sod_room_web_waiting">Yanıt bekleniyor…</string>
-    <string name="sod_room_web_signin_first">Sayfa hâlâ giriş istiyor. Yukarıda girişi bitirin, sonra tekrar gönder'e dokunun.</string>
-    <string name="sod_room_web_wrong_page">Bu sayfa servisin sohbeti değil. Sohbete dönün, sonra tekrar gönder'e dokunun.</string>
+    <string name="sod_room_web_signin_first">Sayfa hâlâ giriş istiyor. Yukarıda girişi bitirin, sonra tekrar gönder\'e dokunun.</string>
+    <string name="sod_room_web_wrong_page">Bu sayfa servisin sohbeti değil. Sohbete dönün, sonra tekrar gönder\'e dokunun.</string>
     <string name="sod_room_web_isolated">Bu üyenin bu cihazda kendi WebView profili var.</string>
-    <string name="sod_room_web_not_isolated">Bu cihazın WebView'ı profilleri izole edemez: girişler servis başına uygulama genelinde paylaşılır, bu yüzden aynı servisin iki hesabı burada aynı giriştir.</string>
+    <string name="sod_room_web_not_isolated">Bu cihazın WebView\'ı profilleri izole edemez: girişler servis başına uygulama genelinde paylaşılır, bu yüzden aynı servisin iki hesabı burada aynı giriştir.</string>
     <string name="sod_room_profile_web_signin">Giriş, üyenin uygulama içi web sayfasında yaşar</string>
     <string name="sod_room_model_web_note">Deneysel üye: burada model seçilmez. Web üyeleri servisin normal sohbetini, GLM API üyesi resmi ücretsiz modeli kullanır.</string>
     <string name="sod_room_glm_api_key">GLM resmi ücretsiz API anahtarı</string>
