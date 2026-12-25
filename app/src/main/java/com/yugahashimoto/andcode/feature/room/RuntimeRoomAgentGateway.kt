@@ -303,7 +303,6 @@ class RuntimeRoomAgentGateway(
         }
     }
 
-
     /** Runs the approved external exchange and settles the run record. */
     private suspend fun exchangeExternal(
         request: RoomTurnRequest,

@@ -227,9 +227,8 @@ private fun externalSetupValid(
     existingProfile: Boolean,
 ): Boolean {
     val preset = ExternalPreset.fromToolId(toolId) ?: return true
-    if (existingProfile && endpoint.isBlank() && telegramApiId.isBlank() && telegramApiHash.isBlank()) {
-        return true
-    }
+    val allBlank = endpoint.isBlank() && telegramApiId.isBlank() && telegramApiHash.isBlank()
+    if (existingProfile && allBlank) return true
     if (ExternalBoundary.endpointError(preset, endpoint) != null) return false
     return preset != ExternalPreset.INSTINCT ||
         (telegramApiId.isNotBlank() && telegramApiHash.isNotBlank())

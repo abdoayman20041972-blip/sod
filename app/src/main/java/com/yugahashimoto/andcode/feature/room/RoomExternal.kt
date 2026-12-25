@@ -51,6 +51,7 @@ enum class ExternalPreset(val presetId: String) {
  * preferences; they are never logged, audited, or put in a packet, and
  * [toString] never prints them.
  */
+@Suppress("UseDataClass") // Generated toString/equals would expose the API hash; see toString below.
 class ExternalMemberConfig(
     val profileId: String,
     val preset: ExternalPreset,
@@ -82,7 +83,7 @@ fun interface ExternalConfigProvider {
  * the approve-once card and returns the human's decision, so agent text can
  * never approve itself.
  */
-class ExternalExchangeRequest(
+data class ExternalExchangeRequest(
     val member: RoomMember,
     val config: ExternalMemberConfig,
     val packet: String,
