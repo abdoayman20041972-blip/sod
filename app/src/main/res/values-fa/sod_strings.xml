@@ -217,4 +217,26 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_web_badge">وب آزمایشی</string>
+    <string name="sod_room_web_glm">GLM / Z.ai (وب، آزمایشی)</string>
+    <string name="sod_room_web_qwen">Qwen (وب، آزمایشی)</string>
+    <string name="sod_room_web_deepseek">DeepSeek (وب، آزمایشی)</string>
+    <string name="sod_room_web_kimi">Kimi (وب، آزمایشی)</string>
+    <string name="sod_room_web_claude">Claude رایگان (وب، آزمایشی)</string>
+    <string name="sod_room_glm_api">کلید API رایگان رسمی GLM (آزمایشی)</string>
+    <string name="sod_room_source_web">وب آزمایشی: حساب معمولی شما در صفحه‌ای داخل برنامه؛ سهمیه گزارش نمی‌شود</string>
+    <string name="sod_room_source_glm_api">کلید API رایگان رسمی GLM، رمزنگاری‌شده روی این دستگاه؛ سهمیه همان‌طور که سرویس گزارش می‌کند</string>
+    <string name="sod_room_web_warning">آزمایشی: اتاق به جای شما در صفحه چت معمولی این سرویس می‌نویسد. خودکارسازی چت مصرف‌کننده می‌تواند حساب را محدود یا مسدود کند — از حساب اختصاصی استفاده کنید، هرگز حساب اصلی نه. این عضو هیچ ابزاری ندارد و پاسخش متن غیرقابل اعتماد است، هرگز دستور نیست.</string>
+    <string name="sod_room_web_task_title">کار وب برای @%1$s</string>
+    <string name="sod_room_web_task_note">اگر خواسته شد در همین پنجره دستی وارد شوید (با کپچا)، سپس ارسال را بزنید. پیام اتاق به جای شما نوشته و پاسخ خودکار خوانده می‌شود. چیزی از حساب شما استخراج نمی‌شود و پاسخ متن غیرقابل اعتماد عضو است.</string>
+    <string name="sod_room_web_send">وارد شده‌ام — ارسال</string>
+    <string name="sod_room_web_waiting">در انتظار پاسخ…</string>
+    <string name="sod_room_web_signin_first">صفحه هنوز ورود می‌خواهد. ورود را بالا تمام کنید و دوباره ارسال را بزنید.</string>
+    <string name="sod_room_web_wrong_page">این صفحه چت سرویس نیست. به چت برگردید و دوباره ارسال را بزنید.</string>
+    <string name="sod_room_web_isolated">این عضو روی این دستگاه پروفایل WebView خودش را دارد.</string>
+    <string name="sod_room_web_not_isolated">WebView این دستگاه نمی‌تواند پروفایل‌ها را جدا کند: ورودها بر اساس سرویس در کل برنامه مشترک‌اند، پس دو حساب یک سرویس اینجا یک ورود هستند.</string>
+    <string name="sod_room_profile_web_signin">ورود در صفحه وب عضو داخل برنامه زندگی می‌کند</string>
+    <string name="sod_room_model_web_note">عضو آزمایشی: اینجا مدلی انتخاب نمی‌شود. اعضای وب از چت معمولی سرویس استفاده می‌کنند؛ عضو GLM API از مدل رایگان رسمی.</string>
+    <string name="sod_room_glm_api_key">کلید API رایگان رسمی GLM</string>
+    <string name="sod_room_glm_api_key_note">کلید رایگان خودتان از Z.ai. فقط رمزنگاری‌شده روی این دستگاه نگه داشته می‌شود، هرگز در اتاق یا لاگ‌ها نه. برای نگه داشتن کلید ذخیره‌شده هنگام ویرایش خالی بگذارید.</string>
 </resources>

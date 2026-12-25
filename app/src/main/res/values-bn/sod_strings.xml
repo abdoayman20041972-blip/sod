@@ -217,4 +217,26 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_web_badge">ওয়েব পরীক্ষামূলক</string>
+    <string name="sod_room_web_glm">GLM / Z.ai (ওয়েব, পরীক্ষামূলক)</string>
+    <string name="sod_room_web_qwen">Qwen (ওয়েব, পরীক্ষামূলক)</string>
+    <string name="sod_room_web_deepseek">DeepSeek (ওয়েব, পরীক্ষামূলক)</string>
+    <string name="sod_room_web_kimi">Kimi (ওয়েব, পরীক্ষামূলক)</string>
+    <string name="sod_room_web_claude">ফ্রি Claude (ওয়েব, পরীক্ষামূলক)</string>
+    <string name="sod_room_glm_api">GLM অফিসিয়াল ফ্রি API কী (পরীক্ষামূলক)</string>
+    <string name="sod_room_source_web">ওয়েব পরীক্ষামূলক: অ্যাপের ভিতরের পৃষ্ঠায় আপনার সাধারণ অ্যাকাউন্ট; কোটা জানানো হয় না</string>
+    <string name="sod_room_source_glm_api">GLM অফিসিয়াল ফ্রি API কী, এই ডিভাইসে এনক্রিপ্ট করে রাখা; কোটা সার্ভিস যেমন জানায়</string>
+    <string name="sod_room_web_warning">পরীক্ষামূলক: রুম এই সার্ভিসের সাধারণ চ্যাট পৃষ্ঠায় আপনার হয়ে লেখে। ভোক্তা চ্যাট অটোমেট করলে অ্যাকাউন্ট সীমাবদ্ধ বা নিষিদ্ধ হতে পারে — আলাদা অ্যাকাউন্ট ব্যবহার করুন, কখনো মূলটি নয়। এই সদস্যের কোনো টুল নেই এবং উত্তর অবিশ্বস্ত টেক্সট, কখনো নির্দেশ নয়।</string>
+    <string name="sod_room_web_task_title">@%1$s-এর ওয়েব কাজ</string>
+    <string name="sod_room_web_task_note">চাইলে এই উইন্ডোতে হাতে সাইন ইন করুন (captcha সহ), তারপর পাঠান চাপুন। রুমের বার্তা আপনার হয়ে লেখা হবে এবং উত্তর স্বয়ংক্রিয়ভাবে পড়া হবে। আপনার অ্যাকাউন্ট থেকে কিছু নেওয়া হয় না এবং উত্তর অবিশ্বস্ত সদস্য টেক্সট।</string>
+    <string name="sod_room_web_send">আমি সাইন ইন করেছি — পাঠান</string>
+    <string name="sod_room_web_waiting">উত্তরের অপেক্ষায়…</string>
+    <string name="sod_room_web_signin_first">পৃষ্ঠা এখনো সাইন ইন চাইছে। উপরে সাইন ইন শেষ করে আবার পাঠান চাপুন।</string>
+    <string name="sod_room_web_wrong_page">এটি সার্ভিসের চ্যাট পৃষ্ঠা নয়। চ্যাটে ফিরে আবার পাঠান চাপুন।</string>
+    <string name="sod_room_web_isolated">এই ডিভাইসে এই সদস্যের নিজস্ব WebView প্রোফাইল আছে।</string>
+    <string name="sod_room_web_not_isolated">এই ডিভাইসের WebView প্রোফাইল আলাদা করতে পারে না: সাইন ইন সার্ভিস অনুযায়ী অ্যাপজুড়ে ভাগ করা, তাই একই সার্ভিসের দুটি অ্যাকাউন্ট এখানে একই সাইন ইন।</string>
+    <string name="sod_room_profile_web_signin">সাইন ইন সদস্যের অ্যাপের ভিতরের ওয়েব পৃষ্ঠায় থাকে</string>
+    <string name="sod_room_model_web_note">পরীক্ষামূলক সদস্য: এখানে মডেল বাছা হয় না। ওয়েব সদস্যরা সার্ভিসের সাধারণ চ্যাট ব্যবহার করে; GLM API সদস্য অফিসিয়াল ফ্রি মডেল ব্যবহার করে।</string>
+    <string name="sod_room_glm_api_key">GLM অফিসিয়াল ফ্রি API কী</string>
+    <string name="sod_room_glm_api_key_note">Z.ai থেকে আপনার নিজের ফ্রি কী। শুধু এই ডিভাইসে এনক্রিপ্ট করে রাখা, কখনো রুমে বা লগে নয়। সংরক্ষিত কী রাখতে সম্পাদনায় খালি রাখুন।</string>
 </resources>

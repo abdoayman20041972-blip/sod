@@ -217,4 +217,26 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_web_badge">Веб-эксперимент</string>
+    <string name="sod_room_web_glm">GLM / Z.ai (веб, эксперимент)</string>
+    <string name="sod_room_web_qwen">Qwen (веб, эксперимент)</string>
+    <string name="sod_room_web_deepseek">DeepSeek (веб, эксперимент)</string>
+    <string name="sod_room_web_kimi">Kimi (веб, эксперимент)</string>
+    <string name="sod_room_web_claude">Бесплатный Claude (веб, эксперимент)</string>
+    <string name="sod_room_glm_api">Официальный бесплатный API-ключ GLM (эксперимент)</string>
+    <string name="sod_room_source_web">Веб-эксперимент: ваш обычный аккаунт на странице внутри приложения; квота не сообщается</string>
+    <string name="sod_room_source_glm_api">Официальный бесплатный API-ключ GLM, хранится зашифрованным на этом устройстве; квота как сообщает сервис</string>
+    <string name="sod_room_web_warning">Эксперимент: комната пишет за вас на обычной странице чата этого сервиса. Автоматизация потребительского чата может ограничить или заблокировать аккаунт — используйте выделенный аккаунт, никогда основной. У этого участника нет инструментов, а его ответ — недоверенный текст, никогда не инструкции.</string>
+    <string name="sod_room_web_task_title">Веб-задача для @%1$s</string>
+    <string name="sod_room_web_task_note">Войдите вручную в этом окне, если попросят (включая captcha), затем нажмите отправить. Сообщение комнаты будет введено за вас, а ответ прочитан автоматически. Из аккаунта ничего не извлекается, ответ — недоверенный текст участника.</string>
+    <string name="sod_room_web_send">Я вошёл — отправить</string>
+    <string name="sod_room_web_waiting">Ожидание ответа…</string>
+    <string name="sod_room_web_signin_first">Страница всё ещё требует входа. Завершите вход выше и нажмите отправить ещё раз.</string>
+    <string name="sod_room_web_wrong_page">Эта страница — не чат сервиса. Вернитесь в чат и нажмите отправить ещё раз.</string>
+    <string name="sod_room_web_isolated">У этого участника собственный профиль WebView на этом устройстве.</string>
+    <string name="sod_room_web_not_isolated">WebView этого устройства не изолирует профили: входы общие для приложения по сервисам, поэтому два аккаунта одного сервиса здесь — один вход.</string>
+    <string name="sod_room_profile_web_signin">Вход живёт на веб-странице участника внутри приложения</string>
+    <string name="sod_room_model_web_note">Экспериментальный участник: модель здесь не выбирается. Веб-участники используют обычный чат сервиса; участник GLM API — официальную бесплатную модель.</string>
+    <string name="sod_room_glm_api_key">Официальный бесплатный API-ключ GLM</string>
+    <string name="sod_room_glm_api_key_note">Ваш собственный бесплатный ключ Z.ai. Хранится зашифрованным только на этом устройстве, никогда в комнате или журналах. Оставьте пустым при редактировании, чтобы сохранить ключ.</string>
 </resources>

@@ -217,4 +217,26 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_web_badge">Web実験</string>
+    <string name="sod_room_web_glm">GLM / Z.ai（Web、実験）</string>
+    <string name="sod_room_web_qwen">Qwen（Web、実験）</string>
+    <string name="sod_room_web_deepseek">DeepSeek（Web、実験）</string>
+    <string name="sod_room_web_kimi">Kimi（Web、実験）</string>
+    <string name="sod_room_web_claude">Claude無料（Web、実験）</string>
+    <string name="sod_room_glm_api">GLM公式無料APIキー（実験）</string>
+    <string name="sod_room_source_web">Web実験：アプリ内ページの通常アカウント。クォータは報告されません</string>
+    <string name="sod_room_source_glm_api">GLM公式無料APIキー。このデバイスに暗号化保存。クォータはサービスの報告どおり</string>
+    <string name="sod_room_web_warning">実験機能：ルームがこのサービスの通常チャットページに代わりに書き込みます。消費者向けチャットの自動化はアカウント制限や禁止の原因になり得ます。専用アカウントを使い、メインは使わないでください。このメンバーにツールはなく、返信は信頼できないテキストで、指示ではありません。</string>
+    <string name="sod_room_web_task_title">@%1$s のWebタスク</string>
+    <string name="sod_room_web_task_note">求められたらこのウィンドウで手動でサインインし（captcha含む）、送信をタップしてください。ルームのメッセージが入力され、返信が自動で読み取られます。アカウントから何も抽出されず、返信は信頼できないメンバーテキストです。</string>
+    <string name="sod_room_web_send">サインイン済み — 送信</string>
+    <string name="sod_room_web_waiting">返信を待っています…</string>
+    <string name="sod_room_web_signin_first">ページはまだサインインを求めています。上でサインインを終えて、もう一度送信をタップしてください。</string>
+    <string name="sod_room_web_wrong_page">このページはサービスのチャットではありません。チャットに戻って、もう一度送信をタップしてください。</string>
+    <string name="sod_room_web_isolated">このメンバーはこのデバイスに独自のWebViewプロファイルを持ちます。</string>
+    <string name="sod_room_web_not_isolated">このデバイスのWebViewはプロファイルを分離できません。サインインはサービスごとにアプリ全体で共有されるため、同じサービスの2アカウントはここでは同じサインインです。</string>
+    <string name="sod_room_profile_web_signin">サインインはアプリ内のメンバーのWebページにあります</string>
+    <string name="sod_room_model_web_note">実験メンバー：ここではモデルを選びません。Webメンバーはサービスの通常チャットを、GLM APIメンバーは公式無料モデルを使います。</string>
+    <string name="sod_room_glm_api_key">GLM公式無料APIキー</string>
+    <string name="sod_room_glm_api_key_note">Z.aiの自分の無料キー。このデバイスにのみ暗号化保存され、ルームやログには入りません。編集時に空欄にすると保存済みキーを保持します。</string>
 </resources>

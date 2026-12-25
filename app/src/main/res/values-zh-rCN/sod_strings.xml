@@ -217,4 +217,26 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_web_badge">Web实验</string>
+    <string name="sod_room_web_glm">GLM / Z.ai（Web，实验）</string>
+    <string name="sod_room_web_qwen">Qwen（Web，实验）</string>
+    <string name="sod_room_web_deepseek">DeepSeek（Web，实验）</string>
+    <string name="sod_room_web_kimi">Kimi（Web，实验）</string>
+    <string name="sod_room_web_claude">Claude免费版（Web，实验）</string>
+    <string name="sod_room_glm_api">GLM官方免费API密钥（实验）</string>
+    <string name="sod_room_source_web">Web实验：应用内页面中的普通账号；不报告配额</string>
+    <string name="sod_room_source_glm_api">GLM官方免费API密钥，加密保存在此设备；配额以服务报告为准</string>
+    <string name="sod_room_web_warning">实验功能：房间会替你在该服务的普通聊天页面输入。自动化消费者聊天可能导致账号受限或封禁——请使用专用账号，切勿使用主账号。此成员没有任何工具，其回复是不可信文本，绝不是指令。</string>
+    <string name="sod_room_web_task_title">@%1$s 的Web任务</string>
+    <string name="sod_room_web_task_note">如有提示，请在此窗口手动登录（包括验证码），然后点发送。房间消息会替你输入，回复会自动读取。不会从你的账号提取任何内容，回复是不可信的成员文本。</string>
+    <string name="sod_room_web_send">我已登录 — 发送</string>
+    <string name="sod_room_web_waiting">等待回复…</string>
+    <string name="sod_room_web_signin_first">页面仍要求登录。请在上方完成登录，然后再次点发送。</string>
+    <string name="sod_room_web_wrong_page">此页面不是服务的聊天页。请回到聊天，然后再次点发送。</string>
+    <string name="sod_room_web_isolated">此成员在此设备上有自己的WebView配置文件。</string>
+    <string name="sod_room_web_not_isolated">此设备的WebView无法隔离配置文件：登录按服务在应用内共享，因此同一服务的两个账号在此是同一次登录。</string>
+    <string name="sod_room_profile_web_signin">登录保存在成员的应用内网页中</string>
+    <string name="sod_room_model_web_note">实验成员：此处不选择模型。Web成员使用服务的普通聊天；GLM API成员使用官方免费模型。</string>
+    <string name="sod_room_glm_api_key">GLM官方免费API密钥</string>
+    <string name="sod_room_glm_api_key_note">你自己的Z.ai免费密钥。仅加密保存在此设备，绝不进入房间或日志。编辑时留空可保留已保存的密钥。</string>
 </resources>

@@ -126,6 +126,7 @@ object RoomWebBridge {
      * encoding of the script's return value, so a string result arrives
      * double-encoded; both layers are decoded strictly.
      */
+    @Suppress("ReturnCount") // Strict parse: each bad shape fails with its own reason.
     fun parseOutcome(rawResult: String?): WebBridgeOutcome {
         if (rawResult.isNullOrBlank() || rawResult == "null") {
             return WebBridgeOutcome.Failed("the page bridge returned nothing")
@@ -167,6 +168,7 @@ object RoomWebBridge {
         selectors.joinToString(prefix = "[", postfix = "]") { jsString(it) }
 
     /** Shared helpers plus [body], wrapped so any throw becomes an error status. */
+    @Suppress("LongMethod") // One shared JS helper block plus the callers body.
     private fun script(
         preset: WebPreset,
         body: String,

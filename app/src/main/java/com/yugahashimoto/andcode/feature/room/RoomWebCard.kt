@@ -273,6 +273,7 @@ internal fun WebTaskCard(
  * back to the owner; after sending it is a loud failure. The bridge only
  * ever runs on the service's own hosts.
  */
+@Suppress("ReturnCount", "LongMethod") // Each bridge outcome decides or hands back, loudly.
 private suspend fun runBridge(
     view: WebView,
     preset: WebPreset,
