@@ -73,9 +73,10 @@ internal fun WebTaskCard(
     var statusText by remember(task.id) { mutableStateOf<String?>(null) }
     var webView by remember(task.id) { mutableStateOf<WebView?>(null) }
     val scope = rememberCoroutineScope()
-    val multiProfile = remember {
-        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-    }
+    val multiProfile =
+        remember {
+            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        }
     val signInFirst = stringResource(R.string.sod_room_web_signin_first)
     val wrongPage = stringResource(R.string.sod_room_web_wrong_page)
 

@@ -70,13 +70,11 @@ object GlmApiProtocol {
      * for the caller, never an empty reply.
      */
     fun replyText(responseBody: String): String? {
-        val root =
-            runCatching { json.parseToJsonElement(responseBody).jsonObject }.getOrNull()
-                ?: return null
-        val choices = root["choices"] as? JsonArray ?: return null
-        val first = choices.firstOrNull() as? JsonObject ?: return null
-        val message = first["message"] as? JsonObject ?: return null
-        val content = (message["content"] as? JsonPrimitive)?.contentOrNull
+        val root = runCatching { json.parseToJsonElement(responseBody).jsonObject }.getOrNull()
+        val choices = root?.get("choices") as? JsonArray
+        val first = choices?.firstOrNull() as? JsonObject
+        val message = first?.get("message") as? JsonObject
+        val content = (message?.get("content") as? JsonPrimitive)?.contentOrNull
         return content?.trim()?.takeIf { it.isNotEmpty() }
     }
 
@@ -165,8 +163,7 @@ class GlmApiClient(
 class GlmApiKeyStore(context: Context) {
     private val preferences = EncryptedPreferences.open(context, PREFS_NAME)
 
-    fun keyFor(profileId: String): String? =
-        preferences.getString(profileId, null)?.takeIf { it.isNotBlank() }
+    fun keyFor(profileId: String): String? = preferences.getString(profileId, null)?.takeIf { it.isNotBlank() }
 
     fun save(
         profileId: String,

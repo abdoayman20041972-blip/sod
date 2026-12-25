@@ -164,8 +164,7 @@ object RoomWebBridge {
         Json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(value))
             .replace("</", "<\\/")
 
-    private fun selectorArray(selectors: List<String>): String =
-        selectors.joinToString(prefix = "[", postfix = "]") { jsString(it) }
+    private fun selectorArray(selectors: List<String>): String = selectors.joinToString(prefix = "[", postfix = "]") { jsString(it) }
 
     /** Shared helpers plus [body], wrapped so any throw becomes an error status. */
     @Suppress("LongMethod") // One shared JS helper block plus the callers body.
