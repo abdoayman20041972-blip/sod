@@ -196,6 +196,9 @@
     <string name="sod_room_audit_type_manual_copied">نُسخت حزمة يدوية</string>
     <string name="sod_room_audit_type_manual_imported">استُورد رد يدوي</string>
     <string name="sod_room_audit_type_manual_cancelled">أُلغيت مهمة يدوية</string>
+    <string name="sod_room_audit_type_web_imported">استُورد رد الويب</string>
+    <string name="sod_room_audit_type_web_failed">فشلت مهمة الويب</string>
+    <string name="sod_room_audit_type_web_cancelled">أُلغيت مهمة الويب</string>
     <string name="sod_room_audit_type_redaction_applied">نُقّيت أسرار</string>
     <string name="sod_room_audit_type_audit_exported">صُدّر التدقيق</string>
     <string name="sod_room_new_messages">%1$d رسالة جديدة</string>

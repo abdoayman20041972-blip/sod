@@ -463,6 +463,9 @@ private fun auditTypeLabel(type: RoomAuditType): Int =
         RoomAuditType.MANUAL_COPIED -> R.string.sod_room_audit_type_manual_copied
         RoomAuditType.MANUAL_IMPORTED -> R.string.sod_room_audit_type_manual_imported
         RoomAuditType.MANUAL_CANCELLED -> R.string.sod_room_audit_type_manual_cancelled
+        RoomAuditType.WEB_IMPORTED -> R.string.sod_room_audit_type_web_imported
+        RoomAuditType.WEB_FAILED -> R.string.sod_room_audit_type_web_failed
+        RoomAuditType.WEB_CANCELLED -> R.string.sod_room_audit_type_web_cancelled
         RoomAuditType.REDACTION_APPLIED -> R.string.sod_room_audit_type_redaction_applied
         RoomAuditType.AUDIT_EXPORTED -> R.string.sod_room_audit_type_audit_exported
     }
