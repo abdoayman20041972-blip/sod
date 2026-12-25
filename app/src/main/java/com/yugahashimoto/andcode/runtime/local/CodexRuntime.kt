@@ -815,7 +815,10 @@ class CodexRuntime(
     private suspend fun ensureServerProcess(): ServerProcess =
         serverLock.withLock {
             val existing = server
-            if (existing != null && existing.process.isAlive) return existing
+            if (existing != null && existing.process.isAlive && existing.readerJob.isActive) return existing
+            // A survivor whose reader ended must be verified dead by the
+            // strict stop before a replacement launches beside it.
+            if (existing != null) stopServerLocked()
 
             val runtime = installedRuntimeProvider() ?: error(messages.runtimeMissing)
             require(CodexInstaller.isInstalledIn(runtime.rootfs)) { messages.notInstalled }
@@ -876,9 +879,17 @@ class CodexRuntime(
         // takes, needed because turn/start itself already returned before the actual work streamed
         // in via later notifications.
         settleServerGone(error)
-        scope.launch {
-            serverLock.withLock {
-                if (server?.process === process) server = null
+        // Reader EOF is not proof the process died: verify death, and
+        // only forget the server once it is dead. A survivor stays
+        // registered so the strict stop (account switch, or the next
+        // ensureServerProcess) retries instead of launching a new
+        // account's server beside it.
+        scope.launch(Dispatchers.IO) {
+            runCatching { ensureProcessDead(process, "Codex") }
+            if (!process.isAlive) {
+                serverLock.withLock {
+                    if (server?.process === process && !process.isAlive) server = null
+                }
             }
         }
     }

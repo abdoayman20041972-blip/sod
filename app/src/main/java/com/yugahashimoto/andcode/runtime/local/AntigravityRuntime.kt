@@ -621,7 +621,7 @@ class AntigravityRuntime(
      */
     fun abortAllAwait() {
         val failures = mutableListOf<Throwable>()
-        runCatching { acpBridge.close() }.onFailure { failures += it }
+        runCatching { acpBridge.closeStrict() }.onFailure { failures += it }
         processes.entries.toList().forEach { (sessionId, process) ->
             abortTracker.markIntentional(sessionId)
             runCatching { terminate(process) }

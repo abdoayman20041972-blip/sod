@@ -448,9 +448,13 @@ class ClaudeCodeRuntime(
     /** Stops the process backing [sessionId]; the next send resumes the same Claude conversation. */
     @Synchronized
     fun stop(sessionId: String) {
-        unregisterSession(sessionId)?.let { session ->
+        // Verified death before forgetting: a survivor stays registered
+        // for a retry (and for stopAllAwait at account switch) instead
+        // of being forgotten alive under the previous account's HOME.
+        sessions[sessionId]?.let { session ->
             session.readerJob.cancel()
-            if (session.process.isAlive) session.process.destroyForcibly()
+            ensureProcessDead(session.process, "Claude Code")
+            unregisterSession(sessionId, onlyProcess = session.process)
         }
         messageStore.flush()
     }
@@ -576,6 +580,7 @@ class ClaudeCodeRuntime(
         // a change to any of them means the process has to be replaced rather than reused.
         if (existing != null &&
             existing.process.isAlive &&
+            existing.readerJob.isActive &&
             existing.permissionMode == permissionMode &&
             existing.directory == directory &&
             existing.model == model &&
@@ -642,7 +647,13 @@ class ClaudeCodeRuntime(
                     }.exceptionOrNull()
                         .takeUnless { it is CancellationException }
                 messageStore.flush()
-                unregisterSession(sessionId, onlyProcess = process)
+                // Reader EOF is not proof the process died: verify
+                // death, and only unregister once it is dead. A survivor
+                // stays registered so stopAllAwait (account switch)
+                // retries instead of forgetting it alive under the
+                // previous account's HOME.
+                runCatching { ensureProcessDead(process, "Claude Code") }
+                if (!process.isAlive) unregisterSession(sessionId, onlyProcess = process)
                 // stop() cancels this job; the abort path owns the state transitions, and an idle
                 // emitted here would announce the killed run as completed.
                 if (!isActive) return@launch

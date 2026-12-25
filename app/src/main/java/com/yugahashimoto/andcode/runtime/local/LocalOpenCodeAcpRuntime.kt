@@ -376,15 +376,26 @@ class LocalOpenCodeAcpRuntime(
         ended: ActiveAcpProcess,
         cause: Throwable? = null,
     ) {
+        // Reader EOF is not proof the process died: destroy it, and only
+        // forget the handle once death is verified. A survivor stays
+        // registered so the strict stop (account switch, or the next
+        // ensureClient) retries instead of launching a new account's
+        // process beside it.
         synchronized(processStateLock) {
             if (activeProcess !== ended) return
-            attachedSessions.clear()
-            lastExitAtMillis = nowMillis()
-            restartCount++
-            activeProcess = null
         }
         runCatching { if (cause != null) ended.client.close(cause) else ended.client.close() }
         runCatching { ended.handle.destroy() }
+        if (!ended.handle.isAlive) {
+            synchronized(processStateLock) {
+                if (activeProcess === ended) {
+                    attachedSessions.clear()
+                    lastExitAtMillis = nowMillis()
+                    restartCount++
+                    activeProcess = null
+                }
+            }
+        }
         val inFlight = activeTurns.entries.toList()
         inFlight.forEach { (sessionId, turn) ->
             if (activeTurns.remove(sessionId, turn)) {
