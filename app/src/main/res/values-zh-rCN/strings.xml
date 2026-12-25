@@ -1651,6 +1651,7 @@
     <string name="remove_chat_quote">移除引用</string>
     <string name="picker_continue_caption">切换智能体后，当前对话会保持打开，并将上下文交给新的智能体。</string>
     <string name="chat_error_switch_agent">切换智能体</string>
+    <string name="analytics_row">匿名使用分析和崩溃报告</string>
     <string name="scoped_folders_row">供智能体使用的设备文件夹</string>
     <string name="scoped_folders_title">设备文件夹</string>
     <string name="scoped_folders_intro">默认情况下，智能体看不到此设备上其工作区之外的任何文件。在此添加单个文件夹，每个文件夹都会在 /mnt/&lt;name&gt; 实时提供给新的智能体会话。除非你允许写入，否则文件夹为只读。更改适用于新会话；正在运行的智能体保留其启动时的状态。</string>
@@ -1673,4 +1674,6 @@
     <string name="scoped_folders_all_files_needs_grant">此处已打开，但 Android 尚未授予全部文件访问权限，因此没有额外绑定。</string>
     <string name="scoped_folders_all_files_grant">在系统设置中授权</string>
     <string name="scoped_folders_all_files_unavailable">此构建中不可用：它未声明全部文件访问权限。上方的限定文件夹是访问设备文件的唯一途径。</string>
+    <string name="provider_auth_api_key">API 密钥</string>
+    <string name="provider_auth_no_key_needed">无需密钥</string>
 </resources>

@@ -285,6 +285,8 @@ private fun WorkspaceTabRow(tabManager: WorkspaceTabManager) {
                 IconButton(onClick = { showAddMenu = true }) {
                     Icon(Icons.Default.Add, contentDescription = stringResource(R.string.cd_add_tab))
                 }
+                val newAgentTabTitle = stringResource(R.string.new_chat)
+                val terminalTabTitle = stringResource(R.string.tab_type_terminal)
                 DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.tab_type_agent)) },
@@ -293,7 +295,7 @@ private fun WorkspaceTabRow(tabManager: WorkspaceTabManager) {
                                 WorkspaceTab(
                                     id = java.util.UUID.randomUUID().toString(),
                                     type = TabType.AGENT,
-                                    title = "New",
+                                    title = newAgentTabTitle,
                                 ),
                             )
                             showAddMenu = false
@@ -306,7 +308,7 @@ private fun WorkspaceTabRow(tabManager: WorkspaceTabManager) {
                                 WorkspaceTab(
                                     id = java.util.UUID.randomUUID().toString(),
                                     type = TabType.TERMINAL,
-                                    title = "Terminal",
+                                    title = terminalTabTitle,
                                 ),
                             )
                             showAddMenu = false
