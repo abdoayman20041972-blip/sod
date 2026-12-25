@@ -214,4 +214,20 @@
     <string name="sod_room_manual_redacted">نُقّي %1$d سر من هذه الحزمة (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">النسخ يوسم الحزمة حساسة في الحافظة.</string>
     <string name="sod_room_redaction_limit">التنقية مطابقة أنماط بأفضل جهد، لا جدار: سر مُجزأ أو مُعاد ترميزه أو مُصوّر أو مُعاد صياغته قد يمر. راجع الحزم والتصديرات قبل مشاركتها.</string>
+    <string name="sod_room_account">الحساب</string>
+    <string name="sod_room_role_coordinator">منسق</string>
+    <string name="sod_room_role_planner">مخطط</string>
+    <string name="sod_room_role_architect">مهندس معماري</string>
+    <string name="sod_room_role_implementer">منفذ</string>
+    <string name="sod_room_role_reviewer">مراجع</string>
+    <string name="sod_room_role_auditor">مدقق</string>
+    <string name="sod_room_role_tester">اختبار</string>
+    <string name="sod_room_role_debugger">مصحح أخطاء</string>
+    <string name="sod_room_role_security">أمن</string>
+    <string name="sod_room_role_researcher">باحث إنترنت</string>
+    <string name="sod_room_role_writer">كاتب</string>
+    <string name="sod_room_role_translator">مترجم</string>
+    <string name="sod_room_role_ui_designer">مصمم واجهات</string>
+    <string name="sod_room_role_devops">تشغيل ونشر</string>
+    <string name="sod_room_role_data">محلل بيانات</string>
 </resources>

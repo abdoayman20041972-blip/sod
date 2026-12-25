@@ -217,4 +217,20 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_account">Account</string>
+    <string name="sod_room_role_coordinator">Coordinator</string>
+    <string name="sod_room_role_planner">Planner</string>
+    <string name="sod_room_role_architect">Architect</string>
+    <string name="sod_room_role_implementer">Implementer</string>
+    <string name="sod_room_role_reviewer">Reviewer</string>
+    <string name="sod_room_role_auditor">Auditor</string>
+    <string name="sod_room_role_tester">Testing</string>
+    <string name="sod_room_role_debugger">Debugger</string>
+    <string name="sod_room_role_security">Security</string>
+    <string name="sod_room_role_researcher">Internet researcher</string>
+    <string name="sod_room_role_writer">Writer</string>
+    <string name="sod_room_role_translator">Translator</string>
+    <string name="sod_room_role_ui_designer">UI designer</string>
+    <string name="sod_room_role_devops">DevOps</string>
+    <string name="sod_room_role_data">Data analyst</string>
 </resources>

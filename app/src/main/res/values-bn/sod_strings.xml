@@ -217,4 +217,20 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_account">অ্যাকাউন্ট</string>
+    <string name="sod_room_role_coordinator">সমন্বয়কারী</string>
+    <string name="sod_room_role_planner">পরিকল্পনাকারী</string>
+    <string name="sod_room_role_architect">স্থপতি</string>
+    <string name="sod_room_role_implementer">বাস্তবায়নকারী</string>
+    <string name="sod_room_role_reviewer">পর্যালোচক</string>
+    <string name="sod_room_role_auditor">নিরীক্ষক</string>
+    <string name="sod_room_role_tester">পরীক্ষা</string>
+    <string name="sod_room_role_debugger">ডিবাগার</string>
+    <string name="sod_room_role_security">নিরাপত্তা</string>
+    <string name="sod_room_role_researcher">ইন্টারনেট গবেষক</string>
+    <string name="sod_room_role_writer">লেখক</string>
+    <string name="sod_room_role_translator">অনুবাদক</string>
+    <string name="sod_room_role_ui_designer">UI ডিজাইনার</string>
+    <string name="sod_room_role_devops">DevOps</string>
+    <string name="sod_room_role_data">ডেটা বিশ্লেষক</string>
 </resources>

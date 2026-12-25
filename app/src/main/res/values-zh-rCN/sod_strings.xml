@@ -217,4 +217,20 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_account">账号</string>
+    <string name="sod_room_role_coordinator">协调员</string>
+    <string name="sod_room_role_planner">规划员</string>
+    <string name="sod_room_role_architect">架构师</string>
+    <string name="sod_room_role_implementer">实现者</string>
+    <string name="sod_room_role_reviewer">审查员</string>
+    <string name="sod_room_role_auditor">审计员</string>
+    <string name="sod_room_role_tester">测试</string>
+    <string name="sod_room_role_debugger">调试员</string>
+    <string name="sod_room_role_security">安全</string>
+    <string name="sod_room_role_researcher">互联网研究员</string>
+    <string name="sod_room_role_writer">作者</string>
+    <string name="sod_room_role_translator">翻译</string>
+    <string name="sod_room_role_ui_designer">UI 设计师</string>
+    <string name="sod_room_role_devops">DevOps</string>
+    <string name="sod_room_role_data">数据分析师</string>
 </resources>

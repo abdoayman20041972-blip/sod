@@ -217,4 +217,20 @@
     <string name="sod_room_manual_redacted">%1$d secret(s) were redacted from this packet (%2$s).</string>
     <string name="sod_room_manual_copy_sensitive_note">Copying marks the packet as sensitive on the clipboard.</string>
     <string name="sod_room_redaction_limit">Redaction is best-effort pattern matching, not a wall: a split, re-encoded, photographed, or paraphrased secret can still pass. Review packets and exports before sharing them.</string>
+    <string name="sod_room_account">Hesap</string>
+    <string name="sod_room_role_coordinator">Koordinatör</string>
+    <string name="sod_room_role_planner">Planlayıcı</string>
+    <string name="sod_room_role_architect">Mimar</string>
+    <string name="sod_room_role_implementer">Uygulayıcı</string>
+    <string name="sod_room_role_reviewer">İncelemeci</string>
+    <string name="sod_room_role_auditor">Denetçi</string>
+    <string name="sod_room_role_tester">Test</string>
+    <string name="sod_room_role_debugger">Hata ayıklayıcı</string>
+    <string name="sod_room_role_security">Güvenlik</string>
+    <string name="sod_room_role_researcher">İnternet araştırmacısı</string>
+    <string name="sod_room_role_writer">Yazar</string>
+    <string name="sod_room_role_translator">Çevirmen</string>
+    <string name="sod_room_role_ui_designer">UI tasarımcısı</string>
+    <string name="sod_room_role_devops">DevOps</string>
+    <string name="sod_room_role_data">Veri analisti</string>
 </resources>
