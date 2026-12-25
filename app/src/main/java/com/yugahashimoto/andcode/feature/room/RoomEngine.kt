@@ -66,6 +66,7 @@ class RoomEngine(
     private var nextSeq = (messages.maxOfOrNull { it.seq } ?: 0L) + 1L
     private val lastSeenSeq = initialLastSeenSeq.toMutableMap()
     private var lastUserFingerprint: String? = null
+
     /** Phase 10: consecutive failures per member id; one member's failures never trip another's breaker. */
     private val consecutiveFailures = mutableMapOf<String, Int>()
     private var dailyDay = -1L

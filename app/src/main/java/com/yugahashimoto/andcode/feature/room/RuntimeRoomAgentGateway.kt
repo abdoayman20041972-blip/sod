@@ -560,8 +560,7 @@ class RuntimeRoomAgentGateway(
     suspend fun importCompletedReply(
         run: RunEntity,
         member: RoomMember,
-    ): RoomTurnResult.Reply? =
-        turnGate.withTurn(member.identity) { importCompletedReplyLocked(run, member) }
+    ): RoomTurnResult.Reply? = turnGate.withTurn(member.identity) { importCompletedReplyLocked(run, member) }
 
     private suspend fun importCompletedReplyLocked(
         run: RunEntity,
