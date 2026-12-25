@@ -28,6 +28,7 @@ class RoomViewModel(
     val runningRooms: StateFlow<Set<String>> = coordinator.runningRooms
     val pendingApprovals: StateFlow<List<PendingRoomApproval>> = coordinator.approvals.pending
     val pendingManualTasks: StateFlow<List<PendingManualTask>> = coordinator.manual.pending
+    val pendingWebTasks: StateFlow<List<PendingWebTask>> = coordinator.web.pending
     val taskCards: StateFlow<Map<String, RoomTaskCard>> = coordinator.taskCards
 
     /** Saved account-profile descriptors, reusable across rooms (5e). */
@@ -210,6 +211,11 @@ class RoomViewModel(
         taskId: String,
         decision: ManualTaskDecision,
     ) = coordinator.manual.decide(taskId, decision)
+
+    fun decideWeb(
+        taskId: String,
+        decision: WebTaskDecision,
+    ) = coordinator.web.decide(taskId, decision)
 
     fun submit(
         roomId: String,

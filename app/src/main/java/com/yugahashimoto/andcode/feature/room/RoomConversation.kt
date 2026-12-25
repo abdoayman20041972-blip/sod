@@ -111,6 +111,10 @@ internal sealed interface RoomTimelineItem {
         override val key: String get() = "manual-${task.id}"
     }
 
+    data class Web(val task: PendingWebTask) : RoomTimelineItem {
+        override val key: String get() = "web-${task.id}"
+    }
+
     data class Approval(val approval: PendingRoomApproval) : RoomTimelineItem {
         override val key: String get() = "approval-${approval.id}"
     }
@@ -123,6 +127,7 @@ internal fun RoomTimeline(
     members: List<MemberEntity>,
     interruptedRuns: List<RunEntity>,
     manualTasks: List<PendingManualTask>,
+    webTasks: List<PendingWebTask> = emptyList(),
     approvals: List<PendingRoomApproval>,
     running: Boolean,
     listState: LazyListState,
@@ -130,14 +135,16 @@ internal fun RoomTimeline(
     onDismissInterrupted: (RunEntity) -> Unit,
     onManualDecide: (PendingManualTask, ManualTaskDecision) -> Unit,
     onManualCopied: (PendingManualTask) -> Unit,
+    onWebDecide: (PendingWebTask, WebTaskDecision) -> Unit = { _, _ -> },
     onApprovalDecide: (PendingRoomApproval, RoomApprovalDecision) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val items =
-        remember(messages, interruptedRuns, manualTasks, approvals) {
+        remember(messages, interruptedRuns, manualTasks, webTasks, approvals) {
             messages.map { RoomTimelineItem.Message(it) } +
                 interruptedRuns.map { RoomTimelineItem.Interrupted(it) } +
                 manualTasks.map { RoomTimelineItem.Manual(it) } +
+                webTasks.map { RoomTimelineItem.Web(it) } +
                 approvals.map { RoomTimelineItem.Approval(it) }
         }
     val scope = rememberCoroutineScope()
@@ -186,6 +193,7 @@ internal fun RoomTimeline(
                     onDismissInterrupted = onDismissInterrupted,
                     onManualDecide = onManualDecide,
                     onManualCopied = onManualCopied,
+                    onWebDecide = onWebDecide,
                     onApprovalDecide = onApprovalDecide,
                 )
             }
@@ -217,6 +225,7 @@ private fun RoomTimelineItemContent(
     onDismissInterrupted: (RunEntity) -> Unit,
     onManualDecide: (PendingManualTask, ManualTaskDecision) -> Unit,
     onManualCopied: (PendingManualTask) -> Unit,
+    onWebDecide: (PendingWebTask, WebTaskDecision) -> Unit,
     onApprovalDecide: (PendingRoomApproval, RoomApprovalDecision) -> Unit,
 ) {
     when (item) {
@@ -235,6 +244,11 @@ private fun RoomTimelineItemContent(
                 task = item.task,
                 onDecide = { decision -> onManualDecide(item.task, decision) },
                 onCopied = { onManualCopied(item.task) },
+            )
+        is RoomTimelineItem.Web ->
+            WebTaskCard(
+                task = item.task,
+                onDecide = { decision -> onWebDecide(item.task, decision) },
             )
         is RoomTimelineItem.Approval ->
             RoomApprovalCard(

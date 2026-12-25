@@ -68,6 +68,13 @@ import com.yugahashimoto.andcode.data.room.RoomEntity
 
 private val OFFICIAL_TOOLS = listOf("opencode", "codex", "antigravity", "claude-code")
 
+/** Every selectable member tool: official, manual, phase 11 web, GLM API key. */
+private fun allToolIds(): List<String> =
+    OFFICIAL_TOOLS +
+        RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it } +
+        RoomTools.WEB_PRESETS.map { RoomTools.WEB_PREFIX + it } +
+        RoomTools.GLM_API_TOOL
+
 private val TOOL_LABELS =
     mapOf(
         "opencode" to R.string.sod_room_tool_opencode,
@@ -89,6 +96,12 @@ private val TOOL_LABELS =
         "manual:genspark" to R.string.sod_room_manual_genspark,
         "manual:perplexity" to R.string.sod_room_manual_perplexity,
         "manual:v0" to R.string.sod_room_manual_v0,
+        "web:glm" to R.string.sod_room_web_glm,
+        "web:qwen" to R.string.sod_room_web_qwen,
+        "web:deepseek" to R.string.sod_room_web_deepseek,
+        "web:kimi" to R.string.sod_room_web_kimi,
+        "web:claude" to R.string.sod_room_web_claude,
+        RoomTools.GLM_API_TOOL to R.string.sod_room_glm_api,
     )
 
 @Composable
@@ -102,7 +115,13 @@ private fun sourceLabelFor(toolId: String): String =
             "antigravity" -> R.string.sod_room_source_antigravity
             "claude-code" -> R.string.sod_room_source_claude_code
             "opencode" -> R.string.sod_room_account_source_default
-            else -> R.string.sod_room_source_manual
+            RoomTools.GLM_API_TOOL -> R.string.sod_room_source_glm_api
+            else ->
+                if (RoomTools.isWeb(toolId)) {
+                    R.string.sod_room_source_web
+                } else {
+                    R.string.sod_room_source_manual
+                }
         },
     )
 
@@ -235,7 +254,7 @@ private fun MemberWizardDialog(
     val profiles by viewModel.accountProfiles.collectAsState(initial = emptyList())
     val allMembers by viewModel.allMembers.collectAsState(initial = emptyList())
     val catalogState by viewModel.catalog.collectAsState()
-    val toolIds = OFFICIAL_TOOLS + RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
+    val toolIds = allToolIds()
     val defaultSources = toolIds.associateWith { sourceLabelFor(it) }
 
     var step by remember(initialMember?.id, initialProfile?.id) { mutableStateOf(0) }
@@ -272,10 +291,11 @@ private fun MemberWizardDialog(
         )
     }
     var modelSearch by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
+    var glmApiKey by remember(initialMember?.id, initialProfile?.id) { mutableStateOf("") }
     var errorResult by remember(initialMember?.id, initialProfile?.id) { mutableStateOf<MemberSetupResult?>(null) }
 
     LaunchedEffect(toolId) {
-        if (!RoomTools.isManual(toolId)) viewModel.loadCatalog(toolId)
+        if (!isExperimentalTool(toolId)) viewModel.loadCatalog(toolId)
     }
 
     // Phase 10 auto naming: the member's name is its mention name, derived
@@ -296,7 +316,7 @@ private fun MemberWizardDialog(
         when (step) {
             0 -> profileName.isNotBlank() && sourceLabel.isNotBlank()
             1 -> slugValid && !slugTaken
-            else -> RoomTools.isManual(toolId) || modelChoice != ModelChoice.Undecided
+            else -> isExperimentalTool(toolId) || modelChoice != ModelChoice.Undecided
         }
     val stepTitle =
         stringResource(
@@ -342,7 +362,7 @@ private fun MemberWizardDialog(
                                     profileName = ""
                                     sourceLabel = defaultSources[picked].orEmpty()
                                     modelChoice =
-                                        if (RoomTools.isManual(picked)) {
+                                        if (isExperimentalTool(picked)) {
                                             ModelChoice.AccountDefault
                                         } else {
                                             ModelChoice.Undecided
@@ -365,6 +385,8 @@ private fun MemberWizardDialog(
                             onProfileNameChange = { profileName = it },
                             sourceLabel = sourceLabel,
                             onSourceLabelChange = { sourceLabel = it },
+                            glmApiKey = glmApiKey,
+                            onGlmApiKeyChange = { glmApiKey = it },
                             editingMemberId = initialMember?.id,
                             sessionReset =
                                 initialMember != null &&
@@ -444,6 +466,7 @@ private fun MemberWizardDialog(
                                 permission = permission,
                                 isLeader = isLeader,
                                 enabled = enabled,
+                                glmApiKey = if (RoomTools.isGlmApi(toolId)) glmApiKey else "",
                             )
                         onConfirm(setup, roomTitle.trim()) { result ->
                             when (result) {
@@ -514,6 +537,8 @@ private fun WizardAccountStep(
     onProfileNameChange: (String) -> Unit,
     sourceLabel: String,
     onSourceLabelChange: (String) -> Unit,
+    glmApiKey: String,
+    onGlmApiKeyChange: (String) -> Unit,
     editingMemberId: String?,
     sessionReset: Boolean,
 ) {
@@ -559,10 +584,36 @@ private fun WizardAccountStep(
         label = { Text(stringResource(R.string.sod_room_account_source)) },
         modifier = Modifier.fillMaxWidth(),
     )
+    if (RoomTools.isWeb(toolId)) {
+        Text(
+            text = stringResource(R.string.sod_room_web_warning),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    if (RoomTools.isGlmApi(toolId)) {
+        OutlinedTextField(
+            value = glmApiKey,
+            onValueChange = onGlmApiKeyChange,
+            label = { Text(stringResource(R.string.sod_room_glm_api_key)) },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(R.string.sod_room_glm_api_key_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     Text(
         text =
             if (RoomTools.isManual(toolId)) {
                 stringResource(R.string.sod_room_profile_manual_no_signin)
+            } else if (RoomTools.isWeb(toolId)) {
+                stringResource(R.string.sod_room_profile_web_signin)
+            } else if (RoomTools.isGlmApi(toolId)) {
+                stringResource(R.string.sod_room_source_glm_api)
             } else if (selectedProfile == null || isProfileIsolated(selectedProfile)) {
                 // Phase 8: a new profile gets its own isolated account home.
                 stringResource(R.string.sod_room_profile_isolated) + "\n" +
@@ -718,9 +769,16 @@ private fun WizardModelStep(
     onRetry: () -> Unit,
     editing: Boolean,
 ) {
-    if (RoomTools.isManual(toolId)) {
+    if (isExperimentalTool(toolId)) {
         Text(
-            text = stringResource(R.string.sod_room_model_manual_note),
+            text =
+                stringResource(
+                    if (RoomTools.isManual(toolId)) {
+                        R.string.sod_room_model_manual_note
+                    } else {
+                        R.string.sod_room_model_web_note
+                    },
+                ),
             style = MaterialTheme.typography.bodyMedium,
         )
         return
@@ -872,7 +930,7 @@ private fun ToolPicker(
     toolId: String,
     onPick: (String) -> Unit,
 ) {
-    val toolIds = OFFICIAL_TOOLS + RoomTools.MANUAL_PRESETS.map { RoomTools.MANUAL_PREFIX + it }
+    val toolIds = allToolIds()
     val options = mutableListOf<Pair<String?, String>>()
     for (id in toolIds) {
         options += id to toolLabel(id)
@@ -950,6 +1008,7 @@ fun RoomScreen(
     val runningRooms by viewModel.runningRooms.collectAsState()
     val pendingApprovals by viewModel.pendingApprovals.collectAsState()
     val pendingManual by viewModel.pendingManualTasks.collectAsState()
+    val pendingWeb by viewModel.pendingWebTasks.collectAsState()
     val taskCards by viewModel.taskCards.collectAsState()
     val usage by viewModel.usage.collectAsState()
     val interruptedRuns by viewModel.interruptedRuns(room.id).collectAsState(initial = emptyList())
@@ -959,6 +1018,7 @@ fun RoomScreen(
     val running = room.id in runningRooms
     val roomApprovals = pendingApprovals.filter { it.roomId == room.id }
     val roomManual = pendingManual.filter { it.roomId == room.id }
+    val roomWeb = pendingWeb.filter { it.roomId == room.id }
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
     var showAddMember by remember { mutableStateOf(false) }
@@ -1010,6 +1070,7 @@ fun RoomScreen(
                 members = members,
                 interruptedRuns = interruptedRuns,
                 manualTasks = roomManual,
+                webTasks = roomWeb,
                 approvals = roomApprovals,
                 running = running,
                 listState = listState,
@@ -1017,6 +1078,7 @@ fun RoomScreen(
                 onDismissInterrupted = { viewModel.dismissInterrupted(it.id) },
                 onManualDecide = { task, decision -> viewModel.decideManual(task.id, decision) },
                 onManualCopied = { viewModel.recordManualCopied(it) },
+                onWebDecide = { task, decision -> viewModel.decideWeb(task.id, decision) },
                 onApprovalDecide = { approval, decision ->
                     viewModel.decide(approval.id, decision)
                 },
