@@ -162,8 +162,7 @@ object RoomTools {
         toolId.startsWith(EXTERNAL_PREFIX) &&
             toolId.removePrefix(EXTERNAL_PREFIX) in EXTERNAL_PRESETS
 
-    fun externalPreset(toolId: String): String? =
-        toolId.removePrefix(EXTERNAL_PREFIX).takeIf { isExternal(toolId) }
+    fun externalPreset(toolId: String): String? = toolId.removePrefix(EXTERNAL_PREFIX).takeIf { isExternal(toolId) }
 
     /**
      * Manual experimental destinations, by preset id after [MANUAL_PREFIX]: one

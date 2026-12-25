@@ -38,8 +38,7 @@ enum class ExternalPreset(val presetId: String) {
     val toolId: String get() = RoomTools.EXTERNAL_PREFIX + presetId
 
     companion object {
-        fun fromToolId(toolId: String): ExternalPreset? =
-            entries.firstOrNull { it.toolId == toolId }
+        fun fromToolId(toolId: String): ExternalPreset? = entries.firstOrNull { it.toolId == toolId }
     }
 }
 
@@ -59,8 +58,7 @@ class ExternalMemberConfig(
     val telegramApiId: String = "",
     val telegramApiHash: String = "",
 ) {
-    override fun toString(): String =
-        "ExternalMemberConfig(profileId=$profileId, preset=$preset, endpoint=$endpoint, telegramApi=redacted)"
+    override fun toString(): String = "ExternalMemberConfig(profileId=$profileId, preset=$preset, endpoint=$endpoint, telegramApi=redacted)"
 }
 
 /** Whether an external member can run, and if not, exactly what the owner must do. */
@@ -117,12 +115,16 @@ object ExternalBoundary {
     const val MAX_REPLY_CHARS = 20_000
 
     /** Role ceiling: external members are read-only in the room, always. */
-    fun cappedPermission(toolId: String, requested: MemberPermission): MemberPermission =
-        if (RoomTools.isExternal(toolId)) MemberPermission.READ_ONLY else requested
+    fun cappedPermission(
+        toolId: String,
+        requested: MemberPermission,
+    ): MemberPermission = if (RoomTools.isExternal(toolId)) MemberPermission.READ_ONLY else requested
 
     /** Role ceiling: an external member can never lead the room. */
-    fun cappedLeader(toolId: String, requested: Boolean): Boolean =
-        requested && !RoomTools.isExternal(toolId)
+    fun cappedLeader(
+        toolId: String,
+        requested: Boolean,
+    ): Boolean = requested && !RoomTools.isExternal(toolId)
 
     /**
      * Why [endpoint] cannot be used for [preset], or null when it can. A blank
@@ -131,7 +133,10 @@ object ExternalBoundary {
      * never through a shell. A Telegram peer is a username, with or without
      * the leading `@`.
      */
-    fun endpointError(preset: ExternalPreset, endpoint: String): String? =
+    fun endpointError(
+        preset: ExternalPreset,
+        endpoint: String,
+    ): String? =
         when (preset) {
             ExternalPreset.MUSE -> musedPathError(endpoint.trim())
             ExternalPreset.INSTINCT -> telegramPeerError(endpoint.trim())
@@ -159,8 +164,7 @@ object ExternalBoundary {
     }
 
     /** Normalized Telegram peer username without `@`, or null when invalid. */
-    fun telegramPeer(endpoint: String): String? =
-        endpoint.trim().removePrefix("@").takeIf { telegramPeerError(endpoint) == null }
+    fun telegramPeer(endpoint: String): String? = endpoint.trim().removePrefix("@").takeIf { telegramPeerError(endpoint) == null }
 
     /**
      * The reply as the room may store it: secret-redacted, bounded, and plain
