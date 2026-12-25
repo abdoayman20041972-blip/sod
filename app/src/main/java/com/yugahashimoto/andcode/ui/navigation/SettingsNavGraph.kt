@@ -33,6 +33,7 @@ import com.yugahashimoto.andcode.feature.settings.OpenCodeAgentSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.OpenCodeAgentSettingsViewModel
 import com.yugahashimoto.andcode.feature.settings.ProjectActionsSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.ProviderSettingsScreen
+import com.yugahashimoto.andcode.feature.settings.ScopedFoldersScreen
 import com.yugahashimoto.andcode.feature.settings.SettingsScreenV2
 import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.settings.SystemPromptScreen
@@ -119,6 +120,7 @@ fun NavGraphBuilder.settingsNavGraph(
             },
             onOpenRemoteConnection = { navController.navigate(ROUTE_REMOTE_CONNECTION) },
             onOpenWorkspaces = { navController.navigate(ROUTE_WORKSPACES) },
+            onOpenScopedFolders = { navController.navigate(ROUTE_SETTINGS_SCOPED_FOLDERS) },
             onOpenDiagnostics = onShowDiagnostics,
             onOpenSupport = { showSupportSheet = true },
             onOpenMcp = { navController.navigate(ROUTE_SETTINGS_MCP) },
@@ -202,6 +204,10 @@ fun NavGraphBuilder.settingsNavGraph(
                 onDismiss = { showSupportSheet = false },
             )
         }
+    }
+
+    composable(ROUTE_SETTINGS_SCOPED_FOLDERS) {
+        ScopedFoldersScreen(onBack = { navController.popBackStack() })
     }
 
     composable(ROUTE_SETTINGS_VOICE) {

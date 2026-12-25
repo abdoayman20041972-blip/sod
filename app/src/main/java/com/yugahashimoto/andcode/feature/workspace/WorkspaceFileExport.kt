@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
+import com.yugahashimoto.andcode.runtime.local.AgentPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -33,8 +34,12 @@ internal object WorkspaceFileExport {
     suspend fun shareIntent(
         context: Context,
         file: File,
-    ): Intent =
-        withContext(Dispatchers.IO) {
+    ): Intent {
+        // Phase 8: credential material is never shared out of the app.
+        require(!AgentPaths.isCredentialPath(file.absolutePath)) {
+            "Credential files cannot be shared"
+        }
+        return withContext(Dispatchers.IO) {
             val shareRoot = File(context.cacheDir, SHARE_DIR)
             val now = System.currentTimeMillis()
             shareRoot.listFiles()?.filter { now - it.lastModified() > STALE_SHARE_MILLIS }?.forEach { it.deleteRecursively() }
@@ -50,20 +55,24 @@ internal object WorkspaceFileExport {
             send.clipData = ClipData.newRawUri(file.name, uri)
             Intent.createChooser(send, null)
         }
+    }
 
     /** Writes [file]'s bytes to [uri], picked in the system's save dialog. False when that failed. */
     suspend fun saveTo(
         context: Context,
         file: File,
         uri: Uri,
-    ): Boolean =
-        withContext(Dispatchers.IO) {
+    ): Boolean {
+        // Phase 8: credential material is never exported out of the app.
+        if (AgentPaths.isCredentialPath(file.absolutePath)) return false
+        return withContext(Dispatchers.IO) {
             runCatching {
                 val output = context.contentResolver.openOutputStream(uri) ?: return@runCatching false
                 output.use { out -> file.inputStream().use { it.copyTo(out) } }
                 true
             }.getOrDefault(false)
         }
+    }
 
     fun mimeType(fileName: String): String {
         val extension = fileName.substringAfterLast('.', "").lowercase()

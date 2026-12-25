@@ -63,4 +63,38 @@ class ApprovalPolicyTest {
         val shown = ApprovalPolicy.displayText("curl -H 'Authorization: Bearer abcdefgh12345678' https://example.com")
         assertFalse(shown.contains("abcdefgh12345678"))
     }
+
+    @Test
+    fun `writes to a read-only scoped folder are dangerous, reads stay ordinary`() {
+        ApprovalPolicy.readOnlyGuestPathsProvider = { listOf("/mnt/repo") }
+        try {
+            val writes =
+                listOf(
+                    request("edit", "/mnt/repo/Main.kt"),
+                    request("bash", "echo hi > /mnt/repo/notes.txt"),
+                    request("bash", "cp /workspace/a.txt /mnt/repo/a.txt"),
+                    request("bash", "git -C /mnt/repo commit -am x"),
+                    request("bash", "cat /mnt/repo/a.txt > /mnt/repo/b.txt"),
+                )
+            writes.forEach {
+                assertEquals(ApprovalPolicy.RiskClass.DANGEROUS, ApprovalPolicy.classify(it))
+                assertFalse(ApprovalPolicy.mayAutoAccept(it, autoAcceptEnabled = true))
+                assertFalse(ApprovalPolicy.mayAlwaysAllow(it))
+            }
+            assertEquals(
+                ApprovalPolicy.RiskClass.SHELL,
+                ApprovalPolicy.classify(request("bash", "ls /mnt/repo")),
+            )
+            assertEquals(
+                ApprovalPolicy.RiskClass.SHELL,
+                ApprovalPolicy.classify(request("bash", "cat /mnt/repo/README.md")),
+            )
+            assertEquals(
+                ApprovalPolicy.RiskClass.STANDARD,
+                ApprovalPolicy.classify(request("edit", "/mnt/docs/Main.kt")),
+            )
+        } finally {
+            ApprovalPolicy.readOnlyGuestPathsProvider = { emptyList() }
+        }
+    }
 }

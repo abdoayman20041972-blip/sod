@@ -85,10 +85,8 @@ object CodexSandboxLauncher {
         tmp: File,
         githubToken: String? = null,
     ): Map<String, String> =
-        localRuntimeEnvironment(runtime.commandSuite.environment(), tmp) +
+        localRuntimeEnvironment(runtime.commandSuite.environment(), tmp, toolId = "codex") +
             mapOf(
-                "HOME" to "/root",
-                "CODEX_HOME" to "/root/.codex",
                 "TERM" to "xterm-256color",
                 "SSL_CERT_FILE" to "/etc/ssl/certs/ca-certificates.crt",
                 "SSL_CERT_DIR" to "/etc/ssl/certs",

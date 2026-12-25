@@ -184,7 +184,7 @@ class RoomPhase5eTest {
                 profile("p1"),
                 profile("p2"),
                 profile("p3", toolId = "codex"),
-                profile("p4", configDirRef = "accounts/p4"),
+                profile("p4", configDirRef = "home:opencode:p4"),
                 profile("p5", toolId = "manual:glm", configDirRef = CONFIG_DIR_MANUAL),
             )
         assertFalse(isProfileIsolated(profiles[0]))
@@ -201,8 +201,9 @@ class RoomPhase5eTest {
             currentSlotConflicts(profiles, "opencode", excludingProfileId = "p1").map { it.id },
         )
         assertTrue(currentSlotConflicts(profiles, "manual:glm").isEmpty())
-        assertEquals(CONFIG_DIR_CURRENT, configDirRefFor("opencode"))
-        assertEquals(CONFIG_DIR_MANUAL, configDirRefFor("manual:glm"))
+        // Phase 8: a new official profile gets its own isolated account home.
+        assertEquals("home:opencode:p9", configDirRefFor("opencode", "p9"))
+        assertEquals(CONFIG_DIR_MANUAL, configDirRefFor("manual:glm", "p9"))
     }
 
     @Test

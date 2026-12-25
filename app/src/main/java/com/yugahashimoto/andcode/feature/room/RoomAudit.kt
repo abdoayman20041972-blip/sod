@@ -18,6 +18,9 @@ enum class RoomAuditType(val category: Category) {
     MEMBER_UPDATED(Category.MEMBERS),
     MEMBER_DELETED(Category.MEMBERS),
 
+    /** The owner's manual account pick for a tool changed (account id only). */
+    ACCOUNT_SWITCHED(Category.MEMBERS),
+
     /** The owner submitted a message to the room (its text is never recorded). */
     MESSAGE_SUBMITTED(Category.DELIVERY),
 

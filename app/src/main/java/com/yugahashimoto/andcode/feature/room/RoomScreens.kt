@@ -547,10 +547,13 @@ private fun WizardAccountStep(
         text =
             if (RoomTools.isManual(toolId)) {
                 stringResource(R.string.sod_room_profile_manual_no_signin)
-            } else if (selectedProfile != null && isProfileIsolated(selectedProfile)) {
-                selectedProfile.configDirRef
+            } else if (selectedProfile == null || isProfileIsolated(selectedProfile)) {
+                // Phase 8: a new profile gets its own isolated account home.
+                stringResource(R.string.sod_room_profile_isolated) + "\n" +
+                    stringResource(R.string.sod_room_isolation_limit)
             } else {
-                stringResource(R.string.sod_room_profile_not_isolated)
+                stringResource(R.string.sod_room_profile_not_isolated) + "\n" +
+                    stringResource(R.string.sod_room_isolation_limit)
             },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

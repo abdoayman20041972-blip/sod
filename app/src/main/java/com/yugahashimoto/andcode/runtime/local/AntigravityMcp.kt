@@ -20,7 +20,8 @@ import java.io.File
  * not, same as Claude Code, so [remove] deletes the entry rather than disabling it.
  */
 object AntigravityMcp {
-    private const val RELATIVE_PATH = "root/.gemini/config/mcp_config.json"
+    private val RELATIVE_PATH: String
+        get() = AgentPaths.activeRelative("antigravity", ".gemini/config/mcp_config.json")
     private const val SERVERS_KEY = "mcpServers"
     private val json = Json { prettyPrint = true }
 

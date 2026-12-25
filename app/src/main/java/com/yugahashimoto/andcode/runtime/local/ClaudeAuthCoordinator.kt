@@ -188,6 +188,20 @@ class ClaudeAuthCoordinator(
         stopped.cancel()
     }
 
+    /**
+     * Strict form for account switching: the sign-in process runs under
+     * the previous account's HOME and could write its credentials after
+     * the switch, so it must be verified dead or this throws.
+     */
+    fun cancelAwait() {
+        val stopped =
+            synchronized(lock) {
+                generation += 1
+                stopLocked()
+            }
+        stopped.cancelAwait()
+    }
+
     /** Stops sign-in and returns the published state to [State.Idle]. */
     fun reset() {
         val stopped =
@@ -457,6 +471,13 @@ class ClaudeAuthCoordinator(
             lookupJob?.cancel()
             readerJob?.cancel()
             process?.takeIf(Process::isAlive)?.destroyForcibly()
+        }
+
+        fun cancelAwait() {
+            verifyTimeoutJob?.cancel()
+            lookupJob?.cancel()
+            readerJob?.cancel()
+            process?.let { ensureProcessDead(it, "Claude Code sign-in") }
         }
     }
 

@@ -284,7 +284,21 @@ class LocalOpenCodeAcpRuntime(
         refreshForegroundNeed()
         runCatching { current.client.close() }
         runCatching { current.readerJob.cancel() }
-        runCatching { current.handle.destroy() }
+        // P0: a swallowed destroy exception or a process still alive
+        // after destroy would let the next connect run beside (or
+        // reuse) the previous account's server. Verify death, restore
+        // the handle for a retry, and throw so the switch is rejected.
+        val destroyFailure = runCatching { current.handle.destroy() }.exceptionOrNull()
+        if (destroyFailure != null || current.handle.isAlive) {
+            synchronized(processStateLock) {
+                if (activeProcess == null) activeProcess = current
+            }
+            throw IllegalStateException(
+                "the previous OpenCode process is still alive after destroy; " +
+                    "refusing to run under a substituted account",
+                destroyFailure,
+            )
+        }
         runCatching { ephemeralHttp.resetAuthSession() }
         startedAtMillis = null
     }
@@ -362,15 +376,26 @@ class LocalOpenCodeAcpRuntime(
         ended: ActiveAcpProcess,
         cause: Throwable? = null,
     ) {
+        // Reader EOF is not proof the process died: destroy it, and only
+        // forget the handle once death is verified. A survivor stays
+        // registered so the strict stop (account switch, or the next
+        // ensureClient) retries instead of launching a new account's
+        // process beside it.
         synchronized(processStateLock) {
             if (activeProcess !== ended) return
-            attachedSessions.clear()
-            lastExitAtMillis = nowMillis()
-            restartCount++
-            activeProcess = null
         }
         runCatching { if (cause != null) ended.client.close(cause) else ended.client.close() }
         runCatching { ended.handle.destroy() }
+        if (!ended.handle.isAlive) {
+            synchronized(processStateLock) {
+                if (activeProcess === ended) {
+                    attachedSessions.clear()
+                    lastExitAtMillis = nowMillis()
+                    restartCount++
+                    activeProcess = null
+                }
+            }
+        }
         val inFlight = activeTurns.entries.toList()
         inFlight.forEach { (sessionId, turn) ->
             if (activeTurns.remove(sessionId, turn)) {
@@ -1197,9 +1222,9 @@ class LocalOpenCodeAcpRuntime(
         val roots =
             buildList {
                 installedRuntimeProvider()?.rootfs?.let { rootfs ->
-                    add(File(rootfs, "root/.config/opencode"))
+                    add(File(rootfs, AgentPaths.activeRelative("opencode", ".config/opencode")))
                     add(File(rootfs, "root/.agents"))
-                    add(File(rootfs, "root/.claude"))
+                    add(File(rootfs, AgentPaths.activeRelative("claude-code", ".claude")))
                 }
                 val workspaceHost = File(runtimeDirectory, "workspace")
                 add(File(workspaceHost, ".opencode"))
@@ -2082,8 +2107,10 @@ class LocalOpenCodeAcpRuntime(
         const val WORKSPACE_ROOT = "/workspace"
         private const val MAX_SESSION_PAGES = 20
         private const val ABORT_SETTLE_TIMEOUT_MS = 1_500L
-        private const val OPENCODE_CONFIG_PATH = "root/.config/opencode/opencode.json"
-        private const val OPENCODE_AUTH_PATH = "root/.local/share/opencode/auth.json"
+        private val OPENCODE_CONFIG_PATH: String
+            get() = AgentPaths.activeRelative("opencode", ".config/opencode/opencode.json")
+        private val OPENCODE_AUTH_PATH: String
+            get() = AgentPaths.activeRelative("opencode", ".local/share/opencode/auth.json")
         private const val KEY_TYPE = "type"
         private const val KEY_TEXT = "text"
         private const val KEY_MODEL = "model"

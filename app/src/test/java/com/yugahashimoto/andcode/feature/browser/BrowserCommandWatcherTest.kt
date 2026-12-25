@@ -40,7 +40,7 @@ class BrowserCommandWatcherTest {
     @Test
     fun `devtools socket name is published only after the agent-control opt-in`() {
         val project = File(runtimeDirectory, "environment/rootfs/root/project").apply { mkdirs() }
-        val devtools = File(runtimeDirectory, "environment/rootfs/$BROWSER_DEVTOOLS_FILE")
+        val devtools = File(runtimeDirectory, "environment/rootfs/root/agents/opencode/default/$BROWSER_DEVTOOLS_FILE")
 
         consume("/root/project", LocalAgent.OPEN_CODE)
         assertFalse(devtools.exists())
@@ -54,7 +54,7 @@ class BrowserCommandWatcherTest {
     @Test
     fun `devtools socket name is published to guest home without dirtying workspace project`() {
         val project = File(runtimeDirectory, "workspace/my-repo").apply { mkdirs() }
-        val devtools = File(runtimeDirectory, "environment/rootfs/$BROWSER_DEVTOOLS_FILE")
+        val devtools = File(runtimeDirectory, "environment/rootfs/root/agents/opencode/default/$BROWSER_DEVTOOLS_FILE")
 
         consume("/workspace/my-repo", LocalAgent.CLAUDE_CODE, allowRemotePreview = true)
 
@@ -66,8 +66,12 @@ class BrowserCommandWatcherTest {
     fun `Antigravity publishes devtools socket name to Debian rootfs home without dirtying project`() {
         File(runtimeDirectory, "environment/antigravity-rootfs").mkdirs()
         val project = File(runtimeDirectory, "workspace/my-repo").apply { mkdirs() }
-        val antigravityDevtools = File(runtimeDirectory, "environment/antigravity-rootfs/$BROWSER_DEVTOOLS_FILE")
-        val alpineDevtools = File(runtimeDirectory, "environment/rootfs/$BROWSER_DEVTOOLS_FILE")
+        val antigravityDevtools =
+            File(
+                runtimeDirectory,
+                "environment/antigravity-rootfs/root/agents/antigravity/default/$BROWSER_DEVTOOLS_FILE",
+            )
+        val alpineDevtools = File(runtimeDirectory, "environment/rootfs/root/agents/opencode/default/$BROWSER_DEVTOOLS_FILE")
 
         consume("/workspace/my-repo", LocalAgent.ANTIGRAVITY, allowRemotePreview = true)
 
@@ -79,7 +83,7 @@ class BrowserCommandWatcherTest {
     @Test
     fun `publishDevtoolsSocketName writes socket name and updates when pid changes`() {
         val rootfs = File(runtimeDirectory, "environment/rootfs").apply { mkdirs() }
-        val devtools = File(rootfs, BROWSER_DEVTOOLS_FILE)
+        val devtools = File(rootfs, "root/agents/opencode/default/$BROWSER_DEVTOOLS_FILE")
 
         publishDevtoolsSocketName(rootfs, pid = 1234)
         assertEquals("webview_devtools_remote_1234", devtools.readText())

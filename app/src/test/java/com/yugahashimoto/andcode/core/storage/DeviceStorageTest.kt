@@ -105,4 +105,24 @@ class DeviceStorageTest {
             DeviceStorage.install { DeviceStorage.Mounts.None }
         }
     }
+
+    @Test
+    fun `scoped folders bind live at mnt name and nothing else is bound`() {
+        val host = temporaryFolder.newFolder("Download", "repo")
+        val mounts =
+            DeviceStorage.Mounts(
+                folders = listOf(DeviceStorage.FolderMount(host, "/mnt/repo", readOnly = true)),
+            )
+        assertFalse(mounts.isEmpty)
+        assertEquals(listOf("-b", "${host.absolutePath}:/mnt/repo"), DeviceStorage.bindArguments(mounts))
+        assertEquals(listOf("/mnt/repo"), DeviceStorage.guestRoots(mounts))
+        assertTrue(DeviceStorage.isDeviceStoragePath("/mnt/repo/src"))
+        assertEquals(
+            host.canonicalFile,
+            DeviceStorage.hostDirectory(mounts, "/mnt/repo")?.canonicalFile,
+        )
+        assertNull(DeviceStorage.hostDirectory(mounts, "/mnt/repo/../../etc"))
+        assertNull(DeviceStorage.hostDirectory(mounts, "/mnt/other"))
+        assertNull(DeviceStorage.hostDirectory(mounts, "/sdcard/Download"))
+    }
 }

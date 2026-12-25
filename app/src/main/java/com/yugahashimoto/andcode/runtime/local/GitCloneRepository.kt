@@ -81,6 +81,7 @@ class GitCloneRepository(
                                     runtime.commandSuite.environment(),
                                     prootTmp,
                                     githubToken(),
+                                    toolId = "shell",
                                 ),
                             )
                         }

@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.workspace
 
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
+import com.yugahashimoto.andcode.runtime.local.AgentPaths
 import java.io.File
 
 /**
@@ -26,12 +27,18 @@ class RuntimeFolderBrowser(
 
     fun children(path: String): List<String> {
         val mounts = deviceStorage()
+        if (WorkspaceFolders.normalize(path) == "/mnt") {
+            return mounts.folders.map { it.guestPath.substringAfterLast('/') }.sorted()
+        }
         val host =
             WorkspaceFolders.hostDirectory(rootfsHostDir, workspaceHostDir, path, mounts)
                 ?: return emptyList()
+        // Phase 8: credential homes never appear in the folder browser.
+        if (AgentPaths.isCredentialPath(WorkspaceFolders.normalize(path))) return emptyList()
         val names =
             host.listFiles().orEmpty()
                 .filter { it.isDirectory }
+                .filter { !AgentPaths.isCredentialPath(WorkspaceFolders.childOf(path, it.name)) }
                 .map { it.name }
         val merged =
             if (WorkspaceFolders.normalize(path) == WorkspaceFolders.GUEST_ROOT) {

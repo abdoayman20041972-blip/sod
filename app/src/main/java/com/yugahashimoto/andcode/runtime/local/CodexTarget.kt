@@ -127,6 +127,11 @@ class CodexTarget(
         mutableState.value = RuntimeState.Disconnected
     }
 
+    override suspend fun disconnectAwait() {
+        runtime.stopAllAwait()
+        mutableState.value = RuntimeState.Disconnected
+    }
+
     override suspend fun health(): OpenCodeHealth = connect().getOrElse { OpenCodeHealth(false, "") }
 
     override suspend fun listSessions(directory: String?): List<OpenCodeSession> = withContext(Dispatchers.IO) { runtime.listSessions() }

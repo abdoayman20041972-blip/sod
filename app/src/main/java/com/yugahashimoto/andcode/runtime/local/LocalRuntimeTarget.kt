@@ -146,6 +146,11 @@ class LocalRuntimeTarget(
         mutableState.value = mapStatus(runtimeManager.status())
     }
 
+    override suspend fun disconnectAwait() {
+        withContext(Dispatchers.IO) { stopBackendProcess() }
+        mutableState.value = mapStatus(runtimeManager.status())
+    }
+
     override suspend fun listWorkspaces(): List<WorkspaceRef> {
         val current = runCatching { backend.pathInfo().directory }.getOrNull()
         val sessions = runCatching { backend.listSessions() }.getOrDefault(emptyList())
