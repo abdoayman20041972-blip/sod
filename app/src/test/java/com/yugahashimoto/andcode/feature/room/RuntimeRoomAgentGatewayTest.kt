@@ -54,7 +54,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
-@Suppress("LargeClass") // One gateway surface, fakes included; split by phase if it grows further.
+@Suppress("LargeClass", "TooManyFunctions") // One gateway surface, fakes included; split by phase if it grows further.
 class RuntimeRoomAgentGatewayTest {
     private class FakeDao : RoomDao {
         val runs = mutableListOf<RunEntity>()

@@ -569,11 +569,10 @@ class RuntimeRoomAgentGateway(
         // Phase 10: a run recorded under another member/account/tool is
         // never read back under this member's account. Legacy runs without
         // a recorded identity still require the same member id.
-        val foreignRun =
-            run.memberId != member.id ||
-                (run.accountProfileId != null && run.accountProfileId != member.accountProfileId) ||
-                (run.toolId != null && run.toolId != member.toolId)
-        if (foreignRun) return null
+        val foreignAccount =
+            run.accountProfileId != null && run.accountProfileId != member.accountProfileId
+        val foreignTool = run.toolId != null && run.toolId != member.toolId
+        if (run.memberId != member.id || foreignAccount || foreignTool) return null
         val sessionId = run.sessionId.takeUnless { RoomTools.isManual(member.toolId) }
         val baselineIds =
             run.baselineMessageIds?.split("\n")?.filter { it.isNotEmpty() }?.toSet()
@@ -1175,8 +1174,7 @@ class RuntimeRoomAgentGateway(
                 existing.runtimeId == target.id &&
                 existing.accountProfileId == member.accountProfileId &&
                 existing.toolId == member.toolId &&
-                existing.identityFingerprint ==
-                RoomFingerprints.session(member.identity, target.id, existing.sessionId)
+                existing.identityFingerprint == RoomFingerprints.session(member.identity, target.id, existing.sessionId)
         if (resumable && existing != null) {
             val alive =
                 runCatching { target.listMessages(existing.sessionId) }.isSuccess

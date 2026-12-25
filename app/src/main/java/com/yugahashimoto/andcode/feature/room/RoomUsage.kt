@@ -60,9 +60,10 @@ object RoomUsage {
         // identity; legacy runs without one count by member id as before.
         val mine =
             runs.filter { run ->
-                run.memberId == memberId &&
-                    (run.accountProfileId == null || run.accountProfileId == accountProfileId) &&
-                    (run.toolId == null || run.toolId == toolId)
+                val accountMatches =
+                    run.accountProfileId == null || run.accountProfileId == accountProfileId
+                val toolMatches = run.toolId == null || run.toolId == toolId
+                run.memberId == memberId && accountMatches && toolMatches
             }
         val ownRateLimits =
             rateLimits?.takeIf {

@@ -521,10 +521,9 @@ class RoomCoordinator(
             // a successful refresh stamps the check time even when the tool
             // still reports no quota, so "not reported" is dated, not
             // implied fresh. A failed refresh stamps nothing.
-            if (quotaIsMembersOwn && target != null && target.canRefreshRateLimits &&
-                refreshedTools.add(member.toolId)
-            ) {
-                runCatching { target.refreshRateLimits() }
+            val refreshTarget = target?.takeIf { quotaIsMembersOwn && it.canRefreshRateLimits }
+            if (refreshTarget != null && refreshedTools.add(member.toolId)) {
+                runCatching { refreshTarget.refreshRateLimits() }
                     .onSuccess { checkedAtByTool[member.toolId] = clock() }
             }
             member.id to
