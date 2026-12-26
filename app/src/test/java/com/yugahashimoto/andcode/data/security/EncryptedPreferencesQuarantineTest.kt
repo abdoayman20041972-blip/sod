@@ -96,4 +96,32 @@ class EncryptedPreferencesQuarantineTest {
         assertFalse(file.exists())
         assertEquals("encrypted-secrets", File(dir, "vault.quarantined-7000.xml").readText())
     }
+
+    @Test
+    fun `an earlier quarantined copy still reports on the next launch`() {
+        // The owner signal must survive a restart: a copy moved aside
+        // by a previous open is still unrepaired, so the next open
+        // reports quarantine even though it moved nothing itself.
+        val dir = tempDir()
+        val file = File(dir, "vault.xml").apply { writeText("fresh") }
+        File(dir, "vault.quarantined-7000.xml").writeText("encrypted-secrets")
+        File(dir, "vault.quarantined-7000-1.xml").writeText("older-secrets")
+
+        assertTrue(hasQuarantinedCopy(file))
+    }
+
+    @Test
+    fun `only this file's own quarantined copy reports`() {
+        val dir = tempDir()
+        val file = File(dir, "vault.xml").apply { writeText("fresh") }
+        // Another preferences file's quarantine, a similarly named
+        // file, and the live file itself are not this file's signal.
+        File(dir, "other.quarantined-7000.xml").writeText("x")
+        File(dir, "vault-2.quarantined-7000.xml").writeText("x")
+        File(dir, "vault.quarantined-notes.txt").writeText("x")
+
+        assertFalse(hasQuarantinedCopy(file))
+        assertFalse(hasQuarantinedCopy(File(dir, "missing.xml")))
+        assertFalse(hasQuarantinedCopy(File(File(dir, "no-such-dir"), "vault.xml")))
+    }
 }

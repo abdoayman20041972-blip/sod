@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">Bu üyenin oturumu kapandı. Yeniden bağlamak için tekrar giriş yapın.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Tekrar giriş yaptıktan sonra bu üyenin yanıt verip vermediğini kontrol etmek için bir mesaj gönderin.</string>
+    <string name="sod_needs_you_derived_unreadable_what">Bu üyenin kayıtlı girişi okunamadığı için yanıt veremiyor.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Girişini yeniden ayarlamak için bu üyeyi düzenleyin veya kaldırıp yeniden ekleyin.</string>
+    <string name="sod_vault_banner_quarantined">Kayıtlı girişleriniz açılamadığı için silinmek yerine güvenli bir şekilde kenara ayrıldı. Üyeler oturumu kapanmış gibi görünebilir — kullandığınız her üye için tekrar giriş yapın. Kenara ayrılan kopya bu cihazda saklanıyor.</string>
+    <string name="sod_vault_banner_unavailable">Kayıtlı girişleriniz açılamadı. Üyeler bunları kullanamıyor ve şu anda yeni girişler kaydedilemiyor. Hiçbir şey silinmedi.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Kayıtlı girişleriniz açılamadığı için silinmek yerine güvenli bir şekilde kenara ayrıldı ve şu anda yeni girişler kaydedilemiyor. Üyeler oturumu kapanmış gibi görünebilir. Kenara ayrılan kopya bu cihazda saklanıyor.</string>
 </resources>

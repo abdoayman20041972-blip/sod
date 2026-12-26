@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.room
 
+import com.yugahashimoto.andcode.feature.room.vault.FailureClass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -380,5 +381,93 @@ class RoomEngineTest {
                 )
             val outcome = engine.submitUserMessage("@جلم اسأل")
             assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+        }
+
+    @Test
+    fun `classified failure reaches onMemberFailure with remaining queued count`() =
+        runTest {
+            val recorded = mutableListOf<Triple<String, FailureClass, Int>>()
+            val messages = mutableListOf<String>()
+            val fake =
+                gateway(
+                    "b" to listOf(RoomTurnResult.Reply("@a check")),
+                    "a" to
+                        listOf(
+                            RoomTurnResult.Failure(
+                                "session expired",
+                                failure = FailureClass.SESSION_EXPIRED,
+                            ),
+                            RoomTurnResult.Reply("done"),
+                        ),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(member("a"), member("b")),
+                    gateway = fake,
+                    onMemberFailure = { member, failure, redactedMessage, queuedCount ->
+                        recorded += Triple(member.id, failure, queuedCount)
+                        messages += redactedMessage
+                    },
+                )
+            engine.submitUserMessage("@b @a go")
+            // b's reply queued a second a-turn behind the first, so one
+            // a-turn remained queued when the first a-turn failed.
+            assertEquals(listOf(Triple("id-a", FailureClass.SESSION_EXPIRED, 1)), recorded)
+            assertEquals(listOf("session expired"), messages)
+        }
+
+    @Test
+    fun `cancelled and empty failures are not recorded in needs you`() =
+        runTest {
+            val recorded = mutableListOf<FailureClass>()
+            val fake =
+                gateway(
+                    "a" to
+                        listOf(
+                            RoomTurnResult.Failure(
+                                "Manual task for @a was cancelled by the owner.",
+                                recordInNeedsYou = false,
+                            ),
+                            RoomTurnResult.Failure(
+                                "Manual reply for @a was empty; nothing was imported.",
+                                recordInNeedsYou = false,
+                            ),
+                        ),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(member("a")),
+                    gateway = fake,
+                    onMemberFailure = { _, failure, _, _ -> recorded += failure },
+                )
+            engine.submitUserMessage("@a one")
+            engine.submitUserMessage("@a two")
+            assertTrue(recorded.isEmpty())
+        }
+
+    @Test
+    fun `timeout is recorded as network failure and other members continue`() =
+        runTest {
+            val recorded = mutableListOf<Triple<String, FailureClass, Int>>()
+            val slowForA =
+                object : RoomAgentGateway {
+                    override suspend fun runTurn(request: RoomTurnRequest): RoomTurnResult {
+                        if (request.member.mentionSlug == "a") delay(60_000)
+                        return RoomTurnResult.Reply("done")
+                    }
+                }
+            val engine =
+                RoomEngine(
+                    listOf(member("a"), member("b")),
+                    policy = RoomPolicy(turnTimeoutMillis = 1_000),
+                    gateway = slowForA,
+                    onMemberFailure = { member, failure, _, queuedCount ->
+                        recorded += Triple(member.id, failure, queuedCount)
+                    },
+                )
+            val outcome = engine.submitUserMessage("@a @b go")
+            assertEquals(RoomStopReason.TIMEOUT, outcome.reason)
+            assertEquals(listOf(Triple("id-a", FailureClass.NETWORK, 0)), recorded)
+            assertTrue(engine.transcript().any { it.authorMemberId == "id-b" })
         }
 }

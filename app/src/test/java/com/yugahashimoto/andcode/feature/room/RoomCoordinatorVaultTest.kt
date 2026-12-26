@@ -15,6 +15,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * Live vault wiring in the coordinator: a reply stamps verification
@@ -306,4 +309,298 @@ class RoomCoordinatorVaultTest {
             assertFalse("a failed vault remove must not report success", roomCleaned)
             assertFalse("the room row stays so deletion can be retried", roomDeleted)
         }
+
+    @Test
+    fun deletingMemberWipesProfileSecretsOnlyWhenProfileUnshared() =
+        runBlocking {
+            // Unshared profile: its legacy GLM key / WebView profile are
+            // wiped before the row goes, so a future member reusing the
+            // profile inherits neither.
+            val wipedProfiles = mutableListOf<String>()
+            var rowDeleted = false
+            val deleted =
+                deleteMemberAndCleanup(
+                    vault = vault,
+                    target = ExternalCleanupTarget("member-1", "profile-1"),
+                    wipeMemberHome = { true },
+                    deleteMemberRow = { rowDeleted = true },
+                    remainingMemberIds = { emptySet() },
+                    wipeProfileSecrets = {
+                        wipedProfiles += it.profileId
+                        true
+                    },
+                )
+            assertTrue(deleted)
+            assertTrue(rowDeleted)
+            assertEquals(listOf("profile-1"), wipedProfiles)
+
+            // Shared profile: a sibling still signs in with those
+            // secrets, so they are not touched.
+            wipedProfiles.clear()
+            val sharedDeleted =
+                deleteMemberAndCleanup(
+                    vault = vault,
+                    target =
+                        ExternalCleanupTarget(
+                            "member-2",
+                            "profile-1",
+                            wipeProfileHomes = false,
+                            removeExternalConfig = false,
+                        ),
+                    wipeMemberHome = { true },
+                    deleteMemberRow = {},
+                    remainingMemberIds = { emptySet() },
+                    wipeProfileSecrets = {
+                        wipedProfiles += it.profileId
+                        true
+                    },
+                )
+            assertTrue(sharedDeleted)
+            assertEquals(emptyList<String>(), wipedProfiles)
+
+            // A failed profile-secret wipe keeps the row for a retry.
+            rowDeleted = false
+            val failed =
+                deleteMemberAndCleanup(
+                    vault = vault,
+                    target = ExternalCleanupTarget("member-3", "profile-3"),
+                    wipeMemberHome = { true },
+                    deleteMemberRow = { rowDeleted = true },
+                    remainingMemberIds = { emptySet() },
+                    wipeProfileSecrets = { false },
+                )
+            assertFalse(failed)
+            assertFalse(rowDeleted)
+        }
+
+    @Test
+    fun legacyGlmKeyAndWebViewProfileWipeRouting() =
+        runBlocking {
+            // The legacy key is removed and verified; other profiles
+            // keep theirs, and a degraded store fakes nothing.
+            val legacy = InMemorySharedPreferences()
+            legacy.edit().putString("profile-1", "legacy-key").putString("profile-2", "other")
+                .commit()
+            assertFalse(wipeLegacyGlmKey(legacy, "profile-1", degraded = true))
+            assertEquals("legacy-key", legacy.getString("profile-1", null))
+            assertTrue(wipeLegacyGlmKey(legacy, "profile-1", degraded = false))
+            assertNull(legacy.getString("profile-1", null))
+            assertEquals("other", legacy.getString("profile-2", null))
+
+            // The profile name matches the web card's derivation.
+            assertEquals("sod-profile-1", webViewProfileName("profile-1"))
+            assertEquals("sod-abc123", webViewProfileName("abc_123!"))
+
+            // Only the tool that created a store wipes it.
+            val calls = mutableListOf<String>()
+            suspend fun route(toolId: String): Boolean =
+                wipeProfileSecretsFor(
+                    toolId = toolId,
+                    profileId = "profile-1",
+                    wipeLegacyGlmKey = {
+                        calls += "legacy-$it"
+                        true
+                    },
+                    wipeWebViewProfile = {
+                        calls += "web-$it"
+                        true
+                    },
+                )
+            assertTrue(route(RoomTools.GLM_API_TOOL))
+            assertTrue(route("web:claude"))
+            assertTrue(route("external:muse"))
+            assertEquals(listOf("legacy-profile-1", "web-profile-1"), calls)
+        }
+
+    @Test
+    fun externalSetupChangeIsDetectedAgainstStoredSetup() {
+        val old =
+            ExternalMemberConfig(
+                profileId = "profile-1",
+                preset = ExternalPreset.INSTINCT,
+                endpoint = "@peer",
+                telegramApiId = "123",
+                telegramApiHash = "hash-1",
+            )
+        fun changed(
+            endpoint: String = "",
+            apiId: String = "",
+            apiHash: String = "",
+            preset: ExternalPreset = ExternalPreset.INSTINCT,
+            stored: ExternalMemberConfig? = old,
+        ): Boolean = externalSetupChanged(stored, preset, endpoint, apiId, apiHash)
+
+        // Blank fields keep the stored setup; re-entering it verbatim
+        // (or with stray spaces the store would trim) is no change.
+        assertFalse(changed())
+        assertFalse(changed(endpoint = "@peer", apiId = "123", apiHash = "hash-1"))
+        assertFalse(changed(endpoint = "  @peer  "))
+        // Any effective difference is a change: the old session must go.
+        assertTrue(changed(endpoint = "@other"))
+        assertTrue(changed(apiId = "456"))
+        assertTrue(changed(apiHash = "hash-2"))
+        assertTrue(changed(preset = ExternalPreset.MUSE))
+        // Binding a first setup counts; still no setup does not.
+        assertTrue(changed(endpoint = "@peer", stored = null))
+        assertFalse(changed(stored = null))
+    }
+
+    /** A temp runtime layout: workspace/, environment/rootfs, metadata.json. */
+    private fun runtimeLayout(
+        metadata: String? = """{"version":"1","installedAt":1}""",
+        rootfs: Boolean = true,
+    ): File {
+        val runtime = Files.createTempDirectory("sod-runtime").toFile()
+        File(runtime, "workspace").mkdirs()
+        if (rootfs) File(runtime, "environment/rootfs").mkdirs()
+        if (metadata != null) File(runtime, "metadata.json").writeText(metadata)
+        return runtime
+    }
+
+    private fun guestHomeDir(
+        runtime: File,
+        tool: String,
+        segment: String,
+    ): File = File(runtime, "environment/rootfs/root/agents/$tool/$segment")
+
+    @Test
+    fun symlinkedHomeIsUnlinkedNeverFollowedIntoSiblingSession() {
+        val runtime = runtimeLayout()
+        val sibling = guestHomeDir(runtime, "external-muse", "profile-2")
+        sibling.mkdirs()
+        File(sibling, "session").writeText("sibling-live-session")
+        // The deleted member's home is a symlink into the sibling's.
+        val home = guestHomeDir(runtime, "external-muse", "profile-1")
+        home.parentFile.mkdirs()
+        Files.createSymbolicLink(home.toPath(), sibling.toPath())
+        var wiperCalled = false
+
+        val wiped =
+            wipeMemberHomeGuarded(
+                workspaceHostDir = File(runtime, "workspace"),
+                target = ExternalCleanupTarget("member-1", "profile-1"),
+                wipeMemberHome = {
+                    wiperCalled = true
+                    true
+                },
+            )
+
+        assertTrue(wiped)
+        assertTrue(wiperCalled)
+        assertFalse(Files.exists(home.toPath(), LinkOption.NOFOLLOW_LINKS))
+        assertEquals("sibling-live-session", File(sibling, "session").readText())
+    }
+
+    @Test
+    fun symlinksInsideHomeAreDeletedAsLinksOnly() {
+        val runtime = runtimeLayout()
+        val sibling = guestHomeDir(runtime, "external-instinct", "profile-2")
+        sibling.mkdirs()
+        File(sibling, "session").writeText("sibling-live-session")
+        val home = guestHomeDir(runtime, "external-muse", "profile-1")
+        home.mkdirs()
+        File(home, "own-session").writeText("own")
+        Files.createSymbolicLink(File(home, "link").toPath(), sibling.toPath())
+
+        val wiped =
+            wipeMemberHomeGuarded(
+                workspaceHostDir = File(runtime, "workspace"),
+                target = ExternalCleanupTarget("member-1", "profile-1"),
+                wipeMemberHome = { true },
+            )
+
+        assertTrue(wiped)
+        assertFalse(home.exists())
+        assertEquals("sibling-live-session", File(sibling, "session").readText())
+    }
+
+    @Test
+    fun symlinkedIntermediateComponentRefusesWithoutTouchingTarget() {
+        val runtime = runtimeLayout()
+        val elsewhere = File(runtime, "elsewhere")
+        val siblingHome = File(elsewhere, "profile-1")
+        siblingHome.mkdirs()
+        File(siblingHome, "session").writeText("sibling-live-session")
+        val agents = File(runtime, "environment/rootfs/root/agents")
+        agents.mkdirs()
+        Files.createSymbolicLink(File(agents, "external-muse").toPath(), elsewhere.toPath())
+        var wiperCalled = false
+
+        val wiped =
+            wipeMemberHomeGuarded(
+                workspaceHostDir = File(runtime, "workspace"),
+                target = ExternalCleanupTarget("member-1", "profile-1"),
+                wipeMemberHome = {
+                    wiperCalled = true
+                    true
+                },
+            )
+
+        assertFalse("a symlinked intermediate must fail explicitly", wiped)
+        assertFalse("the canonicalizing wiper must not run", wiperCalled)
+        assertEquals("sibling-live-session", File(siblingHome, "session").readText())
+    }
+
+    @Test
+    fun corruptRuntimeStateFailsExplicitlyInsteadOfFalseSuccess() {
+        val target = ExternalCleanupTarget("member-1", "profile-1")
+        // Corrupt metadata with a rootfs (and a live home) present:
+        // the runtime layer would answer rootfs == null and skip the
+        // wipe; the guard must fail and leave everything for a retry.
+        val corrupt = runtimeLayout(metadata = "{not json")
+        val home = guestHomeDir(corrupt, "external-muse", "profile-1")
+        home.mkdirs()
+        File(home, "session").writeText("live")
+        var wiperCalled = false
+        assertFalse(
+            wipeMemberHomeGuarded(File(corrupt, "workspace"), target) {
+                wiperCalled = true
+                true
+            },
+        )
+        assertFalse(wiperCalled)
+        assertEquals("live", File(home, "session").readText())
+
+        // Metadata without rootfs, and rootfs without metadata, are
+        // likewise corrupt, never a skipped wipe reported as success.
+        val noRootfs = runtimeLayout(rootfs = false)
+        assertFalse(wipeMemberHomeGuarded(File(noRootfs, "workspace"), target) { true })
+        val noMetadata = runtimeLayout(metadata = null)
+        assertFalse(wipeMemberHomeGuarded(File(noMetadata, "workspace"), target) { true })
+
+        // No runtime at all: no home can exist, the wiper still runs
+        // for the saved setup/claims and its answer stands.
+        val noRuntime = runtimeLayout(metadata = null, rootfs = false)
+        wiperCalled = false
+        assertTrue(
+            wipeMemberHomeGuarded(File(noRuntime, "workspace"), target) {
+                wiperCalled = true
+                true
+            },
+        )
+        assertTrue(wiperCalled)
+    }
+
+    @Test
+    fun pendingGlmCaptureSurvivesPruneWithStaleSnapshot() {
+        // Creation captures the key before the member row exists; a
+        // prune whose known-member snapshot predates the row must not
+        // delete the captured key as an orphan.
+        vault.beginPendingCapture("glm-new")
+        try {
+            assertTrue(
+                captureGlmApiKey(vault, "glm-new", RoomTools.GLM_API_TOOL, "key-new", 1_000L),
+            )
+            val pruned = vault.pruneOrphansChecked(knownMemberIds = emptySet())
+            assertEquals(emptySet<String>(), pruned.removed)
+            assertEquals(
+                "key-new",
+                resolveGlmApiKey(vault, member("glm-new", RoomTools.GLM_API_TOOL)) { null },
+            )
+        } finally {
+            vault.endPendingCapture("glm-new")
+        }
+        // Once creation ends without a row, it is a true orphan again.
+        assertEquals(setOf("glm-new"), vault.pruneOrphans(emptySet()))
+    }
 }

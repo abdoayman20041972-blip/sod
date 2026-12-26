@@ -267,6 +267,45 @@ class AccountVaultStoreTest {
     }
 
     @Test
+    fun pendingCaptureIsNeverPrunedAsOrphan() {
+        // Capture and prune serialize on the store lock, and a member
+        // registered as mid-capture (key captured, row not yet inserted)
+        // is skipped even by a prune with a pre-row snapshot — while a
+        // true orphan beside it still goes.
+        store.beginPendingCapture("pending")
+        try {
+            assertTrue(store.captureCredential("pending", identity(), "secret", 1_000L))
+            assertTrue(store.saveCredential(meta(memberId = "orphan"), "secret"))
+            val result = store.pruneOrphansChecked(knownMemberIds = emptySet())
+            assertEquals(setOf("orphan"), result.removed)
+            assertEquals("secret", store.secretFor("pending"))
+        } finally {
+            store.endPendingCapture("pending")
+        }
+        assertEquals(setOf("pending"), store.pruneOrphans(emptySet()))
+        assertNull(store.secretFor("pending"))
+    }
+
+    @Test
+    fun concurrentPruneCannotDeletePendingCapture() {
+        // Prunes racing the capture from other threads: whichever side
+        // of the lock each prune lands on, the pending key survives.
+        store.beginPendingCapture("pending")
+        val prunes =
+            (1..8).map {
+                Thread { repeat(50) { store.pruneOrphansChecked(emptySet()) } }
+            }
+        try {
+            prunes.forEach { it.start() }
+            assertTrue(store.captureCredential("pending", identity(), "secret", 1_000L))
+            prunes.forEach { it.join() }
+            assertEquals("secret", store.secretFor("pending"))
+        } finally {
+            store.endPendingCapture("pending")
+        }
+    }
+
+    @Test
     fun removeAllClearsEveryNamedMember() {
         assertTrue(store.saveCredential(meta(memberId = "m1"), "secret"))
         assertTrue(store.saveCredential(meta(memberId = "m2"), "secret"))

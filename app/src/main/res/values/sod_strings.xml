@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">This member is signed out. Sign in again to reconnect it.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Send a message after signing in again to check this member answers.</string>
+    <string name="sod_needs_you_derived_unreadable_what">This member\'s saved sign-in could not be read, so it cannot answer.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Edit this member, or remove and re-add it, to set its sign-in up again.</string>
+    <string name="sod_vault_banner_quarantined">Your saved sign-ins could not be opened, so they were set aside safely instead of being deleted. Members may look signed out — sign in again for each member you use. The set-aside copy is kept on this device.</string>
+    <string name="sod_vault_banner_unavailable">Your saved sign-ins could not be opened. Members cannot use them and new sign-ins cannot be saved right now. Nothing was deleted.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Your saved sign-ins could not be opened, so they were set aside safely instead of being deleted, and new sign-ins cannot be saved right now. Members may look signed out. The set-aside copy is kept on this device.</string>
 </resources>

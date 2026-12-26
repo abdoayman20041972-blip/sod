@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">此成员已退出登录。请重新登录以重新连接它。</string>
+    <string name="sod_needs_you_derived_signed_out_after">重新登录后发送一条消息，确认此成员能够回复。</string>
+    <string name="sod_needs_you_derived_unreadable_what">无法读取此成员保存的登录信息，因此它无法回复。</string>
+    <string name="sod_needs_you_derived_unreadable_after">请编辑此成员，或将其删除后重新添加，以重新设置其登录。</string>
+    <string name="sod_vault_banner_quarantined">无法打开您保存的登录信息，因此已将其安全地单独存放，而不是删除。成员可能看起来已退出登录——请为您使用的每个成员重新登录。单独存放的副本保留在此设备上。</string>
+    <string name="sod_vault_banner_unavailable">无法打开您保存的登录信息。成员无法使用它们，目前也无法保存新的登录。没有删除任何内容。</string>
+    <string name="sod_vault_banner_quarantined_unavailable">无法打开您保存的登录信息，因此已将其安全地单独存放，而不是删除，目前也无法保存新的登录。成员可能看起来已退出登录。单独存放的副本保留在此设备上。</string>
 </resources>
