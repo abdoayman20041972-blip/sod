@@ -445,8 +445,12 @@ class RuntimeNotificationHelper(private val context: Context) {
         safeNotify(roomNotificationId(approvalId, "approval"), notification)
     }
 
-    fun cancelRoomApproval(approvalId: String) {
-        runCatching { manager.cancel(roomNotificationId(approvalId, "approval")) }
+    /** Cancels one room notification ([kind] is "approval" or "interrupted"). */
+    fun cancelRoomNotification(
+        id: String,
+        kind: String,
+    ) {
+        runCatching { manager.cancel(roomNotificationId(id, kind)) }
     }
 
     /**
