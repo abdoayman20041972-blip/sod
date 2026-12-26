@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.room.bridge
 
 import com.yugahashimoto.andcode.feature.room.MUSED_DISCOVERY_PATHS
+import com.yugahashimoto.andcode.feature.room.vault.HomeWipeRootfsState
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -662,21 +663,50 @@ class RootfsMusedGuestFileSystem(private val rootfs: File) : MusedGuestFileSyste
         }
     }
 
+    /**
+     * Deletes [guestPath] without ever following a symlink. The path is
+     * deliberately NOT canonicalized first: canonicalizing resolved a
+     * home that was itself a symlink into wherever it pointed — a
+     * sibling member's live session home inside the same rootfs passed
+     * the containment check and was deleted instead of the link.
+     *
+     * - The target itself a symlink: only the link is unlinked, its
+     *   target (inside or outside the rootfs) is untouched.
+     * - A symlinked intermediate component: refuse (false) outright —
+     *   following it could delete another account's home, and unlinking
+     *   it would break every sibling home under it.
+     * - Symlinks inside the target tree: deleted as links; the walk
+     *   never follows them.
+     * - Absent target (or absent intermediate): true, nothing to delete.
+     * - The rootfs itself / an unsafe guest path: refuse.
+     */
+    @Suppress("ReturnCount") // Guard clauses: each symlink/absent case answers directly.
     override fun deleteRecursively(guestPath: String): Boolean {
-        val target = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return false
-        // Never the rootfs itself, whatever the caller asked for.
-        if (target.path == rootfs.canonicalFile.path) return false
-        if (!Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
-        // Walk without following links: a symlinked child is deleted as a
-        // link, its target (possibly another member's home) is untouched.
-        val paths = mutableListOf<Path>()
-        Files.walk(target.toPath()).use { stream -> stream.forEach { paths.add(it) } }
-        var deletedAll = true
-        for (path in paths.sortedByDescending { it.nameCount }) {
-            if (!Files.deleteIfExists(path)) deletedAll = false
-        }
-        return deletedAll &&
-            !Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)
+        if (!MusedPaths.isSafeGuestPath(guestPath)) return false
+        return runCatching {
+            val components = guestPath.trim('/').split('/')
+            var current = rootfs
+            for (component in components.dropLast(1)) {
+                current = File(current, component)
+                if (Files.isSymbolicLink(current.toPath())) return@runCatching false
+                if (!Files.exists(current.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    return@runCatching true
+                }
+            }
+            val target = File(current, components.last())
+            if (!Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return@runCatching true
+            if (Files.isSymbolicLink(target.toPath())) {
+                return@runCatching Files.deleteIfExists(target.toPath()) &&
+                    !Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)
+            }
+            val paths = mutableListOf<Path>()
+            Files.walk(target.toPath()).use { stream -> stream.forEach { paths.add(it) } }
+            var deletedAll = true
+            for (path in paths.sortedByDescending { it.nameCount }) {
+                if (!Files.deleteIfExists(path)) deletedAll = false
+            }
+            deletedAll && !Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)
+        }.getOrDefault(false)
     }
 
     /**
@@ -1445,11 +1475,23 @@ data class ExternalCleanupTarget(
  * Blocking; call off the main thread.
  */
 object ExternalMemberCleanup {
+    /**
+     * [rootfsState] says why [fileSystem] is null when it is. A null
+     * filesystem alone conflates "runtime never installed" (no guest
+     * home can exist; skipping the wipe is honest) with "metadata
+     * corrupt / rootfs missing" (a live session home may still sit in
+     * the rootfs; skipping would report a false successful deletion).
+     * Only an explicit [HomeWipeRootfsState.NO_RUNTIME] may skip; the
+     * default is fail-closed ([HomeWipeRootfsState.CORRUPT]) so a
+     * caller that cannot prove no runtime exists never false-succeeds.
+     * Saved setup and token claims are still removed either way.
+     */
     fun clean(
         fileSystem: MusedGuestFileSystem?,
         target: ExternalCleanupTarget,
         removeExternalConfig: (String) -> Boolean,
         releaseTokenClaims: (String) -> Unit,
+        rootfsState: HomeWipeRootfsState = HomeWipeRootfsState.CORRUPT,
     ): Boolean {
         var allGone = true
         // Token claims were keyed by member id; release the profile key too
@@ -1462,9 +1504,14 @@ object ExternalMemberCleanup {
                 runCatching { removeExternalConfig(target.profileId) }.getOrDefault(false)
             if (!removed) allGone = false
         }
-        // A null filesystem means no PRoot rootfs is installed, so no guest
-        // home exists to wipe; config and token claims above still go.
-        if (fileSystem != null && !wipeHomes(fileSystem, target)) allGone = false
+        // Null filesystem: skip the home wipe only when the caller
+        // proved no runtime was ever installed. Corrupt metadata (or
+        // an unproven state) fails explicitly instead of reporting a
+        // deletion whose session home may still be live.
+        when {
+            fileSystem != null -> if (!wipeHomes(fileSystem, target)) allGone = false
+            rootfsState != HomeWipeRootfsState.NO_RUNTIME -> allGone = false
+        }
         return allGone
     }
 

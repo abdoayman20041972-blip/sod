@@ -244,6 +244,7 @@ internal fun WebTaskCard(
                                 view = view,
                                 preset = preset,
                                 packet = task.packet,
+                                memberId = task.memberId,
                                 onNeedsSignIn = {
                                     phase = WebCardPhase.SIGN_IN
                                     statusText = signInFirst
@@ -281,6 +282,7 @@ private suspend fun runBridge(
     view: WebView,
     preset: WebPreset,
     packet: String,
+    memberId: String,
     onNeedsSignIn: () -> Unit,
     onWrongPage: () -> Unit,
     onDecide: (WebTaskDecision) -> Unit,
@@ -289,12 +291,12 @@ private suspend fun runBridge(
         onWrongPage()
         return
     }
-    when (val probe = evaluate(view, RoomWebBridge.probeScript(preset))) {
+    when (val probe = evaluate(view, RoomWebBridge.probeScript(preset, memberId), memberId)) {
         WebBridgeOutcome.NeedsLogin -> return onNeedsSignIn()
         is WebBridgeOutcome.Failed -> return onDecide(WebTaskDecision.Failed(probe.reason))
         else -> Unit
     }
-    when (val sent = evaluate(view, RoomWebBridge.sendScript(preset, packet))) {
+    when (val sent = evaluate(view, RoomWebBridge.sendScript(preset, memberId, packet), memberId)) {
         WebBridgeOutcome.NeedsLogin -> return onNeedsSignIn()
         is WebBridgeOutcome.Failed -> return onDecide(WebTaskDecision.Failed(sent.reason))
         WebBridgeOutcome.Sent -> Unit
@@ -312,7 +314,7 @@ private suspend fun runBridge(
                 WebTaskDecision.Failed("the page left the service chat while waiting for the reply"),
             )
         }
-        when (val poll = evaluate(view, RoomWebBridge.pollScript(preset))) {
+        when (val poll = evaluate(view, RoomWebBridge.pollScript(preset, memberId), memberId)) {
             is WebBridgeOutcome.Reply ->
                 stability.offer(poll.text)?.let { final ->
                     return onDecide(WebTaskDecision.Completed(final))
@@ -339,11 +341,12 @@ private suspend fun runBridge(
 private suspend fun evaluate(
     view: WebView,
     script: String,
+    memberId: String,
 ): WebBridgeOutcome =
     suspendCancellableCoroutine { continuation ->
         view.evaluateJavascript(script) { raw ->
             if (continuation.isActive) {
-                continuation.resume(RoomWebBridge.parseOutcome(raw))
+                continuation.resume(RoomWebBridge.parseOutcome(memberId, raw))
             }
         }
     }

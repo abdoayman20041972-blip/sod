@@ -12,7 +12,12 @@ import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
+import com.yugahashimoto.andcode.feature.room.vault.MemberHealthSnapshot
+import com.yugahashimoto.andcode.feature.room.vault.MemberHealthState
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
+import com.yugahashimoto.andcode.feature.room.vault.VaultOwnerSignal
+import com.yugahashimoto.andcode.feature.room.vault.deriveNeedsYouItems
+import com.yugahashimoto.andcode.feature.room.vault.vaultOwnerSignalFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,13 +80,58 @@ class RoomViewModel(
     }
 
     /**
-     * Live "needs you" items for [members] of one room, newest first —
-     * the data behind the room screen's needs-you card. Read from the
-     * vault on each call; the screen re-reads when members, messages, or
-     * the running state change.
+     * What the owner must be told about the vault itself — a quarantined
+     * copy of the saved sign-ins, an unavailable vault, both, or
+     * [VaultOwnerSignal.NONE]. Read from the opened vault; the facts are
+     * fixed at open, so this is a plain read the screen banners, never a
+     * silent log line.
      */
-    fun needsYouItems(members: List<MemberEntity>): List<NeedsYouItem> =
-        coordinator.needsYouItems(members.map { it.toRoomMemberForNeedsYou() })
+    val vaultOwnerSignal: VaultOwnerSignal
+        get() =
+            vaultOwnerSignalFor(
+                quarantined = coordinator.vault.recoveredQuarantine,
+                degraded = coordinator.vault.degraded,
+            )
+
+    /** The one owner-facing health state per member id, for the room's member chips. */
+    fun memberHealthStates(
+        roomId: String,
+        members: List<MemberEntity>,
+    ): Map<String, MemberHealthState> =
+        members.associate { member ->
+            member.id to coordinator.memberHealth(member.toRoomMemberForNeedsYou(), roomId)
+        }
+
+    /**
+     * Live "needs you" items for [members] of one room, newest first —
+     * the data behind the room screen's needs-you card. Stored items
+     * plus the failure states derived from member health
+     * ([deriveNeedsYouItems]), so an expired sign-in or a corrupt entry
+     * fills the inbox even when no turn failure ever recorded an item.
+     * Read from the vault on each call; the screen re-reads when
+     * members, messages, or the running state change.
+     */
+    fun needsYouItems(
+        roomId: String,
+        members: List<MemberEntity>,
+    ): List<NeedsYouItem> {
+        val roomMembers = members.map { it.toRoomMemberForNeedsYou() }
+        return deriveNeedsYouItems(
+            members =
+                members.map { member ->
+                    MemberHealthSnapshot(
+                        memberId = member.id,
+                        memberName = member.displayName,
+                        enabled = member.enabled,
+                        health = coordinator.memberHealth(member.toRoomMemberForNeedsYou(), roomId),
+                    )
+                },
+            storedItems = coordinator.needsYouItems(roomMembers),
+            vaultSignal = vaultOwnerSignal,
+            nowMillis = System.currentTimeMillis(),
+            texts = coordinator.derivedNeedsYouTexts(),
+        )
+    }
 
     private fun MemberEntity.toRoomMemberForNeedsYou(): RoomMember =
         RoomMember(

@@ -206,10 +206,11 @@ fun isExperimentalTool(toolId: String): Boolean = memberKindOf(toolId) != Member
  *
  * Navigation invalidates the counts: a new conversation's block counts
  * say nothing about the old page. After the URL changes, the only proof
- * accepted is our own sent message rendered as a user block on the new
- * page ([WebPollObservation.userMatched]), and the only reply candidate
- * the poll script may offer is the assistant block anchored after that
- * user block. A bare URL change is not evidence of sending, and an
+ * accepted is our own sent message newly rendered as a user block on
+ * the new page (a snippet match beyond the pre-send matched count, with
+ * the user-block count also beyond its baseline), and the only reply
+ * candidate the poll script may offer is the assistant block anchored
+ * after that user block. A bare URL change is not evidence of sending, and an
  * unverifiable new page fails loudly after a grace period instead of
  * importing whatever reply happens to be there.
  */
@@ -222,8 +223,21 @@ data class WebPollObservation(
     val composerCleared: Boolean,
     val userCount: Int,
     val assistantCount: Int,
-    /** A user block on this page renders the packet we sent. */
-    val userMatched: Boolean,
+    /**
+     * User blocks on this page rendering the packet snippet. Compared
+     * against the pre-send count: the snippet is static across turns, so
+     * a match that already existed before this send (the previous turn's
+     * identical first line, still rendered while this turn renders
+     * slowly) proves nothing about this turn.
+     */
+    val matchedCount: Int,
+    /**
+     * The candidate was anchored after a snippet-matched user block, as
+     * opposed to sliced beyond the assistant baseline. An anchored
+     * candidate is only importable once the match is fresh for this
+     * turn; otherwise it may be the previous turn's reply.
+     */
+    val candidateAnchored: Boolean,
     /** A stop/generating control is visible. */
     val generating: Boolean,
     /**
@@ -252,10 +266,20 @@ sealed interface WebTurnDecision {
  * without a WebView or a JS engine.
  */
 class WebTurnTracker(
+    /** Member whose turn this is; trackers are keyed by member, never preset. */
+    val memberId: String,
+    /** Preset the member sent through; a poll for another preset is refused. */
+    val presetId: String,
     /** Assistant blocks on the page before the click. */
     val assistantBaseline: Int,
     /** User blocks on the page before the click. */
     val userBaseline: Int,
+    /**
+     * User blocks already rendering the packet snippet before the click.
+     * A later match only counts for this turn once this many matched
+     * blocks have been exceeded by a newly rendered one.
+     */
+    val matchedCountBefore: Int,
     /** Page URL before the click; any change means navigation. */
     val hrefBefore: String,
     /** Normalized packet snippet used to recognize our user block. */
@@ -279,8 +303,11 @@ class WebTurnTracker(
      * page: composer cleared, a new user/assistant block beyond the
      * baselines, or generation started (the send script refused to click
      * while a previous reply was generating, so generation now is new).
-     * After navigation only [WebPollObservation.userMatched] confirms —
-     * counts and composer state on a different page prove nothing.
+     * After navigation only a fresh snippet match confirms — counts and
+     * composer state on a different page prove nothing, and neither does
+     * a matched block that already existed before this send: with the
+     * same snippet as the previous turn it would anchor (and falsely
+     * confirm) the previous reply while this turn renders slowly.
      */
     @Suppress("ReturnCount", "CyclomaticComplexMethod") // Each state decides explicitly; no fallthrough import.
     fun observe(
@@ -291,13 +318,19 @@ class WebTurnTracker(
         if (navigated && navigationFirstSeenMillis == null) {
             navigationFirstSeenMillis = nowMillis
         }
+        // Fresh for THIS turn only: a newly rendered matched block beyond
+        // both pre-send counts. A pre-existing matched block (same static
+        // snippet as an earlier turn) never confirms and never anchors.
+        val freshMatched =
+            observation.matchedCount > matchedCountBefore &&
+                observation.userCount > userBaseline
         if (!confirmed) {
             val pageEvidence =
                 observation.composerCleared ||
                     observation.userCount > userBaseline ||
                     observation.assistantCount > assistantBaseline ||
                     observation.generating
-            val evidence = observation.userMatched || (!navigated && pageEvidence)
+            val evidence = freshMatched || (!navigated && pageEvidence)
             if (evidence) {
                 confirmed = true
             } else if (nowMillis > confirmDeadlineMillis) {
@@ -311,7 +344,7 @@ class WebTurnTracker(
                 return WebTurnDecision.Pending("")
             }
         }
-        if (navigated && !observation.userMatched) {
+        if (navigated && !freshMatched) {
             // Confirmed on the old page, then the page moved (or it moved
             // before confirmation and our message has not rendered yet).
             // Give the new page a grace period to show our user block;
@@ -326,13 +359,22 @@ class WebTurnTracker(
                 WebTurnDecision.Pending("")
             }
         }
-        if (!navigated && !observation.userMatched && observation.assistantCount < assistantBaseline) {
+        if (!navigated && !freshMatched && observation.assistantCount < assistantBaseline) {
             return WebTurnDecision.Failed(
                 "the conversation changed since sending; " +
                     "refusing to import a reply from another conversation",
             )
         }
-        val candidate = observation.candidateText.trim()
+        // Defense in depth against a stale anchored candidate: even if a
+        // script offered the assistant block after a pre-existing matched
+        // block, it is the previous turn's reply until the match is fresh.
+        // A baseline-sliced candidate needs no anchor and is unaffected.
+        val candidate =
+            if (observation.candidateAnchored && !freshMatched) {
+                ""
+            } else {
+                observation.candidateText.trim()
+            }
         return if (observation.generating || candidate.isEmpty()) {
             WebTurnDecision.Pending(candidate)
         } else {

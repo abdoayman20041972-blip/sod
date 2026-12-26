@@ -44,8 +44,15 @@ import java.util.concurrent.ConcurrentHashMap
  *      a reply; an unconfirmed dispatch fails loudly at the deadline.
  *
  * All turn state — baselines, pre-send URL, packet snippet, confirmation
- * — lives in Kotlin, keyed by preset, and is passed into each poll
- * script. Nothing is kept on the page's `window`, where navigation would
+ * — lives in Kotlin, keyed by member id (two members may share one
+ * preset and must never share a tracker), and is passed into each poll
+ * script. The snippet itself is static across turns, so the send script
+ * also captures how many user blocks already matched it before the
+ * click; only a matched block beyond that pre-send count (with the
+ * user-block count also beyond its baseline) proves this turn's message
+ * rendered. Without that, a second turn with the same first line could
+ * anchor on the previous turn's user block while rendering slowly and
+ * import the previous reply as its own. Nothing is kept on the page's `window`, where navigation would
  * destroy it (the old `window.__sodBaseline` design: a navigated page
  * lost the baseline and the poll failed, and a stale count could slice
  * another conversation's blocks). After navigation the counts are
@@ -54,7 +61,11 @@ import java.util.concurrent.ConcurrentHashMap
  * import anything it cannot verify that way.
  *
  * Every script answers with one JSON object string carrying its preset
- * id: {"status":"ready"|"dispatched"|"poll"|"login"|"error", ...}.
+ * and member ids: {"status":"ready"|"dispatched"|"poll"|"login"|"error",
+ * ...}. [parseOutcome] is told which member the result must belong to
+ * and refuses — without touching that member's state — a result naming
+ * another member, so one member's page can never confirm, clear, or
+ * import into another member's turn.
  * Anything else — a null result, non-JSON, an unknown status (including
  * the old bare "sent"), a dispatched answer without valid baselines, a
  * poll with no armed turn — parses to [WebBridgeOutcome.Failed] with the
@@ -109,24 +120,33 @@ object RoomWebBridge {
         listOf("[data-role='user']", "[data-message-author-role='user']", ".user-message")
 
     /**
-     * Armed turns and not-yet-dispatched packet snippets, by preset id.
+     * Armed turns and not-yet-dispatched sends, by member id.
      * Kotlin-side on purpose: page state does not survive navigation.
-     * The room runs one web turn at a time; keying by preset additionally
-     * keeps different services' turns from sharing a baseline.
+     * Keying by member (not preset) keeps two members on the same
+     * service — each with its own WebView/account — from sharing or
+     * clearing each other's baseline, snippet, and confirmation.
      */
     private val trackers = ConcurrentHashMap<String, WebTurnTracker>()
-    private val pendingSnippets = ConcurrentHashMap<String, String>()
+    private val pendingSends = ConcurrentHashMap<String, PendingSend>()
+
+    /** A send script built for [memberId], awaiting its dispatched answer. */
+    private data class PendingSend(val presetId: String, val snippet: String)
 
     /**
      * Probe script: is this page signed in with a usable composer, or is it
      * a login/captcha wall the owner must clear by hand first? Parsing a
-     * probe outcome clears any stale turn for the preset, so a later poll
-     * can never import a reply from an earlier turn this probe did not
-     * precede.
+     * probe outcome clears any stale turn for this member (only this
+     * member), so a later poll can never import a reply from an earlier
+     * turn this probe did not precede.
      */
-    fun probeScript(preset: WebPreset): String =
-        script(
+    fun probeScript(
+        preset: WebPreset,
+        memberId: String,
+    ): String {
+        requireMemberId(memberId)
+        return script(
             preset,
+            memberId,
             """
             var c = findComposer();
             if (needsLogin()) return out('login');
@@ -134,6 +154,7 @@ object RoomWebBridge {
             return out('ready');
             """.trimIndent(),
         )
+    }
 
     /**
      * Send script (phase one): remember the pre-click baselines, type
@@ -152,12 +173,16 @@ object RoomWebBridge {
      */
     fun sendScript(
         preset: WebPreset,
+        memberId: String,
         packet: String,
     ): String {
-        trackers.remove(preset.id)
-        pendingSnippets[preset.id] = WebTurnTracker.snippetOf(packet)
+        requireMemberId(memberId)
+        trackers.remove(memberId)
+        val snippet = WebTurnTracker.snippetOf(packet)
+        pendingSends[memberId] = PendingSend(presetId = preset.id, snippet = snippet)
         return script(
             preset,
+            memberId,
             """
             if (needsLogin()) return out('login');
             var packet = ${jsString(packet)};
@@ -171,6 +196,8 @@ object RoomWebBridge {
             }
             var baseline = assistantBlocks().length;
             var userBaseline = userBlocks().length;
+            var snippet = ${jsString(snippet)};
+            var matchedCountBefore = matchedUsers(snippet).length;
             var hrefBefore = location.href;
             if (!typeInto(c, packet)) {
               return out('error', {reason: 'could not type the room message into the composer; check the composer before retrying'});
@@ -184,9 +211,10 @@ object RoomWebBridge {
               var ev = new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true});
               c.dispatchEvent(ev);
             }
-            var evidence = sendEvidence(c, baseline, userBaseline);
+            var evidence = sendEvidence(c, baseline, userBaseline, snippet, matchedCountBefore);
             return out('dispatched', {via: via, evidence: evidence, baseline: baseline,
-              userBaseline: userBaseline, hrefBefore: hrefBefore, href: location.href});
+              userBaseline: userBaseline, matchedCountBefore: matchedCountBefore,
+              hrefBefore: hrefBefore, href: location.href});
             """.trimIndent(),
         )
     }
@@ -207,30 +235,48 @@ object RoomWebBridge {
      * there is no way to tell this turn's reply from an older
      * conversation's, so nothing is imported.
      */
-    fun pollScript(preset: WebPreset): String {
-        val tracker =
-            trackers[preset.id]
-                ?: return script(
-                    preset,
-                    """
-                    return out('error', {reason: 'the send baseline is missing (no dispatched ' +
-                      'send is being tracked); refusing to import an existing reply'});
-                    """.trimIndent(),
-                )
+    fun pollScript(
+        preset: WebPreset,
+        memberId: String,
+    ): String {
+        requireMemberId(memberId)
+        val tracker = trackers[memberId]
+        if (tracker == null || tracker.presetId != preset.id) {
+            return script(
+                preset,
+                memberId,
+                """
+                return out('error', {reason: 'the send baseline is missing (no dispatched ' +
+                  'send is being tracked for this member); refusing to import an existing reply'});
+                """.trimIndent(),
+            )
+        }
         return script(
             preset,
+            memberId,
             """
             if (needsLogin()) return out('login');
             var baseline = ${tracker.assistantBaseline};
+            var userBaseline = ${tracker.userBaseline};
+            var matchedCountBefore = ${tracker.matchedCountBefore};
             var hrefBefore = ${jsString(tracker.hrefBefore)};
             var snippet = ${jsString(tracker.packetSnippet)};
             var users = userBlocks();
             var assistants = assistantBlocks();
-            var matched = matchedUser(snippet);
+            var matchedList = matchedUsers(snippet);
+            var matchedCount = matchedList.length;
+            var matched = matchedCount ? matchedList[matchedCount - 1] : null;
+            // Fresh for this turn only: the snippet is static, so a matched
+            // block that already existed before the send is the previous
+            // turn's message. Anchoring on it would import its reply.
+            var freshMatched = matchedCount > matchedCountBefore &&
+              users.length > userBaseline;
             var navigated = location.href !== hrefBefore;
             var candidate = '';
-            if (matched) {
+            var candidateAnchored = false;
+            if (freshMatched && matched) {
               candidate = anchoredAssistantText(matched);
+              candidateAnchored = true;
             } else if (!navigated && assistants.length >= baseline) {
               var fresh = assistants.slice(baseline);
               candidate = fresh.length ? blockText(fresh[fresh.length - 1]).trim() : '';
@@ -239,7 +285,8 @@ object RoomWebBridge {
             return out('poll', {href: location.href,
               composerCleared: !!composer && composerText(composer).trim() === '',
               userCount: users.length, assistantCount: assistants.length,
-              userMatched: !!matched, generating: isGenerating(), text: candidate});
+              matchedCount: matchedCount, candidateAnchored: candidateAnchored,
+              generating: isGenerating(), text: candidate});
             """.trimIndent(),
         )
     }
@@ -254,7 +301,13 @@ object RoomWebBridge {
      * can only pend until its deadline and then fail — never import.
      */
     @Suppress("ReturnCount") // Strict parse: each bad shape fails with its own reason.
-    fun parseOutcome(rawResult: String?): WebBridgeOutcome {
+    fun parseOutcome(
+        memberId: String,
+        rawResult: String?,
+    ): WebBridgeOutcome {
+        if (memberId.isBlank()) {
+            return WebBridgeOutcome.Failed("the page bridge result has no member to belong to")
+        }
         if (rawResult.isNullOrBlank() || rawResult == "null") {
             return WebBridgeOutcome.Failed("the page bridge returned nothing")
         }
@@ -268,23 +321,30 @@ object RoomWebBridge {
                 .getOrElse { return WebBridgeOutcome.Failed("the page bridge returned unreadable data") }
         val status = obj.stringField("status")
         val presetId = obj.stringField("preset")
+        if (presetId.isBlank() || obj.stringField("member") != memberId) {
+            // Another member's page (or a page inventing fields) must not
+            // confirm, clear, or import into this member's turn.
+            return WebBridgeOutcome.Failed(
+                "the page bridge result does not belong to this member; refusing to use it",
+            )
+        }
         return when (status) {
             "ready" -> {
-                clearTurn(presetId)
+                clearTurn(memberId)
                 WebBridgeOutcome.Ready
             }
             "login" -> {
-                clearTurn(presetId)
+                clearTurn(memberId)
                 WebBridgeOutcome.NeedsLogin
             }
             "error" -> {
-                clearTurn(presetId)
+                clearTurn(memberId)
                 WebBridgeOutcome.Failed(
                     obj.stringField("reason").ifBlank { "the page bridge reported an unknown error" },
                 )
             }
-            "dispatched" -> parseDispatched(presetId, obj)
-            "poll" -> parsePoll(presetId, obj)
+            "dispatched" -> parseDispatched(memberId, presetId, obj)
+            "poll" -> parsePoll(memberId, presetId, obj)
             else -> WebBridgeOutcome.Failed("the page bridge reported an unknown status")
         }
     }
@@ -292,20 +352,27 @@ object RoomWebBridge {
     /** Arms the tracker from a dispatched answer, or fails loudly. */
     @Suppress("ReturnCount", "ComplexCondition") // Each malformed field refuses the dispatch.
     private fun parseDispatched(
+        memberId: String,
         presetId: String,
         obj: JsonObject,
     ): WebBridgeOutcome {
-        val snippet =
-            pendingSnippets.remove(presetId)
-                ?: return WebBridgeOutcome.Failed(
-                    "the page reported a send this bridge did not dispatch; refusing to track it",
-                )
+        val pending = pendingSends[memberId]
+        if (pending == null || pending.presetId != presetId) {
+            return WebBridgeOutcome.Failed(
+                "the page reported a send this bridge did not dispatch for this member; " +
+                    "refusing to track it",
+            )
+        }
+        pendingSends.remove(memberId)
         val baseline = obj.intField("baseline")
         val userBaseline = obj.intField("userBaseline")
+        val matchedCountBefore = obj.intField("matchedCountBefore")
         val hrefBefore = obj.stringField("hrefBefore")
         val href = obj.stringField("href")
         val evidence = obj.stringField("evidence")
         if (baseline == null || baseline < 0 || userBaseline == null || userBaseline < 0 ||
+            matchedCountBefore == null || matchedCountBefore < 0 ||
+            matchedCountBefore > userBaseline ||
             hrefBefore.isBlank() || href.isBlank() ||
             (evidence.isNotEmpty() && evidence !in SEND_EVIDENCE)
         ) {
@@ -313,12 +380,15 @@ object RoomWebBridge {
                 "the page did not report a valid send baseline; refusing to import a reply",
             )
         }
-        trackers[presetId] =
+        trackers[memberId] =
             WebTurnTracker(
+                memberId = memberId,
+                presetId = presetId,
                 assistantBaseline = baseline,
                 userBaseline = userBaseline,
+                matchedCountBefore = matchedCountBefore,
                 hrefBefore = hrefBefore,
-                packetSnippet = snippet,
+                packetSnippet = pending.snippet,
                 dispatchedAtMillis = System.currentTimeMillis(),
                 initiallyConfirmed = evidence.isNotEmpty(),
                 initiallyNavigated = href != hrefBefore,
@@ -329,26 +399,30 @@ object RoomWebBridge {
     /** Decides one poll observation through the armed tracker. */
     @Suppress("ComplexCondition") // Every unreadable poll field refuses the import.
     private fun parsePoll(
+        memberId: String,
         presetId: String,
         obj: JsonObject,
     ): WebBridgeOutcome {
-        val tracker =
-            trackers[presetId]
-                ?: return WebBridgeOutcome.Failed(
-                    "the send baseline is missing (no dispatched send is being tracked); " +
-                        "refusing to import an existing reply",
-                )
+        val tracker = trackers[memberId]
+        if (tracker == null || tracker.presetId != presetId) {
+            return WebBridgeOutcome.Failed(
+                "the send baseline is missing (no dispatched send is being tracked " +
+                    "for this member); refusing to import an existing reply",
+            )
+        }
         val href = obj.stringField("href")
         val userCount = obj.intField("userCount")
         val assistantCount = obj.intField("assistantCount")
+        val matchedCount = obj.intField("matchedCount")
         val composerCleared = obj.boolField("composerCleared")
-        val userMatched = obj.boolField("userMatched")
+        val candidateAnchored = obj.boolField("candidateAnchored")
         val generating = obj.boolField("generating")
         if (href.isBlank() || userCount == null || userCount < 0 ||
             assistantCount == null || assistantCount < 0 ||
-            composerCleared == null || userMatched == null || generating == null
+            matchedCount == null || matchedCount < 0 || matchedCount > userCount ||
+            composerCleared == null || candidateAnchored == null || generating == null
         ) {
-            clearTurn(presetId)
+            clearTurn(memberId)
             return WebBridgeOutcome.Failed("the page bridge returned an unreadable poll result")
         }
         val decision =
@@ -358,7 +432,8 @@ object RoomWebBridge {
                     composerCleared = composerCleared,
                     userCount = userCount,
                     assistantCount = assistantCount,
-                    userMatched = userMatched,
+                    matchedCount = matchedCount,
+                    candidateAnchored = candidateAnchored,
                     generating = generating,
                     candidateText = obj.stringField("text"),
                 ),
@@ -373,16 +448,20 @@ object RoomWebBridge {
                     WebBridgeOutcome.Reply(decision.text)
                 }
             is WebTurnDecision.Failed -> {
-                clearTurn(presetId)
+                clearTurn(memberId)
                 WebBridgeOutcome.Failed(decision.reason)
             }
         }
     }
 
-    private fun clearTurn(presetId: String) {
-        if (presetId.isEmpty()) return
-        trackers.remove(presetId)
-        pendingSnippets.remove(presetId)
+    private fun clearTurn(memberId: String) {
+        if (memberId.isEmpty()) return
+        trackers.remove(memberId)
+        pendingSends.remove(memberId)
+    }
+
+    private fun requireMemberId(memberId: String) {
+        require(memberId.isNotBlank()) { "memberId must not be blank" }
     }
 
     private fun JsonObject.stringField(name: String): String =
@@ -407,6 +486,7 @@ object RoomWebBridge {
     @Suppress("LongMethod") // One shared JS helper block plus the callers body.
     private fun script(
         preset: WebPreset,
+        memberId: String,
         body: String,
     ): String {
         val composer = selectorArray(preset.composerSelectors + GENERIC_COMPOSER)
@@ -417,7 +497,8 @@ object RoomWebBridge {
         return """
             (function() {
               function out(status, extra) {
-                var o = {status: status, preset: ${jsString(preset.id)}};
+                var o = {status: status, preset: ${jsString(preset.id)},
+                  member: ${jsString(memberId)}};
                 if (extra) { for (var k in extra) o[k] = extra[k]; }
                 return JSON.stringify(o);
               }
@@ -469,21 +550,23 @@ object RoomWebBridge {
               function userBlocks() { return blocksFor($user); }
               function blockText(el) { return el ? (el.innerText || el.textContent || '') : ''; }
               function normalizeText(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
-              // Our own sent message rendered as a user block, if present:
-              // the last block whose normalized text contains the packet
-              // snippet (exact match for a very short snippet, so a stray
-              // short string cannot anchor an import). This is the proof
-              // that survives navigation to the new conversation.
-              function matchedUser(snippet) {
-                if (!snippet) return null;
+              // Every user block rendering the packet snippet, in document
+              // order (exact match for a very short snippet, so a stray
+              // short string cannot anchor an import). The count matters,
+              // not just presence: the snippet is static across turns, so
+              // only a count beyond the pre-send matchedCountBefore proves
+              // THIS turn's message rendered — a pre-existing match is an
+              // earlier turn's block and anchors its reply, not ours.
+              function matchedUsers(snippet) {
+                var found = [];
+                if (!snippet) return found;
                 var users = userBlocks();
-                var found = null;
                 for (var i = 0; i < users.length; i++) {
                   var text = normalizeText(blockText(users[i]));
                   var hit = snippet.length >= 12
                     ? text.indexOf(snippet) >= 0
                     : text === snippet;
-                  if (hit) found = users[i];
+                  if (hit) found.push(users[i]);
                 }
                 return found;
               }
@@ -533,11 +616,14 @@ object RoomWebBridge {
               // Evidence already visible in the click tick, if any. Empty
               // is not failure: the poll phase confirms asynchronously.
               // A URL change is not evidence and is not reported here.
-              function sendEvidence(composer, baseline, userBaseline) {
+              function sendEvidence(composer, baseline, userBaseline, snippet, matchedCountBefore) {
                 if (needsLogin()) return '';
                 var current = document.contains(composer) ? composer : findComposer();
                 if (current && composerText(current).trim() === '') return 'composer-cleared';
-                if (userBlocks().length > userBaseline) return 'user-message';
+                // Our message specifically: a new user block that newly
+                // matches the snippet, not any pre-existing matched block.
+                if (userBlocks().length > userBaseline &&
+                    matchedUsers(snippet).length > matchedCountBefore) return 'user-message';
                 if (assistantBlocks().length > baseline) return 'assistant-started';
                 if (isGenerating()) return 'generating';
                 return '';

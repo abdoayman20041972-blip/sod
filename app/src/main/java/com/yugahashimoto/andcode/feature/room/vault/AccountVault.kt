@@ -167,6 +167,259 @@ fun isNeedsYouExpired(
 fun needsYouActionable(failure: FailureClass): Boolean = failure == FailureClass.SESSION_EXPIRED || failure == FailureClass.HUMAN_CHALLENGE
 
 /**
+ * Classifies a provider/tool failure message into a [FailureClass] for
+ * the live "needs you" producer. Only call this where the message is
+ * the provider's own status text (an HTTP status, a session/challenge/
+ * limit error), never on room configuration wording: the classes must
+ * not blur, so anything without a clear signal stays
+ * [FailureClass.UNKNOWN] instead of being dressed as another class.
+ *
+ * Precedence when several signals appear together: a human challenge
+ * first (a 403 challenge page needs the owner, not a re-sign-in), then
+ * a rate limit, then an explicit block/ban (a banned account answering
+ * 403 is blocked, not merely signed out), then an expired session,
+ * then network/5xx.
+ */
+fun classifyFailureMessage(message: String): FailureClass {
+    val text = message.lowercase()
+    return when {
+        HUMAN_CHALLENGE_SIGNALS.any { it in text } -> FailureClass.HUMAN_CHALLENGE
+        RATE_LIMITED_SIGNALS.any { it in text } || HTTP_429.containsMatchIn(text) ->
+            FailureClass.RATE_LIMITED
+        BLOCKED_SIGNALS.any { it in text } -> FailureClass.BLOCKED
+        SESSION_EXPIRED_SIGNALS.any { it in text } || HTTP_401_403.containsMatchIn(text) ->
+            FailureClass.SESSION_EXPIRED
+        NETWORK_SIGNALS.any { it in text } || HTTP_5XX.containsMatchIn(text) ->
+            FailureClass.NETWORK
+        else -> FailureClass.UNKNOWN
+    }
+}
+
+private val HTTP_401_403 = Regex("""\b(401|403)\b""")
+private val HTTP_429 = Regex("""\b429\b""")
+private val HTTP_5XX = Regex("""\b5\d\d\b""")
+
+private val HUMAN_CHALLENGE_SIGNALS =
+    listOf(
+        "captcha",
+        "challenge",
+        "device approval",
+        "approve on your",
+        "verify it's you",
+        "verify it\u2019s you",
+        "human verification",
+        "passkey",
+        "two-factor",
+        "two factor",
+        "2fa",
+        "checkpoint",
+    )
+
+private val RATE_LIMITED_SIGNALS =
+    listOf(
+        "rate limit",
+        "rate-limit",
+        "ratelimit",
+        "too many requests",
+        "quota exceeded",
+        "quota exhausted",
+        "usage limit",
+        "limit reached",
+    )
+
+private val BLOCKED_SIGNALS =
+    listOf(
+        "blocked",
+        "banned",
+        "account suspended",
+        "account disabled",
+        "account restricted",
+        "access denied for this account",
+    )
+
+private val SESSION_EXPIRED_SIGNALS =
+    listOf(
+        "session expired",
+        "session has expired",
+        "session ended",
+        "session invalid",
+        "invalid session",
+        "signed out",
+        "not signed in",
+        "no longer signed in",
+        "needs sign-in",
+        "session expired or",
+        "sign in again",
+        "sign-in required",
+        "sign in required",
+        "please sign in",
+        "log in again",
+        "login required",
+        "unauthorized",
+        "unauthenticated",
+        "authentication failed",
+        "authentication required",
+        "token expired",
+        "expired token",
+        "invalid token",
+        "credential expired",
+        "credentials expired",
+    )
+
+private val NETWORK_SIGNALS =
+    listOf(
+        "network",
+        "timeout",
+        "timed out",
+        "connection",
+        "could not connect",
+        "unreachable",
+        "offline",
+        "dns",
+        "socket",
+        "econn",
+        "service unavailable",
+        "bad gateway",
+        "gateway timeout",
+        "temporarily unavailable",
+        "server error",
+    )
+
+/**
+ * What the owner must be told about the vault itself, as opposed to one
+ * member. A quarantined vault file (the unopenable file was moved aside
+ * instead of deleted) and a degraded vault (encryption could not be
+ * opened, so saved sign-ins are unavailable and new ones cannot be
+ * saved) must never be silent: without this signal the members simply
+ * look never-enrolled or not responding, and the owner has no idea
+ * their saved sign-ins were set aside. [NONE] is the only quiet state.
+ */
+enum class VaultOwnerSignal {
+    NONE,
+    QUARANTINED,
+    UNAVAILABLE,
+    QUARANTINED_UNAVAILABLE,
+}
+
+/** The owner signal for a vault opened with these two facts. */
+fun vaultOwnerSignalFor(
+    quarantined: Boolean,
+    degraded: Boolean,
+): VaultOwnerSignal =
+    when {
+        quarantined && degraded -> VaultOwnerSignal.QUARANTINED_UNAVAILABLE
+        quarantined -> VaultOwnerSignal.QUARANTINED
+        degraded -> VaultOwnerSignal.UNAVAILABLE
+        else -> VaultOwnerSignal.NONE
+    }
+
+/** One member's resolved health, as the needs-you producer consumes it. */
+data class MemberHealthSnapshot(
+    val memberId: String,
+    val memberName: String,
+    val enabled: Boolean,
+    val health: MemberHealthState,
+)
+
+/**
+ * Owner-language texts for the two derived "needs you" items, supplied
+ * by the Android layer from string resources (`sod_strings.xml`, every
+ * locale) so this pure layer holds no hardcoded owner sentences and
+ * the inbox follows the app locale.
+ */
+data class NeedsYouDerivedTexts(
+    val signedOutWhatHappened: String,
+    val signedOutAfterYouFinish: String,
+    val unreadableWhatHappened: String,
+    val unreadableAfterYouFinish: String,
+)
+
+/**
+ * The needs-you producer: the inbox the owner sees is the stored items
+ * PLUS the failure states that can be derived from member health, so
+ * the inbox fills even when nothing recorded an item.
+ *
+ * Stored items are the only source for the failures health cannot
+ * reconstruct — a human challenge, a rate limit, a block, a network
+ * failure during a turn ([MemberHealthState.NEEDS_YOU] and an enabled
+ * member's [MemberHealthState.PAUSED] exist only because a stored item
+ * says so). Recording those at turn-failure time is the coordinator's
+ * job; this derivation never invents them from a state word alone.
+ *
+ * Two states DO derive an item when no stored item covers the member:
+ * - [MemberHealthState.SIGNED_OUT] with no stored item means the
+ *   credential passed its stated expiry: a [FailureClass.SESSION_EXPIRED]
+ *   the owner can finish by signing in again.
+ * - [MemberHealthState.NOT_RESPONDING] with no stored item and a vault
+ *   that opened means this member's stored entry is corrupt/unreadable:
+ *   an [FailureClass.UNKNOWN] item with no finish button, because
+ *   re-signing in over a corrupt entry is refused until the member is
+ *   edited or re-added. When the vault itself is unavailable every
+ *   member reads not-responding for the same one reason, so the
+ *   per-member items are suppressed and the single vault banner
+ *   ([VaultOwnerSignal]) carries that signal instead of a flood.
+ *
+ * [MemberHealthState.PREPARING] never derives an item: it covers
+ * pre-vault and manual members and a verification merely gone stale,
+ * none of which is a failure the owner must act on. Disabled members
+ * derive nothing and their stored items stay hidden. Derived items
+ * are not persisted: they exist exactly while the condition does, so
+ * they can never freeze a member past the fix the way a stored item
+ * could, and they need no TTL.
+ */
+fun deriveNeedsYouItems(
+    members: List<MemberHealthSnapshot>,
+    storedItems: List<NeedsYouItem>,
+    vaultSignal: VaultOwnerSignal,
+    nowMillis: Long,
+    texts: NeedsYouDerivedTexts,
+): List<NeedsYouItem> {
+    val enabledIds = members.filter { it.enabled }.map { it.memberId }.toSet()
+    // Newest stored item per enabled member; a stored item always wins
+    // over a derived one for the same member (it knows what happened).
+    val stored =
+        storedItems
+            .filter { it.memberId in enabledIds }
+            .sortedByDescending { it.createdAtMillis }
+            .distinctBy { it.memberId }
+    val storedIds = stored.map { it.memberId }.toSet()
+    val vaultUnavailable =
+        vaultSignal == VaultOwnerSignal.UNAVAILABLE ||
+            vaultSignal == VaultOwnerSignal.QUARANTINED_UNAVAILABLE
+    val derived =
+        members
+            .filter { it.enabled && it.memberId !in storedIds }
+            .mapNotNull { member ->
+                when (member.health) {
+                    MemberHealthState.SIGNED_OUT ->
+                        NeedsYouItem(
+                            memberId = member.memberId,
+                            memberName = member.memberName,
+                            failure = FailureClass.SESSION_EXPIRED,
+                            whatHappened = texts.signedOutWhatHappened,
+                            afterYouFinish = texts.signedOutAfterYouFinish,
+                            createdAtMillis = nowMillis,
+                        )
+                    MemberHealthState.NOT_RESPONDING ->
+                        if (vaultUnavailable) {
+                            null
+                        } else {
+                            NeedsYouItem(
+                                memberId = member.memberId,
+                                memberName = member.memberName,
+                                failure = FailureClass.UNKNOWN,
+                                whatHappened = texts.unreadableWhatHappened,
+                                afterYouFinish = texts.unreadableAfterYouFinish,
+                                createdAtMillis = nowMillis,
+                            )
+                        }
+                    else -> null
+                }
+            }
+    return (stored + derived).sortedByDescending { it.createdAtMillis }
+}
+
+/**
  * True when a live turn belongs to [memberId]. Working is matched by
  * member id, never by mention slug: two rooms may hold members with the
  * same slug on different accounts, and one room's work must not mark the
@@ -346,3 +599,36 @@ fun vaultIdentityForMember(
         else -> null
     }
 }
+
+/**
+ * Whether a guest-home wipe may proceed, skip, or must fail, decided
+ * from what is actually on disk. A null rootfs from the runtime layer
+ * conflates "never installed" with "metadata corrupt or rootfs
+ * missing": in the first case no guest home can exist and skipping the
+ * wipe is honest, in the second a live session home may still sit in
+ * the rootfs and reporting the member deleted would be a false
+ * success. Only [NO_RUNTIME] may skip; [CORRUPT] must fail explicitly
+ * so the deletion is retried after the runtime is repaired.
+ */
+enum class HomeWipeRootfsState {
+    /** No metadata and no rootfs: no guest home exists to wipe. */
+    NO_RUNTIME,
+
+    /** Metadata readable and rootfs present: wipe the homes. */
+    READY,
+
+    /** Exactly one of metadata/rootfs present, or metadata unreadable. */
+    CORRUPT,
+}
+
+/** [HomeWipeRootfsState] for the runtime files a home wipe found. */
+fun homeWipeRootfsState(
+    metadataExists: Boolean,
+    metadataReadable: Boolean,
+    rootfsExists: Boolean,
+): HomeWipeRootfsState =
+    when {
+        !metadataExists && !rootfsExists -> HomeWipeRootfsState.NO_RUNTIME
+        metadataExists && metadataReadable && rootfsExists -> HomeWipeRootfsState.READY
+        else -> HomeWipeRootfsState.CORRUPT
+    }
