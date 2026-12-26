@@ -125,6 +125,13 @@ class RoomViewModel(
         viewModelScope.launch { onResult(coordinator.deleteMember(roomId, memberId)) }
     }
 
+    fun deleteRoom(
+        roomId: String,
+        onResult: (RoomDeleteResult) -> Unit,
+    ) {
+        viewModelScope.launch { onResult(coordinator.deleteRoom(roomId)) }
+    }
+
     fun tasks(roomId: String): Flow<List<TaskEntity>> = repository.observeTasks(roomId)
 
     /** Interrupted turns awaiting the owner's continue/dismiss decision (5d). */

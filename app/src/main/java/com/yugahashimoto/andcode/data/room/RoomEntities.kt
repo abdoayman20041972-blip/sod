@@ -171,8 +171,10 @@ data class ApprovalRecordEntity(
 )
 
 /**
- * Phase 5f append-only audit event. The DAO offers insert and read only - no
- * update, no delete - so history cannot be rewritten from inside the app.
+ * Phase 5f append-only audit event. While the room exists the DAO offers
+ * insert and read only - no update, no per-event delete - so history cannot
+ * be rewritten from inside the app; whole-room deletion by the owner is
+ * the one delete, removing the room and its trail together.
  *
  * An event records that something happened, never what was said: no context
  * packet text, no member reply, no user message, no secret. [detail] is a

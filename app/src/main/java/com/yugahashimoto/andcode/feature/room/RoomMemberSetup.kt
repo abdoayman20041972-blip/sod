@@ -14,14 +14,16 @@ import com.yugahashimoto.andcode.runtime.local.AgentPaths
  * service); an account profile is a neutral descriptor with no token, key, or
  * credential; nothing rotates or falls back between accounts.
  *
- * Owner decision (2026-12-25, final): the first screen is only this, in
- * order — room name, provider, account, function (roles), model. The
+ * Owner decision (2026-12-25, then two steps 2026-12-26): step one is
+ * room name, provider, account, and model; step two is function (roles),
+ * the editable member/mention name, and the plan/build permission. The
  * account is picked by the name the owner wrote for it, or a new account is
  * created simply by writing a new name; a new internal profile is named
  * after the room automatically, with no field for it. There is no profile
- * screen, no source field, and no warning. The member/mention name derives
- * automatically; it is not a field. The account default model is
- * preselected and changing it is optional.
+ * screen, no source field, and no warning. The mention name starts derived
+ * from the account/room and stays editable, checked for format and
+ * duplication. The account default model is preselected and changing it
+ * is optional.
  */
 
 /** How this member's internal account profile is resolved on save. */
@@ -151,6 +153,56 @@ enum class MemberSetupResult {
     MEMBER_NOT_FOUND,
     ROOM_RUNNING,
 }
+
+/** Why deleting a whole room was refused; [SUCCESS] carries nothing extra. */
+enum class RoomDeleteResult {
+    SUCCESS,
+    ROOM_NOT_FOUND,
+    ROOM_RUNNING,
+}
+
+/** Pure delete-room gate: a running room is never deleted under its live turn. */
+fun roomDeleteRefusal(
+    roomExists: Boolean,
+    roomRunning: Boolean,
+): RoomDeleteResult? =
+    when {
+        !roomExists -> RoomDeleteResult.ROOM_NOT_FOUND
+        roomRunning -> RoomDeleteResult.ROOM_RUNNING
+        else -> null
+    }
+
+/**
+ * Why an owner-written mention name cannot be confirmed, or null when it can:
+ * the parser must be able to route it and no other member may answer to it.
+ */
+fun mentionSlugError(
+    slug: String,
+    members: List<MemberEntity>,
+    excludingMemberId: String? = null,
+): MemberSetupResult? =
+    when {
+        !isValidMentionSlug(slug.trim()) -> MemberSetupResult.INVALID_SLUG
+        isSlugTaken(members, slug.trim(), excludingMemberId) -> MemberSetupResult.SLUG_TAKEN
+        else -> null
+    }
+
+/**
+ * Whether setup step one may advance: room name (when creating), account,
+ * tool-specific setup, and model are settled there; role, mention name, and
+ * plan/build wait for step two and never block advancing.
+ */
+@Suppress("LongParameterList") // The step-one fields, checked together.
+fun memberSetupFirstStepReady(
+    roomName: String,
+    accountName: String,
+    roomNameRequired: Boolean,
+    externalSetupValid: Boolean,
+    modelReady: Boolean,
+): Boolean =
+    canConfirmMemberSetup(roomName, accountName, roomNameRequired) &&
+        externalSetupValid &&
+        modelReady
 
 /** The persisted provider/model pair for a confirmed [ModelChoice]. */
 data class ProviderModel(
@@ -300,9 +352,10 @@ fun isSlugTaken(
 private const val FALLBACK_SLUG = "member"
 
 /**
- * Derives the member/mention name automatically — it is not a field on the
- * setup screen. Runs of characters the parser cannot route collapse to one
- * hyphen, edge hyphens/underscores drop, and a name with nothing routable —
+ * Derives the starting member/mention name shown in the editable field on
+ * step two of the setup screen. Runs of characters the parser cannot route
+ * collapse to one hyphen, edge hyphens/underscores drop, and a name with
+ * nothing routable —
  * or one landing on the reserved @all — falls back to a plain slug. When
  * the result is already taken in the room, a numeric suffix keeps it unique.
  */

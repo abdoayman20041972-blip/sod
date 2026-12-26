@@ -133,6 +133,10 @@
     <string name="sod_room_delete_member">Delete member</string>
     <string name="sod_room_delete_member_title">Delete @%1$s?</string>
     <string name="sod_room_delete_member_body">The member and its session binding are removed. Its messages stay in the transcript as history, and no new leader is chosen automatically. This cannot be undone.</string>
+    <string name="sod_room_delete_room">Eliminar sala</string>
+    <string name="sod_room_delete_room_title">¿Eliminar la sala «%1$s»?</string>
+    <string name="sod_room_delete_room_body">Se eliminarán la sala y sus miembros, mensajes, tareas, ejecuciones, aprobaciones y auditoría locales. Los archivos del espacio de trabajo, las cuentas y los inicios de sesión se conservan. Esto no se puede deshacer.</string>
+    <string name="sod_room_delete_room_running">Esta sala está en ejecución. Detenla primero y luego elimínala.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>

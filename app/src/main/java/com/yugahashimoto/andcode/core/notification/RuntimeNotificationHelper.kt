@@ -471,6 +471,11 @@ class RuntimeNotificationHelper(private val context: Context) {
         safeNotify(roomNotificationId(roomId, "interrupted"), notification)
     }
 
+    /** The room is gone (deleted by the owner); its deep link must not linger. */
+    fun cancelRoomInterrupted(roomId: String) {
+        runCatching { manager.cancel(roomNotificationId(roomId, "interrupted")) }
+    }
+
     /**
      * Opens [roomId]'s room via its `sod://room/<id>` deep link. The data URI
      * is part of PendingIntent identity, so different rooms never share one

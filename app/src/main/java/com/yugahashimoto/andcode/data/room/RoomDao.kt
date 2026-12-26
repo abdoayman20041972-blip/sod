@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /** Rooms themselves: listing, lookup, and upsert. */
@@ -16,6 +17,9 @@ interface RoomsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRoom(room: RoomEntity)
+
+    @Query("DELETE FROM rooms WHERE id = :roomId")
+    suspend fun deleteRoom(roomId: String)
 }
 
 /** Saved account-profile descriptors, reusable across rooms (5e). */
@@ -59,6 +63,9 @@ interface RoomMembersDao {
     @Query("DELETE FROM room_members WHERE id = :memberId")
     suspend fun deleteMember(memberId: String)
 
+    @Query("DELETE FROM room_members WHERE roomId = :roomId")
+    suspend fun deleteMembersOfRoom(roomId: String)
+
     /** Leadership is single: making one member leader clears the rest (5e). */
     @Query("UPDATE room_members SET isLeader = 0 WHERE roomId = :roomId AND id != :exceptMemberId")
     suspend fun clearOtherLeaders(
@@ -88,6 +95,12 @@ interface MemberSessionsDao {
      */
     @Query("DELETE FROM member_sessions WHERE memberId = :memberId")
     suspend fun deleteMemberSessions(memberId: String)
+
+    @Query(
+        "DELETE FROM member_sessions WHERE memberId IN " +
+            "(SELECT id FROM room_members WHERE roomId = :roomId)",
+    )
+    suspend fun deleteMemberSessionsOfRoom(roomId: String)
 }
 
 /** Room messages and their per-room sequence numbers. */
@@ -109,6 +122,9 @@ interface RoomMessagesDao {
         roomId: String,
         afterSeq: Long,
     ): List<RoomMessageEntity>
+
+    @Query("DELETE FROM room_messages WHERE roomId = :roomId")
+    suspend fun deleteMessagesOfRoom(roomId: String)
 }
 
 /** Tasks, agent runs, and approval records. */
@@ -159,6 +175,12 @@ interface RoomRunsDao {
      */
     @Query("SELECT * FROM room_runs WHERE state IN ('sending', 'running', 'resume-claimed')")
     suspend fun unfinishedRuns(): List<RunEntity>
+
+    @Query("DELETE FROM room_tasks WHERE roomId = :roomId")
+    suspend fun deleteTasksOfRoom(roomId: String)
+
+    @Query("DELETE FROM room_runs WHERE roomId = :roomId")
+    suspend fun deleteRunsOfRoom(roomId: String)
 }
 
 /** Approval records: written by the gateway, readable since 5f. */
@@ -171,12 +193,15 @@ interface ApprovalRecordsDao {
 
     @Query("SELECT * FROM approval_records WHERE roomId = :roomId ORDER BY decidedAtMillis DESC")
     suspend fun approvalRecords(roomId: String): List<ApprovalRecordEntity>
+
+    @Query("DELETE FROM approval_records WHERE roomId = :roomId")
+    suspend fun deleteApprovalRecordsOfRoom(roomId: String)
 }
 
 /**
- * Phase 5f audit trail: insert and read only. There is deliberately no update
- * or delete here - the trail is append-only, and no event ever carries packet
- * or reply text (see [RoomAuditEventEntity]).
+ * Phase 5f audit trail: insert and read only while the room exists. The one
+ * delete is whole-room deletion by the owner, which removes the room and all
+ * of its local data together; no event ever carries packet or reply text.
  */
 interface RoomAuditDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -187,6 +212,9 @@ interface RoomAuditDao {
 
     @Query("SELECT * FROM room_audit_events WHERE roomId = :roomId ORDER BY createdAtMillis ASC, rowid ASC")
     suspend fun auditEvents(roomId: String): List<RoomAuditEventEntity>
+
+    @Query("DELETE FROM room_audit_events WHERE roomId = :roomId")
+    suspend fun deleteAuditEventsOfRoom(roomId: String)
 }
 
 /**
@@ -202,4 +230,21 @@ interface RoomDao :
     RoomMessagesDao,
     RoomRunsDao,
     ApprovalRecordsDao,
-    RoomAuditDao
+    RoomAuditDao {
+    /**
+     * Whole-room deletion as one transaction: either the room and every
+     * local row belonging to it go together, or nothing does. Account
+     * profiles are not room rows and are deliberately left untouched.
+     */
+    @Transaction
+    suspend fun deleteRoomCascade(roomId: String) {
+        deleteMemberSessionsOfRoom(roomId)
+        deleteMessagesOfRoom(roomId)
+        deleteTasksOfRoom(roomId)
+        deleteRunsOfRoom(roomId)
+        deleteApprovalRecordsOfRoom(roomId)
+        deleteAuditEventsOfRoom(roomId)
+        deleteMembersOfRoom(roomId)
+        deleteRoom(roomId)
+    }
+}
