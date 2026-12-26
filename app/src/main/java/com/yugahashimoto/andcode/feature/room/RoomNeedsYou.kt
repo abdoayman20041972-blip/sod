@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.feature.room.vault.MemberHealthState
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
+import com.yugahashimoto.andcode.feature.room.vault.VaultOwnerSignal
 import com.yugahashimoto.andcode.feature.room.vault.needsYouActionable
 
 /*
@@ -116,6 +118,53 @@ internal fun NeedsYouInbox(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The vault's own owner signal, shown above the inbox whenever the
+ * saved sign-ins were set aside (quarantined) or cannot be opened at
+ * all. This is the visible state a quarantine used to lack: without
+ * it, members whose sign-ins were moved aside simply looked
+ * never-enrolled and nothing told the owner why. Plain words only —
+ * no vault/quarantine vocabulary — and no finish button: there is no
+ * single member to finish, the owner signs in again per member (or
+ * waits out an unavailable vault), and the set-aside copy stays kept
+ * on the device for repair.
+ */
+@Composable
+internal fun VaultOwnerSignalBanner(
+    signal: VaultOwnerSignal,
+    modifier: Modifier = Modifier,
+) {
+    if (signal == VaultOwnerSignal.NONE) return
+    Card(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.sod_needs_you_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text =
+                    stringResource(
+                        when (signal) {
+                            VaultOwnerSignal.QUARANTINED -> R.string.sod_vault_banner_quarantined
+                            VaultOwnerSignal.UNAVAILABLE -> R.string.sod_vault_banner_unavailable
+                            VaultOwnerSignal.QUARANTINED_UNAVAILABLE ->
+                                R.string.sod_vault_banner_quarantined_unavailable
+                            // Unreachable: NONE returned above; a real
+                            // resource keeps this exhaustive without a
+                            // hardcoded empty owner sentence.
+                            VaultOwnerSignal.NONE -> R.string.sod_needs_you_empty
+                        },
+                    ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }

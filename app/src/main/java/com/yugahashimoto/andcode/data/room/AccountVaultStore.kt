@@ -106,6 +106,35 @@ class AccountVaultStore(
     private constructor(handle: EncryptedPreferences.Handle) :
         this(handle.preferences, handle.degraded, handle.quarantined)
 
+    /**
+     * Members whose credential is being captured before their row
+     * exists (room/member creation captures the GLM key first, then
+     * inserts the row). Guarded by this store's monitor, the same lock
+     * every capture and prune runs under, so registration, capture, and
+     * prune are serialized: a prune whose known-member snapshot predates
+     * the new row must not delete the just-captured key as an orphan.
+     * In-memory only — a process death mid-creation leaves a true
+     * orphan the next startup prune removes.
+     */
+    private val pendingCaptures = mutableSetOf<String>()
+
+    /**
+     * Marks [memberId] as mid-capture; [pruneOrphansChecked] skips it
+     * until [endPendingCapture]. Callers must end it in a finally once
+     * the member row is inserted (or creation is abandoned), or the
+     * entry is exempt from pruning for the life of the process.
+     */
+    @Synchronized
+    fun beginPendingCapture(memberId: String) {
+        pendingCaptures += memberId
+    }
+
+    /** Ends a [beginPendingCapture]; the entry prunes normally again. */
+    @Synchronized
+    fun endPendingCapture(memberId: String) {
+        pendingCaptures -= memberId
+    }
+
     /** The member's entry, parsed defensively; never throws on damaged data. */
     @Synchronized
     fun entryState(memberId: String): VaultEntryState {
@@ -417,12 +446,17 @@ class AccountVaultStore(
      * outcome honestly: [VaultPruneResult.failed] names orphans whose
      * wipe did not complete, and an unenumerable or degraded vault is a
      * failure, not a clean bill. Run at startup against every member id
-     * in the database, and after deletions as the backstop.
+     * in the database, and after deletions as the backstop. A member
+     * mid-capture ([beginPendingCapture]) is never an orphan here: its
+     * key was captured before its row landed, and the caller's snapshot
+     * may predate both. Capture and prune serialize on this store's
+     * monitor, so a capture either completes before the prune
+     * enumerates (and is protected) or after it (and survives).
      */
     @Synchronized
     fun pruneOrphansChecked(knownMemberIds: Set<String>): VaultPruneResult {
         val stored = memberIdsOrNull() ?: return VaultPruneResult(enumerationFailed = true)
-        val orphans = stored - knownMemberIds
+        val orphans = stored - knownMemberIds - pendingCaptures
         if (orphans.isEmpty()) return VaultPruneResult()
         return if (removeAll(orphans)) {
             VaultPruneResult(removed = orphans)

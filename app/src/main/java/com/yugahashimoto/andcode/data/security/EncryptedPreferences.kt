@@ -43,11 +43,15 @@ object EncryptedPreferences {
         /** True when encryption could not be opened and [preferences] is only in memory. */
         val degraded: Boolean,
         /**
-         * True when recovery moved an unopenable file aside to a
-         * quarantined copy instead of deleting it. The secrets in that
-         * copy still exist on disk under the kept master key; the fresh
-         * file behind [preferences] starts empty, and the caller must
-         * not present that as "nothing was ever stored".
+         * True when a quarantined copy of this file exists: recovery
+         * moved the unopenable file aside instead of deleting it, in
+         * this open or an earlier one. The secrets in that copy still
+         * exist on disk under the kept master key; the fresh file
+         * behind [preferences] starts empty, and the caller must not
+         * present that as "nothing was ever stored". Reporting only
+         * the open that moved the file would go silent again on the
+         * next launch — before the owner ever saw it — so an existing
+         * copy keeps reporting until it is repaired or removed.
          */
         val quarantined: Boolean = false,
     )
@@ -121,11 +125,13 @@ object EncryptedPreferences {
                 },
             )
         // InMemorySharedPreferences is only ever the recovery fallback,
-        // so its presence is exactly the degraded signal.
+        // so its presence is exactly the degraded signal. Quarantine
+        // also reports a copy left by an earlier open: the owner signal
+        // must survive a restart, not just the launch that moved it.
         return Handle(
             preferences = preferences,
             degraded = preferences is InMemorySharedPreferences,
-            quarantined = quarantined.get(),
+            quarantined = quarantined.get() || hasQuarantinedCopy(sharedPreferencesFile(context, name)),
         )
     }
 
@@ -188,4 +194,24 @@ internal fun quarantinePreferencesFile(
         candidate = File(file.parentFile, "$base.quarantined-$nowMillis-${suffix++}.xml")
     }
     return if (file.renameTo(candidate)) candidate else null
+}
+
+/**
+ * True when a quarantined copy of [file] (`<name>.quarantined-*.xml`,
+ * as [quarantinePreferencesFile] names it) sits beside it. Only this
+ * file's own copies count — another preferences file's quarantine is
+ * that file's signal, not this one's — and an unlistable directory
+ * answers false rather than throwing into the open path; the move in
+ * the current open is still reported by the caller.
+ */
+internal fun hasQuarantinedCopy(file: File): Boolean {
+    val parent = file.parentFile ?: return false
+    val prefix = file.name.removeSuffix(".xml") + ".quarantined-"
+    val siblings =
+        try {
+            parent.listFiles()
+        } catch (_: Exception) {
+            null
+        } ?: return false
+    return siblings.any { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".xml") }
 }

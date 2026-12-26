@@ -1,6 +1,9 @@
 package com.yugahashimoto.andcode.feature.room
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
@@ -16,10 +19,17 @@ import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
 import com.yugahashimoto.andcode.data.room.VaultEntryState
+import com.yugahashimoto.andcode.data.security.EncryptedPreferences
+import com.yugahashimoto.andcode.data.security.InMemorySharedPreferences
 import com.yugahashimoto.andcode.feature.room.bridge.ExternalCleanupTarget
+import com.yugahashimoto.andcode.feature.room.bridge.InstinctTelethonScript
+import com.yugahashimoto.andcode.feature.room.bridge.MusedPaths
 import com.yugahashimoto.andcode.feature.room.vault.FailureClass
+import com.yugahashimoto.andcode.feature.room.vault.HomeWipeRootfsState
 import com.yugahashimoto.andcode.feature.room.vault.MemberHealthState
+import com.yugahashimoto.andcode.feature.room.vault.NeedsYouDerivedTexts
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
+import com.yugahashimoto.andcode.feature.room.vault.homeWipeRootfsState
 import com.yugahashimoto.andcode.feature.room.vault.isMemberWorking
 import com.yugahashimoto.andcode.feature.room.vault.resolveMemberHealth
 import com.yugahashimoto.andcode.feature.room.vault.vaultIdentityForMember
@@ -31,6 +41,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AgentAccountStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -41,7 +52,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.UUID
 
 /**
@@ -127,6 +142,72 @@ class RoomCoordinator(
     /** The GLM key a turn for [member] runs with: its vault key, else the legacy profile key. */
     private fun glmApiKeyForMember(member: RoomMember): String? =
         resolveGlmApiKey(vault, member) { profileId -> glmApiKeys.keyFor(profileId) }
+
+    /**
+     * Wipes the profile-keyed secrets that live outside the vault and
+     * the guest homes when the last member using [profileId] goes (or
+     * changes account): the legacy GLM key a future member reusing the
+     * profile would otherwise inherit as its fallback, and the WebView
+     * profile whose cookies/storage a future web member on the profile
+     * would otherwise sign in with. Only the tool that could have
+     * created each store is wiped; false when a wipe did not complete,
+     * so deletion/account change fails explicitly instead of reporting
+     * the old account gone while its key/session remains.
+     */
+    private suspend fun wipeProfileSecrets(
+        toolId: String,
+        profileId: String,
+    ): Boolean =
+        wipeProfileSecretsFor(
+            toolId = toolId,
+            profileId = profileId,
+            wipeLegacyGlmKey = { profile -> wipeLegacyGlmKey(profile) },
+            wipeWebViewProfile = { profile -> wipeWebViewProfile(profile) },
+        )
+
+    /** Removes [profileId]'s legacy GLM key, verified gone; see [wipeLegacyGlmKey]. */
+    private fun wipeLegacyGlmKey(profileId: String): Boolean {
+        val preferences = EncryptedPreferences.open(context, LEGACY_GLM_PREFERENCES_NAME)
+        // The in-memory fallback means the encrypted file could not be
+        // opened: removing from memory would fake a wipe the real file
+        // never saw, so that answers false like a degraded vault.
+        return wipeLegacyGlmKey(
+            preferences = preferences,
+            profileId = profileId,
+            degraded = preferences is InMemorySharedPreferences,
+        )
+    }
+
+    /**
+     * Deletes [profileId]'s WebView profile on the UI thread (the
+     * ProfileStore contract). False when multi-profile is unsupported:
+     * the session then lives in the shared app-wide store, which cannot
+     * be wiped per member without nuking every sibling's sign-in, and
+     * claiming it deleted would hand the session to the next member.
+     */
+    private suspend fun wipeWebViewProfile(profileId: String): Boolean =
+        withContext(Dispatchers.Main) {
+            runCatching {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    false
+                } else {
+                    val store = ProfileStore.getInstance()
+                    val profileName = webViewProfileName(profileId)
+                    profileName !in store.allProfileNames ||
+                        (store.deleteProfile(profileName) && profileName !in store.allProfileNames)
+                }
+            }.getOrDefault(false)
+        }
+
+    /**
+     * [memberHomeWiper] behind the symlink/rootfs guard
+     * ([wipeMemberHomeGuarded]): a home that is a symlink to a sibling
+     * member's live session is unlinked, never followed, and a corrupt
+     * runtime state fails explicitly instead of the wiper's null-rootfs
+     * skip reading as a successful deletion.
+     */
+    private fun wipeMemberHome(target: ExternalCleanupTarget): Boolean =
+        wipeMemberHomeGuarded(workspaceHostDir, target, memberHomeWiper)
 
     init {
         // Approval cards live in the room; the notification only brings the
@@ -248,6 +329,20 @@ class RoomCoordinator(
         )
 
     /**
+     * Owner-language texts for the derived "needs you" items
+     * ([com.yugahashimoto.andcode.feature.room.vault.deriveNeedsYouItems]),
+     * from string resources so they follow the app locale; the pure
+     * vault layer holds no hardcoded owner sentences.
+     */
+    fun derivedNeedsYouTexts(): NeedsYouDerivedTexts =
+        NeedsYouDerivedTexts(
+            signedOutWhatHappened = context.getString(R.string.sod_needs_you_derived_signed_out_what),
+            signedOutAfterYouFinish = context.getString(R.string.sod_needs_you_derived_signed_out_after),
+            unreadableWhatHappened = context.getString(R.string.sod_needs_you_derived_unreadable_what),
+            unreadableAfterYouFinish = context.getString(R.string.sod_needs_you_derived_unreadable_after),
+        )
+
+    /**
      * A real reply from [member] just landed — the round-trip proof
      * readiness requires. The stamp is bound to the member's real vault
      * identity ([vaultIdentityForMember] over its tool/provider): a reply
@@ -341,23 +436,30 @@ class RoomCoordinator(
         }
         // The GLM key is captured into the vault before any row exists:
         // a refused capture creates no room at all, never a room whose
-        // member silently has no key.
+        // member silently has no key. The capture is registered as
+        // pending until the member row lands, so an orphan prune whose
+        // snapshot predates the row cannot delete the just-captured key.
         val memberId = UUID.randomUUID().toString()
-        if (!saveGlmApiKey(setup, memberId)) {
-            onError(MemberSetupResult.CREDENTIAL_SAVE_FAILED)
-            return null
+        vault.beginPendingCapture(memberId)
+        try {
+            if (!saveGlmApiKey(setup, memberId)) {
+                onError(MemberSetupResult.CREDENTIAL_SAVE_FAILED)
+                return null
+            }
+            repository.upsertRoom(
+                RoomEntity(
+                    id = roomId,
+                    title = title.ifBlank { setup.mentionSlug },
+                    workspacePath = workspacePath,
+                    state = "active",
+                    createdAtMillis = now,
+                    updatedAtMillis = now,
+                ),
+            )
+            repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+        } finally {
+            vault.endPendingCapture(memberId)
         }
-        repository.upsertRoom(
-            RoomEntity(
-                id = roomId,
-                title = title.ifBlank { setup.mentionSlug },
-                workspacePath = workspacePath,
-                state = "active",
-                createdAtMillis = now,
-                updatedAtMillis = now,
-            ),
-        )
-        repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
         audit(roomId, RoomAuditType.ROOM_CREATED, "USER", toolId = setup.toolId)
         audit(
             roomId,
@@ -399,14 +501,21 @@ class RoomCoordinator(
             else -> {
                 val memberId = UUID.randomUUID().toString()
                 // Capture before the row (and before leadership moves):
-                // a refused GLM key adds no member at all.
-                if (!saveGlmApiKey(setup, memberId)) {
-                    return MemberSetupResult.CREDENTIAL_SAVE_FAILED
+                // a refused GLM key adds no member at all. Pending until
+                // the row lands, so a concurrent orphan prune with a
+                // pre-row snapshot cannot delete the captured key.
+                vault.beginPendingCapture(memberId)
+                try {
+                    if (!saveGlmApiKey(setup, memberId)) {
+                        return MemberSetupResult.CREDENTIAL_SAVE_FAILED
+                    }
+                    if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
+                        repository.clearOtherLeaders(roomId, memberId)
+                    }
+                    repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+                } finally {
+                    vault.endPendingCapture(memberId)
                 }
-                if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
-                    repository.clearOtherLeaders(roomId, memberId)
-                }
-                repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
                 audit(
                     roomId,
                     RoomAuditType.MEMBER_ADDED,
@@ -446,14 +555,46 @@ class RoomCoordinator(
         // profile always counts as a profile change.
         val prospectiveProfileId =
             (setup.profileChoice as? ProfileChoice.Existing)?.profileId ?: ""
+        // An external setup change under the same tool/profile is also
+        // a different account in effect: the saved session (mused
+        // cookie, Telethon session) was created against the old
+        // endpoint/credentials and must not carry over to the new setup.
+        // Compared against the stored setup before anything is saved;
+        // blank fields keep the stored value, so re-saving the same
+        // setup is not a change and does not force a re-sign-in.
+        val externalChanged =
+            existing != null &&
+                externalConfigStore != null &&
+                prospectiveProfileId == existing.accountProfileId &&
+                ExternalPreset.fromToolId(setup.toolId)?.let { preset ->
+                    externalSetupChanged(
+                        old = externalConfigStore?.load(existing.accountProfileId),
+                        preset = preset,
+                        endpoint = setup.externalEndpoint,
+                        telegramApiId = setup.telegramApiId,
+                        telegramApiHash = setup.telegramApiHash,
+                    )
+                } == true
         val sessionReset =
             existing != null &&
-                needsNewSession(
-                    existing.toolId,
-                    existing.accountProfileId,
-                    setup.toolId,
-                    prospectiveProfileId,
-                )
+                (
+                    externalChanged ||
+                        needsNewSession(
+                            existing.toolId,
+                            existing.accountProfileId,
+                            setup.toolId,
+                            prospectiveProfileId,
+                        )
+                    )
+        // An external setup change wipes the shared profile's session
+        // home, so a sibling member sharing the profile must not be
+        // mid-turn in another room either.
+        val sharedProfileRunning =
+            externalChanged &&
+                existing != null &&
+                repository.observeAllMembers().first().any {
+                    it.accountProfileId == existing.accountProfileId && isRunning(it.roomId)
+                }
         val refused =
             updateRefusal(
                 existing = existing,
@@ -461,10 +602,18 @@ class RoomCoordinator(
                 slug = setup.mentionSlug,
                 slugTaken = slugTaken,
                 sessionReset = sessionReset,
-                roomRunning = isRunning(roomId),
+                roomRunning = isRunning(roomId) || sharedProfileRunning,
             )
+        // The external setup is saved only after the session wipe below
+        // succeeds: saving it first would make a failed wipe
+        // unretryable (the retry would see old == new and skip the
+        // wipe, leaving the old session live under the new setup).
         val profile =
-            if (refused == null && model != null) resolveProfile(setup, model) else null
+            if (refused == null && model != null) {
+                resolveProfile(setup, model, bindExternalSetup = false)
+            } else {
+                null
+            }
         return when {
             refused != null -> refused
             profile == null || existing == null || model == null -> profileError(setup)
@@ -476,27 +625,41 @@ class RoomCoordinator(
                 // halfway leaves a member that needs a fresh sign-in,
                 // never a new account holding the old account's secret.
                 val vaultCleared = if (sessionReset) vault.remove(memberId) else true
+                val hasNewExternalSetup =
+                    setup.externalEndpoint.isNotBlank() ||
+                        setup.telegramApiId.isNotBlank() ||
+                        setup.telegramApiHash.isNotBlank()
                 // Account change: the old account's guest homes, saved
                 // external setup, and token claims go too — unless another
                 // member still uses that profile. When the profile itself
-                // is unchanged and new external setup was just saved under
-                // it, that fresh setup is kept; the old homes still wipe.
+                // is unchanged and new external setup is about to be saved
+                // under it, that fresh setup is kept; the old homes still
+                // wipe. The legacy GLM key and WebView profile of an
+                // unshared old profile go too, so the new account (or a
+                // future member reusing the profile) inherits neither.
+                var profileSecretsWiped = true
                 val homeWiped =
                     if (sessionReset) {
                         val oldProfileId = existing.accountProfileId
                         val otherUsesOldProfile =
                             repository.observeAllMembers().first()
                                 .any { it.id != memberId && it.accountProfileId == oldProfileId }
-                        val hasNewExternalSetup =
-                            setup.externalEndpoint.isNotBlank() ||
-                                setup.telegramApiId.isNotBlank() ||
-                                setup.telegramApiHash.isNotBlank()
+                        if (!otherUsesOldProfile) {
+                            profileSecretsWiped =
+                                wipeProfileSecrets(existing.toolId, oldProfileId)
+                        }
                         runCatching {
-                            memberHomeWiper(
+                            wipeMemberHome(
                                 ExternalCleanupTarget(
                                     memberId = memberId,
                                     profileId = oldProfileId,
-                                    wipeProfileHomes = !otherUsesOldProfile,
+                                    // An external setup change stays on
+                                    // this profile, so its session home
+                                    // wipes even when a sibling shares
+                                    // the profile: the setup is
+                                    // profile-keyed, and the session was
+                                    // created against the old one.
+                                    wipeProfileHomes = !otherUsesOldProfile || externalChanged,
                                     removeExternalConfig =
                                         !otherUsesOldProfile &&
                                             (oldProfileId != profile.id || !hasNewExternalSetup),
@@ -506,7 +669,7 @@ class RoomCoordinator(
                     } else {
                         true
                     }
-                if (sessionReset && (!vaultCleared || !homeWiped)) {
+                if (sessionReset && (!vaultCleared || !homeWiped || !profileSecretsWiped)) {
                     // Explicit failure, edit not applied: the member stays
                     // on the old account (without its vault secret) so the
                     // owner can retry instead of believing the old session
@@ -522,6 +685,8 @@ class RoomCoordinator(
                             listOfNotNull(
                                 "session reset; vault remove failed".takeUnless { vaultCleared },
                                 "session reset; member home wipe failed".takeUnless { homeWiped },
+                                "session reset; profile secret wipe failed"
+                                    .takeUnless { profileSecretsWiped },
                             ).joinToString("; "),
                     )
                     return MemberSetupResult.FAILED
@@ -543,6 +708,14 @@ class RoomCoordinator(
                         detail = "glm key capture failed; edit not applied",
                     )
                     return MemberSetupResult.CREDENTIAL_SAVE_FAILED
+                }
+                // The external setup lands only now, after the old
+                // session is wiped. A reset with no new setup fields
+                // saves nothing: the wipe already removed the old setup
+                // (or a sibling still owns it), and recreating an empty
+                // one would resurrect a setup the reset just cleared.
+                if (!sessionReset || hasNewExternalSetup) {
+                    saveExternalSetup(setup, profile.id)
                 }
                 if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
                     repository.clearOtherLeaders(roomId, memberId)
@@ -602,11 +775,14 @@ class RoomCoordinator(
         if (isRunning(roomId)) return MemberSetupResult.ROOM_RUNNING
         // Cleanup first, row last: vault secret, guest homes (mused +
         // Telethon, profile-keyed and legacy member-keyed), saved external
-        // setup, and token claims must all be gone before the member is
-        // reported deleted. A profile another member still uses keeps its
-        // homes/setup; only this member's legacy homes and claims go. Any
-        // failure answers FAILED with the row intact for a retry — never
-        // a false SUCCESS over a session that may still be live.
+        // setup, token claims, and — when no other member uses the
+        // profile — its legacy GLM key and WebView profile must all be
+        // gone before the member is reported deleted, or a future member
+        // reusing the profile inherits them. A profile another member
+        // still uses keeps its homes/setup/secrets; only this member's
+        // legacy homes and claims go. Any failure answers FAILED with
+        // the row intact for a retry — never a false SUCCESS over a
+        // session that may still be live.
         val profileStillInUse =
             repository.observeAllMembers().first()
                 .any { it.id != memberId && it.accountProfileId == existing.accountProfileId }
@@ -620,7 +796,10 @@ class RoomCoordinator(
                         wipeProfileHomes = !profileStillInUse,
                         removeExternalConfig = !profileStillInUse,
                     ),
-                wipeMemberHome = memberHomeWiper,
+                wipeMemberHome = ::wipeMemberHome,
+                wipeProfileSecrets = { target ->
+                    wipeProfileSecrets(existing.toolId, target.profileId)
+                },
                 deleteMemberRow = { repository.deleteMember(memberId) },
                 remainingMemberIds = {
                     repository.observeAllMembers().first().map { it.id }.toSet()
@@ -641,7 +820,9 @@ class RoomCoordinator(
     /**
      * Deletes a whole room after the owner's confirmation in the UI: the room
      * and its local members, messages, tasks, runs, approvals, and audit go
-     * together. Workspace files, account profiles, and tool sign-ins stay.
+     * together. Workspace files and account profile descriptors stay; the
+     * members' vault secrets, session homes, legacy GLM keys, and WebView
+     * profiles go unless another room's member still uses the profile.
      * Refused while the room is running, so a live turn is never orphaned;
      * the owner stops it first, then deletes.
      */
@@ -656,33 +837,45 @@ class RoomCoordinator(
             claimSlot = { claimRoomSlot(roomId) },
             releaseSlot = { releaseRoomSlot(roomId) },
             delete = {
+                // Members are read before the rows go (inside the room
+                // slot): after deletion there is no way to know whose
+                // secrets, session homes, legacy GLM keys, or WebView
+                // profiles to remove. A profile used outside this room
+                // keeps all of them; the rest are wiped.
+                val roomMembers = repository.members(roomId)
+                val roomMemberIds = roomMembers.map { it.id }.toSet()
+                val profilesUsedElsewhere =
+                    repository.observeAllMembers().first()
+                        .filter { it.id !in roomMemberIds }
+                        .map { it.accountProfileId }
+                        .toSet()
+                val targets =
+                    roomMembers.map { member ->
+                        ExternalCleanupTarget(
+                            memberId = member.id,
+                            profileId = member.accountProfileId,
+                            wipeProfileHomes =
+                                member.accountProfileId !in profilesUsedElsewhere,
+                            removeExternalConfig =
+                                member.accountProfileId !in profilesUsedElsewhere,
+                        )
+                    }
+                val toolByMemberId = roomMembers.associate { it.id to it.toolId }
                 val cleaned =
                     deleteRoomAndVault(
-                        members = {
-                            val roomMembers = repository.members(roomId)
-                            val roomMemberIds = roomMembers.map { it.id }.toSet()
-                            val profilesUsedElsewhere =
-                                repository.observeAllMembers().first()
-                                    .filter { it.id !in roomMemberIds }
-                                    .map { it.accountProfileId }
-                                    .toSet()
-                            roomMembers.map { member ->
-                                ExternalCleanupTarget(
-                                    memberId = member.id,
-                                    profileId = member.accountProfileId,
-                                    wipeProfileHomes =
-                                        member.accountProfileId !in profilesUsedElsewhere,
-                                    removeExternalConfig =
-                                        member.accountProfileId !in profilesUsedElsewhere,
-                                )
-                            }
-                        },
+                        members = { targets },
                         deleteRoom = { repository.deleteRoom(roomId) },
                         remainingMemberIds = {
                             repository.observeAllMembers().first().map { it.id }.toSet()
                         },
                         vault = vault,
-                        wipeMemberHome = memberHomeWiper,
+                        wipeMemberHome = ::wipeMemberHome,
+                        wipeProfileSecrets = { target ->
+                            wipeProfileSecrets(
+                                toolByMemberId[target.memberId].orEmpty(),
+                                target.profileId,
+                            )
+                        },
                     )
                 // Cleanup failure leaves the room intact and answers
                 // FAILED (via the guard), never a false SUCCESS.
@@ -715,34 +908,44 @@ class RoomCoordinator(
     private suspend fun resolveProfile(
         setup: MemberSetup,
         model: ProviderModel,
+        bindExternalSetup: Boolean = true,
     ): AccountProfileEntity? {
         val profile = resolveProfileDescriptor(setup, model)
-        // Phase 12: bind the external setup to the dedicated account profile.
-        // It is saved encrypted, never on the member row and never audited;
-        // blank fields on an edit keep the previously saved setup.
-        val preset = ExternalPreset.fromToolId(setup.toolId)
-        if (profile != null && preset != null) {
-            val store = externalConfigStore
-            if (store != null) {
-                val existing = store.load(profile.id)
-                val hasNewSetup =
-                    setup.externalEndpoint.isNotBlank() ||
-                        setup.telegramApiId.isNotBlank() ||
-                        setup.telegramApiHash.isNotBlank()
-                if (hasNewSetup || existing == null) {
-                    store.save(
-                        ExternalMemberConfig(
-                            profileId = profile.id,
-                            preset = preset,
-                            endpoint = setup.externalEndpoint.ifBlank { existing?.endpoint.orEmpty() },
-                            telegramApiId = setup.telegramApiId.ifBlank { existing?.telegramApiId.orEmpty() },
-                            telegramApiHash = setup.telegramApiHash.ifBlank { existing?.telegramApiHash.orEmpty() },
-                        ),
-                    )
-                }
-            }
+        if (profile != null && bindExternalSetup) {
+            saveExternalSetup(setup, profile.id)
         }
         return profile
+    }
+
+    /**
+     * Phase 12: bind the external setup to the dedicated account
+     * profile [profileId]. It is saved encrypted, never on the member
+     * row and never audited; blank fields keep the previously saved
+     * setup. [updateMember] calls this only after the old session is
+     * wiped, so a failed wipe stays retryable.
+     */
+    private fun saveExternalSetup(
+        setup: MemberSetup,
+        profileId: String,
+    ) {
+        val preset = ExternalPreset.fromToolId(setup.toolId) ?: return
+        val store = externalConfigStore ?: return
+        val existing = store.load(profileId)
+        val hasNewSetup =
+            setup.externalEndpoint.isNotBlank() ||
+                setup.telegramApiId.isNotBlank() ||
+                setup.telegramApiHash.isNotBlank()
+        if (hasNewSetup || existing == null) {
+            store.save(
+                ExternalMemberConfig(
+                    profileId = profileId,
+                    preset = preset,
+                    endpoint = setup.externalEndpoint.ifBlank { existing?.endpoint.orEmpty() },
+                    telegramApiId = setup.telegramApiId.ifBlank { existing?.telegramApiId.orEmpty() },
+                    telegramApiHash = setup.telegramApiHash.ifBlank { existing?.telegramApiHash.orEmpty() },
+                ),
+            )
+        }
     }
 
     private suspend fun resolveProfileDescriptor(
@@ -1048,6 +1251,18 @@ class RoomCoordinator(
                     )
                 },
                 forceReadOnly = forceReadOnly,
+                // Live "needs you" producer: every recorded member
+                // failure (classified gateway failure or timeout)
+                // lands in the inbox at failure time, redacted, with
+                // the member's remaining queued turns counted.
+                onMemberFailure = { member, failure, redactedMessage, queuedCount ->
+                    // Recording must never break the room run itself; a
+                    // refused save (degraded vault) is already signalled
+                    // by the vault banner / derived inbox items.
+                    runCatching {
+                        recordMemberFailure(member, failure, redactedMessage, queuedCount)
+                    }
+                },
                 onTurnStart = { member, kind, readOnly ->
                     mutableTaskCards.update { cards ->
                         cards +
@@ -1497,12 +1712,15 @@ internal fun ensureRoomWorkspaceDir(
 
 /**
  * One member's deletion with its cleanup, extracted so the exact sequence
- * is unit-testable without Android: vault secret and external cleanup
- * (guest homes, saved setup, token claims) go first, and the member row
- * is deleted only when both completed. False means the row stays, so the
- * owner can retry — a failed wipe is never reported as a deletion. The
- * orphan prune after the row goes is the backstop for a secret orphaned
- * by an older deletion.
+ * is unit-testable without Android: vault secret, external cleanup
+ * (guest homes, saved setup, token claims), and — when the profile is
+ * not shared ([ExternalCleanupTarget.wipeProfileHomes]) — the profile's
+ * legacy GLM key / WebView profile go first, and the member row is
+ * deleted only when all completed. A shared profile's secrets are never
+ * touched here: a sibling member still signs in with them. False means
+ * the row stays, so the owner can retry — a failed wipe is never
+ * reported as a deletion. The orphan prune after the row goes is the
+ * backstop for a secret orphaned by an older deletion.
  */
 internal suspend fun deleteMemberAndCleanup(
     vault: AccountVaultStore,
@@ -1510,10 +1728,17 @@ internal suspend fun deleteMemberAndCleanup(
     wipeMemberHome: (ExternalCleanupTarget) -> Boolean,
     deleteMemberRow: suspend () -> Unit,
     remainingMemberIds: suspend () -> Set<String>,
+    wipeProfileSecrets: suspend (ExternalCleanupTarget) -> Boolean = { true },
 ): Boolean {
     val vaultCleared = vault.remove(target.memberId)
     val homeWiped = runCatching { wipeMemberHome(target) }.getOrDefault(false)
-    if (!vaultCleared || !homeWiped) return false
+    val profileSecretsWiped =
+        if (target.wipeProfileHomes) {
+            runCatching { wipeProfileSecrets(target) }.getOrDefault(false)
+        } else {
+            true
+        }
+    if (!vaultCleared || !homeWiped || !profileSecretsWiped) return false
     deleteMemberRow()
     vault.pruneOrphans(remainingMemberIds())
     return true
@@ -1535,13 +1760,21 @@ internal suspend fun deleteRoomAndVault(
     remainingMemberIds: suspend () -> Set<String>,
     vault: AccountVaultStore,
     wipeMemberHome: (ExternalCleanupTarget) -> Boolean = { true },
+    wipeProfileSecrets: suspend (ExternalCleanupTarget) -> Boolean = { true },
 ): Boolean {
     val targets = members()
     val vaultCleared = vault.removeAll(targets.map { it.memberId })
     val homesWiped =
         targets.map { target -> runCatching { wipeMemberHome(target) }.getOrDefault(false) }
             .all { it }
-    if (!vaultCleared || !homesWiped) return false
+    // Legacy GLM keys / WebView profiles of profiles no member outside
+    // the room still uses; a shared profile keeps its secrets.
+    val profileSecretsWiped =
+        targets
+            .filter { it.wipeProfileHomes }
+            .map { target -> runCatching { wipeProfileSecrets(target) }.getOrDefault(false) }
+            .all { it }
+    if (!vaultCleared || !homesWiped || !profileSecretsWiped) return false
     deleteRoom()
     vault.pruneOrphans(remainingMemberIds())
     return true
@@ -1622,5 +1855,203 @@ internal fun resolveGlmApiKey(
         is VaultEntryState.Absent -> legacyKeyForProfile(member.accountProfileId)
         is VaultEntryState.Present -> vault.secretFor(member.id, identity)
         is VaultEntryState.Corrupt -> null
+    }
+}
+
+/**
+ * The encrypted file [GlmApiKeyStore] reads legacy keys from. Spelled
+ * here because the store deliberately has no write/delete door; the
+ * coordinator is the one place that must remove a legacy key (member
+ * deletion / account change) so a future member reusing the profile
+ * does not inherit it. Keep in sync with `GlmApiKeyStore`.
+ */
+private const val LEGACY_GLM_PREFERENCES_NAME = "sod_glm_api_keys"
+
+/**
+ * Removes [profileId]'s legacy GLM key from [preferences], committed
+ * and verified gone before answering true. A [degraded] (in-memory
+ * fallback) store answers false: the real encrypted file may still
+ * hold the key, and "wiped" must not be faked from memory.
+ */
+internal fun wipeLegacyGlmKey(
+    preferences: SharedPreferences,
+    profileId: String,
+    degraded: Boolean,
+): Boolean {
+    if (degraded) return false
+    return runCatching {
+        preferences.edit().remove(profileId).commit() && !preferences.contains(profileId)
+    }.getOrDefault(false)
+}
+
+/**
+ * The WebView profile name a web member's card signs in under, derived
+ * from the account profile id. Must match the card's derivation
+ * (`RoomWebCard`), or deletion would wipe a profile nobody used and
+ * leave the real session for the next member on the profile.
+ */
+internal fun webViewProfileName(profileId: String): String =
+    "sod-" + profileId.filter { it.isLetterOrDigit() || it == '-' }
+
+/**
+ * Wipes the profile-keyed secret store [toolId] could have created:
+ * the legacy GLM key for a GLM-API member, the WebView profile for a
+ * web member, nothing for any other tool (their sessions live in the
+ * vault/guest homes, wiped elsewhere). Extracted for unit tests.
+ */
+internal suspend fun wipeProfileSecretsFor(
+    toolId: String,
+    profileId: String,
+    wipeLegacyGlmKey: suspend (String) -> Boolean,
+    wipeWebViewProfile: suspend (String) -> Boolean,
+): Boolean =
+    when {
+        RoomTools.isGlmApi(toolId) -> wipeLegacyGlmKey(profileId)
+        RoomTools.isWeb(toolId) -> wipeWebViewProfile(profileId)
+        else -> true
+    }
+
+/**
+ * True when the external setup an edit carries differs from the stored
+ * [old] setup, so the session created against the old setup must be
+ * wiped before the new one is saved. Blank fields keep the stored
+ * value (the wizard's edit contract), values compare trimmed (the
+ * store trims on save), and binding a first setup to a member whose
+ * session may already exist counts as a change. No stored setup and
+ * no new fields is not a change. Extracted for unit tests.
+ */
+internal fun externalSetupChanged(
+    old: ExternalMemberConfig?,
+    preset: ExternalPreset,
+    endpoint: String,
+    telegramApiId: String,
+    telegramApiHash: String,
+): Boolean {
+    fun effective(
+        entered: String,
+        stored: String?,
+    ): String = entered.ifBlank { stored.orEmpty() }.trim()
+    if (old == null) {
+        return endpoint.isNotBlank() || telegramApiId.isNotBlank() || telegramApiHash.isNotBlank()
+    }
+    return old.preset != preset ||
+        effective(endpoint, old.endpoint) != old.endpoint.trim() ||
+        effective(telegramApiId, old.telegramApiId) != old.telegramApiId.trim() ||
+        effective(telegramApiHash, old.telegramApiHash) != old.telegramApiHash.trim()
+}
+
+/**
+ * Deletes one guest [guestHome] under [rootfs] without ever following
+ * a symlink. The home itself being a symlink — planted or swapped in
+ * the shared rootfs, possibly pointing at a sibling member's live
+ * session home — unlinks only the link; its target is untouched. A
+ * symlinked intermediate component refuses outright (unlinking it
+ * would break every sibling home under it, following it could delete
+ * another account's session), and symlinks inside the home are deleted
+ * as links. The path is never canonicalized: canonicalizing is what
+ * turned "delete this home" into "delete wherever this home points".
+ * True only when the home is gone afterwards (or never existed).
+ */
+@Suppress("ReturnCount") // Guard clauses: each symlink/absent case answers directly.
+internal fun deleteGuestHomeWithoutFollowingSymlinks(
+    rootfs: File,
+    guestHome: String,
+): Boolean {
+    if (!MusedPaths.isMemberGuestHome(guestHome)) return false
+    return runCatching {
+        val components = guestHome.trim('/').split('/')
+        var current = rootfs
+        for (component in components.dropLast(1)) {
+            current = File(current, component)
+            if (Files.isSymbolicLink(current.toPath())) return false
+            if (!Files.exists(current.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
+        }
+        val home = File(current, components.last())
+        if (!Files.exists(home.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
+        if (Files.isSymbolicLink(home.toPath())) {
+            return Files.deleteIfExists(home.toPath()) &&
+                !Files.exists(home.toPath(), LinkOption.NOFOLLOW_LINKS)
+        }
+        val paths = mutableListOf<java.nio.file.Path>()
+        Files.walk(home.toPath()).use { stream -> stream.forEach { paths.add(it) } }
+        var deletedAll = true
+        for (path in paths.sortedByDescending { it.nameCount }) {
+            if (!Files.deleteIfExists(path)) deletedAll = false
+        }
+        deletedAll && !Files.exists(home.toPath(), LinkOption.NOFOLLOW_LINKS)
+    }.getOrDefault(false)
+}
+
+/** Guest homes one cleanup [target] must wipe, mirroring the external cleanup. */
+private fun guestHomesFor(target: ExternalCleanupTarget): List<String> =
+    buildList {
+        if (target.wipeProfileHomes) {
+            MusedPaths.guestHome(target.profileId)?.let(::add)
+            InstinctTelethonScript.guestHome(target.profileId)?.let(::add)
+        }
+        // Legacy member-keyed homes older wiring created; both go.
+        MusedPaths.guestHome(target.memberId)?.let(::add)
+        InstinctTelethonScript.guestHome(target.memberId)?.let(::add)
+    }.distinct()
+
+/** True when [metadata] parses as a runtime metadata object. */
+private fun runtimeMetadataReadable(metadata: File): Boolean =
+    runCatching {
+        if (!metadata.isFile || metadata.length() !in 1..MAX_RUNTIME_METADATA_BYTES) {
+            false
+        } else {
+            val parsed = Json.parseToJsonElement(metadata.readText())
+            parsed is JsonObject && "version" in parsed && "installedAt" in parsed
+        }
+    }.getOrDefault(false)
+
+private const val MAX_RUNTIME_METADATA_BYTES = 1_000_000L
+
+/**
+ * The member-home wipe behind its two guards, extracted for unit tests.
+ * The runtime layout is derived from [workspaceHostDir]
+ * (`<runtime>/workspace`, beside `environment/rootfs` and
+ * `metadata.json`); an unrecognized layout delegates to
+ * [wipeMemberHome] unchanged, as the coordinator cannot verify it.
+ *
+ * - No runtime on disk: delegate (saved setup/claims still go; no
+ *   guest home can exist).
+ * - Corrupt runtime state (metadata xor rootfs, or unreadable
+ *   metadata): false, explicitly, without delegating — the wiper's
+ *   null-rootfs skip would otherwise report a deletion whose session
+ *   home may still be live.
+ * - Ready: the target homes are first deleted symlink-safely here
+ *   ([deleteGuestHomeWithoutFollowingSymlinks]); only then does the
+ *   wiper run for the saved setup/claims, finding the homes already
+ *   gone, so its canonicalizing delete can never follow a home
+ *   symlink into a sibling's session.
+ */
+internal fun wipeMemberHomeGuarded(
+    workspaceHostDir: File,
+    target: ExternalCleanupTarget,
+    wipeMemberHome: (ExternalCleanupTarget) -> Boolean,
+): Boolean {
+    val runtimeDir =
+        workspaceHostDir.parentFile?.takeIf { workspaceHostDir.name == "workspace" }
+            ?: return runCatching { wipeMemberHome(target) }.getOrDefault(false)
+    val rootfs = File(runtimeDir, "environment/rootfs")
+    val metadata = File(runtimeDir, "metadata.json")
+    val state =
+        homeWipeRootfsState(
+            metadataExists = Files.exists(metadata.toPath(), LinkOption.NOFOLLOW_LINKS),
+            metadataReadable = runtimeMetadataReadable(metadata),
+            rootfsExists = rootfs.isDirectory,
+        )
+    return when (state) {
+        HomeWipeRootfsState.NO_RUNTIME ->
+            runCatching { wipeMemberHome(target) }.getOrDefault(false)
+        HomeWipeRootfsState.CORRUPT -> false
+        HomeWipeRootfsState.READY -> {
+            val homesWiped =
+                guestHomesFor(target)
+                    .map { deleteGuestHomeWithoutFollowingSymlinks(rootfs, it) }
+                    .all { it }
+            homesWiped && runCatching { wipeMemberHome(target) }.getOrDefault(false)
+        }
     }
 }

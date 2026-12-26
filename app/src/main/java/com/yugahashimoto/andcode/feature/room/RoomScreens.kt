@@ -1326,7 +1326,7 @@ private fun PickerField(
  * RoomConversation.kt and RoomSheets.kt.
  */
 @Suppress("LongMethod") // Screen state collection plus timeline/sheets wiring.
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RoomScreen(
     room: RoomEntity,
@@ -1352,9 +1352,14 @@ fun RoomScreen(
     val roomWeb = pendingWeb.filter { it.roomId == room.id }
     // The room's live "needs you" items, re-read whenever the things
     // that can create or clear one change: members, transcript (a reply
-    // clears its item), and the running state.
+    // clears its item), and the running state. The vault's own signal
+    // (saved sign-ins set aside or unavailable) is read with them so a
+    // quarantine is bannered in the room, never silent.
     val needsYouItems =
-        remember(members, running, messages.size) { viewModel.needsYouItems(members) }
+        remember(members, running, messages.size, taskCards) { viewModel.needsYouItems(room.id, members) }
+    val memberHealth =
+        remember(members, running, messages.size, taskCards) { viewModel.memberHealthStates(room.id, members) }
+    val vaultSignal = remember { viewModel.vaultOwnerSignal }
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
     var showAddMember by remember { mutableStateOf(false) }
@@ -1400,6 +1405,32 @@ fun RoomScreen(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
+            }
+            VaultOwnerSignalBanner(
+                signal = vaultSignal,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (members.isNotEmpty()) {
+                // Every member's one health state, in the room itself —
+                // the same vocabulary the needs-you inbox uses, so a
+                // signed-out or not-responding member is visible before
+                // the owner sends anything to it.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    members.forEach { member ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = member.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            memberHealth[member.id]?.let { state -> MemberStateChip(state) }
+                        }
+                    }
+                }
             }
             if (needsYouItems.isNotEmpty()) {
                 Card(

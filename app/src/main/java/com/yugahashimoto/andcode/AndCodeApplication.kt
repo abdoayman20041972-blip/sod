@@ -63,6 +63,8 @@ import com.yugahashimoto.andcode.feature.room.TelegramRelayTransport
 import com.yugahashimoto.andcode.feature.room.bridge.ExternalMemberCleanup
 import com.yugahashimoto.andcode.feature.room.bridge.InstinctTokenRegistry
 import com.yugahashimoto.andcode.feature.room.bridge.RootfsMusedGuestFileSystem
+import com.yugahashimoto.andcode.feature.room.vault.HomeWipeRootfsState
+import com.yugahashimoto.andcode.feature.room.vault.homeWipeRootfsState
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleStore
 import com.yugahashimoto.andcode.feature.schedule.ScheduleBridge
 import com.yugahashimoto.andcode.feature.schedule.ScheduleManager
@@ -146,6 +148,8 @@ import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 class AndCodeApplication : Application() {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -957,16 +961,32 @@ class AndCodeApplication : Application() {
                 // homes (profile-keyed, plus legacy member-keyed), the
                 // saved external setup, and Instinct token claims. False
                 // when anything remains, so the coordinator answers FAILED
-                // instead of a false SUCCESS. No installed rootfs means no
-                // guest home exists; setup and claims still go.
+                // instead of a false SUCCESS. A null rootfs is passed
+                // with its on-disk state: only "never installed" (no
+                // metadata, no rootfs) may skip the home wipe; corrupt
+                // metadata or a missing rootfs fails explicitly instead
+                // of false-succeeding over a session home that may
+                // still be live. Setup and claims still go either way.
                 memberHomeWiper = { target ->
+                    val installedRootfs = installer.installedRuntime()?.rootfs
+                    val metadata = File(runtimeDirectory, "metadata.json")
                     ExternalMemberCleanup.clean(
-                        fileSystem =
-                            installer.installedRuntime()?.rootfs
-                                ?.let { RootfsMusedGuestFileSystem(it) },
+                        fileSystem = installedRootfs?.let { RootfsMusedGuestFileSystem(it) },
                         target = target,
                         removeExternalConfig = externalConfigStore::remove,
                         releaseTokenClaims = InstinctTokenRegistry.shared::release,
+                        rootfsState =
+                            if (installedRootfs != null) {
+                                HomeWipeRootfsState.READY
+                            } else {
+                                homeWipeRootfsState(
+                                    metadataExists =
+                                        Files.exists(metadata.toPath(), LinkOption.NOFOLLOW_LINKS),
+                                    metadataReadable = installer.installedMetadata() != null,
+                                    rootfsExists =
+                                        File(runtimeDirectory, "environment/rootfs").isDirectory,
+                                )
+                            },
                     )
                 },
                 acpTransportFactory =
