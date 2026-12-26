@@ -67,6 +67,7 @@ sealed interface VaultEntryState {
  * refused, so a secret is never "saved" into memory that dies with the
  * process while the caller believes it persisted.
  */
+@Suppress("TooManyFunctions") // One store for vault entries, metadata, and needs-you items.
 class AccountVaultStore(
     private val preferences: SharedPreferences,
     /** True when encryption could not be opened; saves are refused, never faked. */
@@ -89,6 +90,7 @@ class AccountVaultStore(
         }
     }
 
+    @Suppress("ReturnCount") // Guard clauses: each refusal has its own state.
     private fun readEntryState(memberId: String): VaultEntryState {
         schemaProblem()?.let { return VaultEntryState.Corrupt(it) }
         val provider = readString(key(memberId, KEY_PROVIDER))
@@ -176,19 +178,18 @@ class AccountVaultStore(
      * without a round-trip. Changing account means [remove] plus a fresh
      * capture.
      */
+    @Suppress("ReturnCount") // Guard clauses: each refusal is checked in order.
     @Synchronized
     fun saveMeta(meta: VaultEntryMeta): Boolean {
         if (degraded || !isValidMeta(meta)) return false
         val stored = (entryState(meta.memberId) as? VaultEntryState.Present)?.meta ?: return false
         if (!acceptsGeneration(stored, meta)) return false
-        if (
+        val identityChanged =
             meta.providerId != stored.providerId ||
-            meta.kind != stored.kind ||
-            meta.capturedAtMillis != stored.capturedAtMillis ||
-            meta.lastVerifiedAtMillis != stored.lastVerifiedAtMillis
-        ) {
-            return false
-        }
+                meta.kind != stored.kind ||
+                meta.capturedAtMillis != stored.capturedAtMillis ||
+                meta.lastVerifiedAtMillis != stored.lastVerifiedAtMillis
+        if (identityChanged) return false
         val editor = preferences.edit()
         putMeta(editor, meta)
         return commit(editor)
@@ -358,6 +359,7 @@ class AccountVaultStore(
         )
     }
 
+    @Suppress("ReturnCount") // Guard clauses: each malformed field refuses the item.
     private fun readNeedsYou(memberId: String): NeedsYouItem? {
         val failureName = readString(key(memberId, KEY_NEEDS_FAILURE)) ?: return null
         val failure = FailureClass.entries.firstOrNull { it.name == failureName } ?: return null

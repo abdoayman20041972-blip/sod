@@ -36,7 +36,7 @@ import java.io.File
  * Telethon session files — are therefore not reachable by path. This is
  * still not a security boundary against a compromised member: everything
  * runs under the app's single Android UID with PRoot fake root, `/proc`
- * stays bound (mused needs it) so `/proc/*/environ` of sibling processes
+ * stays bound (mused needs it) so `/proc/PID/environ` of sibling processes
  * remains readable, and shared rootfs system locations stay writable (the
  * hash gate is what keeps a planted binary from being trusted). API keys
  * are stripped and no GitHub token is passed. Stderr is discarded rather

@@ -20,6 +20,7 @@ import java.nio.file.Files
  * rejection, install classification, and cookie-over-stdin handling.
  * Everything runs against fakes; no device, network, or account involved.
  */
+@Suppress("LargeClass") // Installer cases kept together: pin, archive, and placement.
 class MusedInstallerTest {
     /** Minimal ELF header; [machine] 0xB7 is aarch64, 0x3E is x86_64. */
     private fun elfHeader(machine: Int = 0xB7): ByteArray {
@@ -260,9 +261,10 @@ class MusedInstallerTest {
         assertTrue(result is MusedInstallResult.Installed)
         assertEquals("https://example.invalid/mused.tar.gz", downloadedUrl)
         assertArrayEquals(binary, fileSystem.files[MUSED_DEFAULT_GUEST_BINARY_PATH] ?: error("written"))
-        val sidecar = MusedSidecar.parse(
-            fileSystem.files["/usr/local/bin/mused.sod-pin"]?.toString(Charsets.UTF_8),
-        ) ?: error("sidecar written")
+        val sidecar =
+            MusedSidecar.parse(
+                fileSystem.files["/usr/local/bin/mused.sod-pin"]?.toString(Charsets.UTF_8),
+            ) ?: error("sidecar written")
         assertEquals(MusedReleasePin.VERSION, sidecar.version)
         assertEquals(MusedChecksum.sha256Hex(binary), sidecar.binarySha256)
         assertTrue("/root/agents/external-muse/member-a/.config/mused" in fileSystem.directories)

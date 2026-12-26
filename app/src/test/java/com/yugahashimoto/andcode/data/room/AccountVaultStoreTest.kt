@@ -408,7 +408,7 @@ class AccountVaultStoreTest {
 
     /** Preferences that throw on every read, like an undecryptable value. */
     private class ThrowingPreferences : SharedPreferences {
-        private fun fail(): Nothing = throw IllegalStateException("undecryptable")
+        private fun fail(): Nothing = error("undecryptable")
 
         override fun getAll(): MutableMap<String, *> = fail()
 

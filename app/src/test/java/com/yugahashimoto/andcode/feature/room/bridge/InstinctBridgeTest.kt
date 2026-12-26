@@ -495,7 +495,6 @@ class InstinctBridgeTest {
         )
     }
 
-
     // ---- Peer identity gate, duplicate token, partial send (18, 20) ------
 
     @Test
@@ -632,8 +631,14 @@ class InstinctBridgeTest {
         assertTrue(requirements.contains("pyasn1==0.6.5 --hash=sha256:"))
         assertEquals(
             listOf(
-                "python3", "-m", "pip", "install", "--require-hashes", "--no-deps",
-                "-r", "/root/agents/instinct-telegram/member-a/requirements.txt",
+                "python3",
+                "-m",
+                "pip",
+                "install",
+                "--require-hashes",
+                "--no-deps",
+                "-r",
+                "/root/agents/instinct-telegram/member-a/requirements.txt",
             ),
             InstinctTelethonScript.installCommand(
                 "/root/agents/instinct-telegram/member-a/requirements.txt",

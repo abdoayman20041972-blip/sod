@@ -68,7 +68,7 @@ import java.security.MessageDigest
  * masking are organizational isolation, not a security boundary against a
  * compromised member. Every PRoot process runs under the app's single
  * Android UID with fake root on a shared rootfs; a member with code
- * execution can still read `/proc/*/environ` of sibling processes, write
+ * execution can still read `/proc/PID/environ` of sibling processes, write
  * shared rootfs locations, and read anything not masked by a bind. The
  * binary-hash gate above is what keeps a planted `mused` from receiving a
  * cookie or being launched; it does not make the rootfs safe. See
@@ -420,8 +420,7 @@ data class MusedSidecar(
     val binarySha256: String,
     val archiveSha256: String,
 ) {
-    fun format(): String =
-        "version=$version\nbinary_sha256=$binarySha256\narchive_sha256=$archiveSha256\n"
+    fun format(): String = "version=$version\nbinary_sha256=$binarySha256\narchive_sha256=$archiveSha256\n"
 
     /** True when this sidecar records a release newer than [pinVersion]. */
     fun isNewerThan(pinVersion: String): Boolean = compareVersions(version, pinVersion) > 0
@@ -439,6 +438,7 @@ data class MusedSidecar(
             )
 
         /** Strict parse; any malformed line or digest means no sidecar. */
+        @Suppress("ReturnCount") // Guard clauses: each malformed field refuses the sidecar.
         fun parse(text: String?): MusedSidecar? {
             if (text.isNullOrBlank() || text.length > MAX_SIDECAR_CHARS) return null
             val fields =
@@ -875,6 +875,7 @@ class MusedInstaller(
         return install(plan)
     }
 
+    @Suppress("ReturnCount") // Guard clauses: each refusal has its own reason.
     fun install(plan: MusedInstallPlan): MusedInstallResult {
         discover(plan)?.let { existing ->
             ensureMemberDirectories(plan)?.let { return it }
@@ -907,6 +908,7 @@ class MusedInstaller(
      * a missing sidecar, or bytes that do not match the sidecar (planted
      * or corrupt) fall through to a pinned reinstall that replaces them.
      */
+    @Suppress("ReturnCount") // Guard clauses: each version case checked in order.
     private fun newerThanPinFailure(plan: MusedInstallPlan): MusedInstallResult.Failure? {
         val sidecar = readSidecar(plan.sidecarGuestPath) ?: return null
         if (!sidecar.isNewerThan(MusedReleasePin.VERSION)) return null
@@ -1029,6 +1031,7 @@ class MusedInstaller(
      * plan's target, and re-runs discovery so success means the installed
      * file is really found as an executable aarch64 binary.
      */
+    @Suppress("ReturnCount") // Guard clauses: each placement refusal has its own reason.
     private fun placeVerifiedBinary(
         plan: MusedInstallPlan,
         binary: ByteArray,

@@ -413,6 +413,7 @@ class RoomCoordinator(
      * While the room is running only edits that cannot disturb the live turn
      * are accepted — tool/profile changes wait for the run to finish.
      */
+    @Suppress("CyclomaticComplexMethod") // One branch per member field being updated.
     suspend fun updateMember(
         roomId: String,
         memberId: String,
@@ -536,10 +537,11 @@ class RoomCoordinator(
             memberId = memberId,
             memberSlug = existing.mentionSlug,
             toolId = existing.toolId,
-            detail = listOfNotNull(
-                "vault remove failed".takeUnless { vaultCleared },
-                "member home wipe failed".takeUnless { homeWiped },
-            ).joinToString("; "),
+            detail =
+                listOfNotNull(
+                    "vault remove failed".takeUnless { vaultCleared },
+                    "member home wipe failed".takeUnless { homeWiped },
+                ).joinToString("; "),
         )
         return MemberSetupResult.SUCCESS
     }
@@ -869,6 +871,7 @@ class RoomCoordinator(
         if (wasRunning) launchAudit(roomId, RoomAuditType.RUN_STOPPED, "USER")
     }
 
+    @Suppress("LongMethod") // One room run, kept whole: setup, turns, and teardown.
     private suspend fun runRoom(
         roomId: String,
         text: String,

@@ -37,6 +37,7 @@ class MusedProotLauncherTest {
             val binary = ByteArray(128) { it.toByte() }
             val planted = ByteArray(128) { (it + 1).toByte() }
             val home = "/root/agents/external-muse/member-a"
+
             fun place(
                 guestPath: String,
                 bytes: ByteArray,

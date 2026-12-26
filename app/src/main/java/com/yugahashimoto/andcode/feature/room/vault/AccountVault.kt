@@ -193,6 +193,7 @@ fun isMemberWorking(
 object ReadinessGate {
     const val DEFAULT_MAX_AGE_MILLIS: Long = 24 * 60 * 60 * 1000L
 
+    @Suppress("ReturnCount") // Guard clauses: each readiness check in order.
     fun isReady(
         meta: VaultEntryMeta?,
         nowMillis: Long,

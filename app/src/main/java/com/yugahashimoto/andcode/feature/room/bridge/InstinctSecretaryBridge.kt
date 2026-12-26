@@ -483,6 +483,7 @@ class InstinctSecretaryBridge(
     private val mutex = Mutex()
     private var nextOffset: Long? = null
     private var lastSendAtMs: Long = 0
+
     // Volatile: confirmPeerIdentity is called from the UI thread while the
     // gate runs under the exchange mutex.
     @Volatile
@@ -698,6 +699,7 @@ class InstinctSecretaryBridge(
         )
     }
 
+    @Suppress("ReturnCount") // Guard clauses: each refusal has its own reason.
     private suspend fun exchangeLocked(packet: String): InstinctBridgeResult {
         config.setupError()?.let { guidance ->
             return InstinctBridgeResult.Failure(InstinctBridgeFailure.SESSION_EXPIRED, guidance)
@@ -779,6 +781,7 @@ class InstinctSecretaryBridge(
      * delivered stay delivered, and the owner must know the packet was
      * partially sent before deciding to retry.
      */
+    @Suppress("ThrowsCount") // Each send failure throws its own classified error.
     private suspend fun sendPacket(packet: String): Set<Long> {
         val chunks = chunkPacket(packet)
         val sentIds = linkedSetOf<Long>()
