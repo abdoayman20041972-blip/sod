@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
 import com.yugahashimoto.andcode.core.runtime.RuntimeWorkTracker
 import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
+import com.yugahashimoto.andcode.data.room.AccountVaultStore
 import com.yugahashimoto.andcode.data.room.ExternalMemberConfigStore
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.data.room.RoomEntity
@@ -14,6 +15,11 @@ import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
+import com.yugahashimoto.andcode.feature.room.vault.FailureClass
+import com.yugahashimoto.andcode.feature.room.vault.MemberHealthState
+import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
+import com.yugahashimoto.andcode.feature.room.vault.ReadinessGate
+import com.yugahashimoto.andcode.feature.room.vault.healthStateFor
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
@@ -83,6 +89,9 @@ class RoomCoordinator(
     /** Phase 11: the owner's GLM free API keys, encrypted, keyed by profile id. */
     private val glmApiKeys by lazy { GlmApiKeyStore(context) }
 
+    /** Encrypted account vault outside PRoot; one pinned account per member. */
+    val vault by lazy { AccountVaultStore(context) }
+
     /**
      * Stores the wizard's GLM key for [profileId] when the setup carries
      * one. A blank field on edit keeps the saved key; the key never enters
@@ -131,6 +140,55 @@ class RoomCoordinator(
     val taskCards: StateFlow<Map<String, RoomTaskCard>> = mutableTaskCards.asStateFlow()
 
     fun isRunning(roomId: String): Boolean = roomId in mutableRunningRooms.value
+
+    /**
+     * The one owner-facing state for [member], whatever link method runs
+     * behind it. A persisted "needs you" item wins, then live activity,
+     * then the readiness gate: READY only after a recent real round-trip.
+     */
+    fun memberHealth(
+        member: RoomMember,
+        roomId: String? = null,
+    ): MemberHealthState {
+        vault.needsYouFor(member.id)?.let { return healthStateFor(it.failure) }
+        if (mutableTaskCards.value.values.any {
+                it.memberSlug == member.mentionSlug && (roomId == null || it.roomId == roomId)
+            }
+        ) {
+            return MemberHealthState.WORKING
+        }
+        return ReadinessGate.idleState(vault.metaFor(member.id), clock(), member.enabled)
+    }
+
+    /** Every persisted "needs you" item for [members], newest first. */
+    fun needsYouItems(members: List<RoomMember>): List<NeedsYouItem> =
+        members.mapNotNull { vault.needsYouFor(it.id) }.sortedByDescending { it.createdAtMillis }
+
+    /** Records a classified member failure into the "needs you" inbox. */
+    fun recordMemberFailure(
+        member: RoomMember,
+        failure: FailureClass,
+        whatHappened: String,
+        queuedMessages: Int = 0,
+    ) {
+        vault.saveNeedsYou(
+            NeedsYouItem(
+                memberId = member.id,
+                memberName = member.displayName,
+                failure = failure,
+                whatHappened = whatHappened,
+                afterYouFinish = context.getString(R.string.sod_needs_you_after),
+                createdAtMillis = clock(),
+                queuedMessages = queuedMessages,
+            ),
+        )
+    }
+
+    /** Clears a member's inbox item after a real test message succeeds. */
+    fun markMemberVerified(memberId: String) {
+        vault.markVerified(memberId, clock())
+        vault.clearNeedsYou(memberId)
+    }
 
     /** Append-only audit event (5f); audit failure never breaks the action it records. */
     @Suppress("LongParameterList") // One structured audit event; see RoomAuditStore.
@@ -388,6 +446,7 @@ class RoomCoordinator(
         }
         if (isRunning(roomId)) return MemberSetupResult.ROOM_RUNNING
         repository.deleteMember(memberId)
+        vault.remove(memberId)
         audit(
             roomId,
             RoomAuditType.MEMBER_DELETED,
