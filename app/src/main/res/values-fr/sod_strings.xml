@@ -173,8 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
-    <string name="sod_room_setup_error_cleanup_failed">Le nettoyage ne s'est pas terminé, rien n'a donc été supprimé. Le membre et ses fichiers de session peuvent encore être là ; réessayez.</string>
-    <string name="sod_room_setup_error_credential_save_failed">La clé du compte n'a pas pu être enregistrée en sécurité, le changement n'a donc pas été appliqué. Saisissez à nouveau la clé et réessayez.</string>
+    <string name="sod_room_setup_error_cleanup_failed">Le nettoyage ne s\'est pas terminé, rien n\'a donc été supprimé. Le membre et ses fichiers de session peuvent encore être là ; réessayez.</string>
+    <string name="sod_room_setup_error_credential_save_failed">La clé du compte n\'a pas pu être enregistrée en sécurité, le changement n\'a donc pas été appliqué. Saisissez à nouveau la clé et réessayez.</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>

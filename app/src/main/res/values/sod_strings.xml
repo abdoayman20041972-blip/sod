@@ -135,7 +135,7 @@
     <string name="sod_room_delete_member_body">The member and its session binding are removed. Its messages stay in the transcript as history, and no new leader is chosen automatically. This cannot be undone.</string>
     <string name="sod_room_delete_room">Delete room</string>
     <string name="sod_room_delete_room_title">Delete room “%1$s”?</string>
-    <string name="sod_room_delete_room_body">The room and its local members, messages, tasks, runs, approvals, and audit are deleted. Workspace files and account profiles stay; external members' isolated session homes and saved setups are wiped. This cannot be undone.</string>
+    <string name="sod_room_delete_room_body">The room and its local members, messages, tasks, runs, approvals, and audit are deleted. Workspace files and account profiles stay; external members\' isolated session homes and saved setups are wiped. This cannot be undone.</string>
     <string name="sod_room_delete_room_running">This room is running. Stop it first, then delete it.</string>
     <string name="sod_room_delete_room_failed">Deleting this room failed. Nothing was deleted; try again.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
