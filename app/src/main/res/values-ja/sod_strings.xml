@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">このメンバーはサインアウトしています。再度サインインして再接続してください。</string>
+    <string name="sod_needs_you_derived_signed_out_after">再度サインインした後、メッセージを送ってこのメンバーが応答するか確認してください。</string>
+    <string name="sod_needs_you_derived_unreadable_what">このメンバーの保存されたサインインを読み取れなかったため、応答できません。</string>
+    <string name="sod_needs_you_derived_unreadable_after">このメンバーを編集するか、削除して再度追加し、サインインを設定し直してください。</string>
+    <string name="sod_vault_banner_quarantined">保存されたサインインを開けなかったため、削除する代わりに安全に退避しました。メンバーがサインアウトしているように見える場合があります。使用するメンバーごとに再度サインインしてください。退避したコピーはこのデバイスに保持されています。</string>
+    <string name="sod_vault_banner_unavailable">保存されたサインインを開けませんでした。メンバーはそれらを使用できず、現在新しいサインインを保存できません。何も削除されていません。</string>
+    <string name="sod_vault_banner_quarantined_unavailable">保存されたサインインを開けなかったため、削除する代わりに安全に退避しました。現在新しいサインインを保存できません。メンバーがサインアウトしているように見える場合があります。退避したコピーはこのデバイスに保持されています。</string>
 </resources>

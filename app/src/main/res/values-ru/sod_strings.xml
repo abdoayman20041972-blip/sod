@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">Этот участник вышел из аккаунта. Войдите снова, чтобы подключить его обратно.</string>
+    <string name="sod_needs_you_derived_signed_out_after">После повторного входа отправьте сообщение, чтобы проверить, что этот участник отвечает.</string>
+    <string name="sod_needs_you_derived_unreadable_what">Сохранённый вход этого участника не удалось прочитать, поэтому он не может отвечать.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Отредактируйте этого участника или удалите и добавьте его снова, чтобы настроить его вход заново.</string>
+    <string name="sod_vault_banner_quarantined">Ваши сохранённые входы не удалось открыть, поэтому они были безопасно отложены в сторону вместо удаления. Участники могут выглядеть вышедшими из аккаунта — войдите снова для каждого используемого участника. Отложенная копия хранится на этом устройстве.</string>
+    <string name="sod_vault_banner_unavailable">Ваши сохранённые входы не удалось открыть. Участники не могут ими пользоваться, а новые входы сейчас сохранить нельзя. Ничего не было удалено.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Ваши сохранённые входы не удалось открыть, поэтому они были безопасно отложены в сторону вместо удаления, а новые входы сейчас сохранить нельзя. Участники могут выглядеть вышедшими из аккаунта. Отложенная копия хранится на этом устройстве.</string>
 </resources>

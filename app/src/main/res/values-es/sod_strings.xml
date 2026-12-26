@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">Este miembro ha cerrado sesión. Inicia sesión de nuevo para volver a conectarlo.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Envía un mensaje después de iniciar sesión de nuevo para comprobar que este miembro responde.</string>
+    <string name="sod_needs_you_derived_unreadable_what">No se pudo leer el inicio de sesión guardado de este miembro, así que no puede responder.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Edita este miembro, o elimínalo y vuelve a añadirlo, para configurar su inicio de sesión de nuevo.</string>
+    <string name="sod_vault_banner_quarantined">No se pudieron abrir tus inicios de sesión guardados, así que se apartaron de forma segura en lugar de eliminarse. Los miembros pueden parecer desconectados: inicia sesión de nuevo para cada miembro que uses. La copia apartada se guarda en este dispositivo.</string>
+    <string name="sod_vault_banner_unavailable">No se pudieron abrir tus inicios de sesión guardados. Los miembros no pueden usarlos y ahora no se pueden guardar nuevos inicios de sesión. No se eliminó nada.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">No se pudieron abrir tus inicios de sesión guardados, así que se apartaron de forma segura en lugar de eliminarse, y ahora no se pueden guardar nuevos inicios de sesión. Los miembros pueden parecer desconectados. La copia apartada se guarda en este dispositivo.</string>
 </resources>

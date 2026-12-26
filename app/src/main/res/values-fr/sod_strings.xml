@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">Ce membre est déconnecté. Connectez-vous à nouveau pour le reconnecter.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Envoyez un message après vous être reconnecté pour vérifier que ce membre répond.</string>
+    <string name="sod_needs_you_derived_unreadable_what">La connexion enregistrée de ce membre n\'a pas pu être lue, il ne peut donc pas répondre.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Modifiez ce membre, ou supprimez-le et ajoutez-le à nouveau, pour reconfigurer sa connexion.</string>
+    <string name="sod_vault_banner_quarantined">Vos connexions enregistrées n\'ont pas pu être ouvertes, elles ont donc été mises de côté en sécurité au lieu d\'être supprimées. Les membres peuvent sembler déconnectés — reconnectez-vous pour chaque membre que vous utilisez. La copie mise de côté est conservée sur cet appareil.</string>
+    <string name="sod_vault_banner_unavailable">Vos connexions enregistrées n\'ont pas pu être ouvertes. Les membres ne peuvent pas les utiliser et de nouvelles connexions ne peuvent pas être enregistrées pour le moment. Rien n\'a été supprimé.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Vos connexions enregistrées n\'ont pas pu être ouvertes, elles ont donc été mises de côté en sécurité au lieu d\'être supprimées, et de nouvelles connexions ne peuvent pas être enregistrées pour le moment. Les membres peuvent sembler déconnectés. La copie mise de côté est conservée sur cet appareil.</string>
 </resources>

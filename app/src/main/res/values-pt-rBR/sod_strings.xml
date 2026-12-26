@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">Este membro está desconectado. Faça login novamente para reconectá-lo.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Envie uma mensagem após fazer login novamente para verificar se este membro responde.</string>
+    <string name="sod_needs_you_derived_unreadable_what">Não foi possível ler o login salvo deste membro, então ele não pode responder.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Edite este membro, ou remova-o e adicione-o novamente, para configurar o login dele de novo.</string>
+    <string name="sod_vault_banner_quarantined">Não foi possível abrir seus logins salvos, então eles foram separados com segurança em vez de serem excluídos. Os membros podem parecer desconectados — faça login novamente para cada membro que você usa. A cópia separada fica guardada neste dispositivo.</string>
+    <string name="sod_vault_banner_unavailable">Não foi possível abrir seus logins salvos. Os membros não podem usá-los e novos logins não podem ser salvos agora. Nada foi excluído.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Não foi possível abrir seus logins salvos, então eles foram separados com segurança em vez de serem excluídos, e novos logins não podem ser salvos agora. Os membros podem parecer desconectados. A cópia separada fica guardada neste dispositivo.</string>
 </resources>

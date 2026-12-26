@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">این عضو از حساب خارج شده است. برای اتصال دوباره، دوباره وارد شوید.</string>
+    <string name="sod_needs_you_derived_signed_out_after">پس از ورود دوباره، پیامی بفرستید تا مطمئن شوید این عضو پاسخ می‌دهد.</string>
+    <string name="sod_needs_you_derived_unreadable_what">ورود ذخیره‌شدهٔ این عضو خوانده نشد، بنابراین نمی‌تواند پاسخ دهد.</string>
+    <string name="sod_needs_you_derived_unreadable_after">این عضو را ویرایش کنید، یا آن را حذف و دوباره اضافه کنید تا ورودش دوباره تنظیم شود.</string>
+    <string name="sod_vault_banner_quarantined">ورودهای ذخیره‌شدهٔ شما باز نشدند، بنابراین به‌جای حذف شدن، با امنیت کنار گذاشته شدند. اعضا ممکن است خارج‌شده از حساب به نظر برسند — برای هر عضوی که استفاده می‌کنید دوباره وارد شوید. نسخهٔ کنارگذاشته‌شده روی همین دستگاه نگه داشته می‌شود.</string>
+    <string name="sod_vault_banner_unavailable">ورودهای ذخیره‌شدهٔ شما باز نشدند. اعضا نمی‌توانند از آن‌ها استفاده کنند و در حال حاضر ورودهای جدید ذخیره نمی‌شوند. چیزی حذف نشده است.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">ورودهای ذخیره‌شدهٔ شما باز نشدند، بنابراین به‌جای حذف شدن با امنیت کنار گذاشته شدند و در حال حاضر ورودهای جدید ذخیره نمی‌شوند. اعضا ممکن است خارج‌شده از حساب به نظر برسند. نسخهٔ کنارگذاشته‌شده روی همین دستگاه نگه داشته می‌شود.</string>
 </resources>

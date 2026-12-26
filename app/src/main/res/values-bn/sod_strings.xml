@@ -290,4 +290,11 @@
     <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
     <string name="sod_member_last_verified">Last verified: %1$s</string>
     <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">এই সদস্যটি সাইন আউট হয়ে গেছে। আবার সংযোগ করতে আবার সাইন ইন করুন।</string>
+    <string name="sod_needs_you_derived_signed_out_after">আবার সাইন ইন করার পর এই সদস্য উত্তর দেয় কিনা দেখতে একটি বার্তা পাঠান।</string>
+    <string name="sod_needs_you_derived_unreadable_what">এই সদস্যের সংরক্ষিত সাইন-ইন পড়া যায়নি, তাই এটি উত্তর দিতে পারছে না।</string>
+    <string name="sod_needs_you_derived_unreadable_after">এর সাইন-ইন আবার সেট আপ করতে এই সদস্যটি সম্পাদনা করুন, অথবা সরিয়ে আবার যোগ করুন।</string>
+    <string name="sod_vault_banner_quarantined">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি, তাই মুছে ফেলার বদলে সেগুলি নিরাপদে আলাদা করে রাখা হয়েছে। সদস্যদের সাইন আউট দেখাতে পারে — আপনি যে সদস্যদের ব্যবহার করেন প্রত্যেকের জন্য আবার সাইন ইন করুন। আলাদা করে রাখা কপিটি এই ডিভাইসেই রাখা আছে।</string>
+    <string name="sod_vault_banner_unavailable">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি। সদস্যরা সেগুলি ব্যবহার করতে পারছে না এবং এখন নতুন সাইন-ইন সংরক্ষণ করা যাচ্ছে না। কিছুই মুছে ফেলা হয়নি।</string>
+    <string name="sod_vault_banner_quarantined_unavailable">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি, তাই মুছে ফেলার বদলে সেগুলি নিরাপদে আলাদা করে রাখা হয়েছে, এবং এখন নতুন সাইন-ইন সংরক্ষণ করা যাচ্ছে না। সদস্যদের সাইন আউট দেখাতে পারে। আলাদা করে রাখা কপিটি এই ডিভাইসেই রাখা আছে।</string>
 </resources>

@@ -287,4 +287,11 @@
     <string name="sod_needs_you_queued">%1$d رسالة منتظرة — هتتبعت لوحدها بعد ما تخلص.</string>
     <string name="sod_member_last_verified">آخر تأكد: %1$s</string>
     <string name="sod_needs_you_after">رسائلك المنتظرة هتتبعت لوحدها بعد ما تخلص.</string>
+    <string name="sod_needs_you_derived_signed_out_what">العضو ده انتهى تسجيله. سجّل دخول تاني عشان يرجع يتصل.</string>
+    <string name="sod_needs_you_derived_signed_out_after">بعد ما تسجّل دخول تاني، ابعت رسالة عشان تتأكد إن العضو ده بيرد.</string>
+    <string name="sod_needs_you_derived_unreadable_what">تسجيل الدخول المحفوظ للعضو ده ما اتقراش، فمش قادر يرد.</string>
+    <string name="sod_needs_you_derived_unreadable_after">عدّل العضو ده، أو امسحه وضيفه من جديد، عشان تظبط تسجيل دخوله تاني.</string>
+    <string name="sod_vault_banner_quarantined">تسجيلات الدخول المحفوظة ما اتفتحتش، فاتحطت على جنب بأمان بدل ما تتمسح. الأعضاء ممكن يبانوا كأن تسجيلهم انتهى — سجّل دخول تاني لكل عضو بتستخدمه. النسخة اللي اتحطت على جنب محفوظة على الجهاز ده.</string>
+    <string name="sod_vault_banner_unavailable">تسجيلات الدخول المحفوظة ما اتفتحتش. الأعضاء مش قادرين يستخدموها وتسجيلات دخول جديدة مش هتتحفظ دلوقتي. مفيش حاجة اتمسحت.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">تسجيلات الدخول المحفوظة ما اتفتحتش، فاتحطت على جنب بأمان بدل ما تتمسح، وتسجيلات دخول جديدة مش هتتحفظ دلوقتي. الأعضاء ممكن يبانوا كأن تسجيلهم انتهى. النسخة اللي اتحطت على جنب محفوظة على الجهاز ده.</string>
 </resources>
