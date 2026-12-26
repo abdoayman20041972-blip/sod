@@ -317,6 +317,7 @@ object InstinctBridgeClassifier {
  * Exchanges are serialized on an internal mutex: one Telegram thread per
  * account, so a second send must never interleave with a pending reply.
  */
+@Suppress("LongParameterList") // timing knobs stay explicit for tests; grouping hides tuned defaults
 class InstinctSecretaryBridge(
     private val config: InstinctSecretaryConfig,
     baseUrl: String = DEFAULT_BASE_URL,
@@ -488,6 +489,7 @@ class InstinctSecretaryBridge(
     }
 
     /** Long-poll until the reply goes quiet, the deadline passes, or the connection drops. */
+    @Suppress("NestedBlockDepth") // poll loop state machine; splitting it scatters the deadline logic
     private suspend fun awaitReply(sentIds: Set<Long>): InstinctBridgeResult {
         val collector = InstinctReplyCollector(config.peerChatId, config.businessConnectionId, sentIds)
         val deadlineMs = clock() + overallTimeoutMs

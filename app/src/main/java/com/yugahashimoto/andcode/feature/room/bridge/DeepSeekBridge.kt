@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -138,14 +139,14 @@ internal object DeepSeekPow {
             0x000000000000808B,
             0x0000000080000001,
             0x8000000080008081u.toLong(),
-            0x8000000000008009,
+            0x8000000000008009u.toLong(),
             0x000000000000008A,
             0x0000000000000088,
             0x0000000080008009,
             0x000000008000000A,
             0x000000008000808B,
             0x800000000000008Bu.toLong(),
-            0x8000000000008089,
+            0x8000000000008089u.toLong(),
             0x8000000000008003u.toLong(),
             0x8000000000008002u.toLong(),
             0x8000000000000080u.toLong(),
@@ -345,6 +346,7 @@ internal class DeepSeekStreamAccumulator {
             else -> null
         }
 
+    @Suppress("NestedBlockDepth") // mirrors the wire patch shapes one-to-one
     private fun applyPatch(data: String) {
         val patch = parseBridgeJsonObject(data)
         val value = patch?.get("v")
@@ -556,6 +558,7 @@ class DeepSeekBridge(
         }
     }
 
+    @Suppress("CyclomaticComplexMethod") // flat-or-nested challenge fields, each validated in place
     private fun fetchPowChallenge(
         session: BridgeSession,
         token: String,

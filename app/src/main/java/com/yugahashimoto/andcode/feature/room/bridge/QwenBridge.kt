@@ -207,6 +207,7 @@ internal fun bridgeInvalidInputFailure(
  * Reads a `text/event-stream` line by line, invoking [onEvent] with each
  * (event, data) pair; returning false stops reading. `[DONE]` also stops.
  */
+@Suppress("NestedBlockDepth") // SSE line grammar in one reader, shared by both bridges
 internal fun readBridgeSse(
     source: BufferedSource,
     onEvent: (event: String, data: String) -> Boolean,
