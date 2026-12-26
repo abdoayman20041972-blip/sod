@@ -41,6 +41,7 @@ class MusedInstallerTest {
         val directories = mutableSetOf<String>()
         val privateDirectories = mutableSetOf<String>()
         var failWrites = false
+        var failDeletes = false
 
         override fun isExecutableFile(guestPath: String): Boolean = guestPath in files
 
@@ -83,6 +84,7 @@ class MusedInstallerTest {
         }
 
         override fun deleteRecursively(guestPath: String): Boolean {
+            if (failDeletes) return false
             files.keys.removeIf { it == guestPath || it.startsWith("$guestPath/") }
             directories.removeIf { it == guestPath || it.startsWith("$guestPath/") }
             privateDirectories.removeIf { it == guestPath || it.startsWith("$guestPath/") }
@@ -95,8 +97,8 @@ class MusedInstallerTest {
         memberId: String = "member-a",
         configuredGuestPath: String = "",
     ): MusedInstallPlan =
-        MusedInstallPlan.forMember(
-            memberId = memberId,
+        MusedInstallPlan.forProfile(
+            profileId = memberId,
             configuredGuestPath = configuredGuestPath,
             downloadUrl = "https://example.invalid/mused.tar.gz",
             assetName = "mused.tar.gz",
@@ -115,9 +117,9 @@ class MusedInstallerTest {
     // --- Derivation -------------------------------------------------------
 
     @Test
-    fun `each member gets its own home config dir and environment`() {
-        val planA = MusedInstallPlan.forMember("member-a") ?: error("plan a")
-        val planB = MusedInstallPlan.forMember("member-b") ?: error("plan b")
+    fun `each account profile gets its own home config dir and environment`() {
+        val planA = MusedInstallPlan.forProfile("member-a") ?: error("plan a")
+        val planB = MusedInstallPlan.forProfile("member-b") ?: error("plan b")
 
         assertEquals("/root/agents/external-muse/member-a", planA.guestHome)
         assertEquals("/root/agents/external-muse/member-a/.config/mused", planA.guestConfigDir)
@@ -134,7 +136,7 @@ class MusedInstallerTest {
 
     @Test
     fun `command specs carry subcommands and no secret`() {
-        val plan = MusedInstallPlan.forMember("member-a") ?: error("plan")
+        val plan = MusedInstallPlan.forProfile("member-a") ?: error("plan")
 
         assertEquals(listOf("/usr/local/bin/mused", "acp"), plan.acpSpec().command)
         assertEquals(listOf("/usr/local/bin/mused", "login", "--manual"), plan.loginSpec().command)
@@ -156,13 +158,13 @@ class MusedInstallerTest {
     // --- Escaping paths and ids ------------------------------------------
 
     @Test
-    fun `member ids that could escape the home root are rejected`() {
+    fun `profile ids that could escape the home root are rejected`() {
         val escaping = listOf("../etc", "a/b", "a\\b", "", "   ", ".hidden", "a..b", "a b", "..", "a/b/c", "-lead")
         escaping.forEach { memberId ->
-            assertNull("id '$memberId' must be rejected", MusedPaths.memberSegment(memberId))
-            assertNull(MusedInstallPlan.forMember(memberId))
+            assertNull("id '$memberId' must be rejected", MusedPaths.homeSegment(memberId))
+            assertNull(MusedInstallPlan.forProfile(memberId))
         }
-        assertEquals("member-a_1.2", MusedPaths.memberSegment("Member-A_1.2"))
+        assertEquals("member-a_1.2", MusedPaths.homeSegment("Member-A_1.2"))
     }
 
     @Test
@@ -372,7 +374,7 @@ class MusedInstallerTest {
     }
 
     @Test
-    fun `invalid member id and configured path fail before any download`() {
+    fun `invalid profile id and configured path fail before any download`() {
         var downloads = 0
         val installer =
             MusedInstaller(
@@ -385,7 +387,7 @@ class MusedInstallerTest {
             )
 
         assertEquals(
-            MusedInstallFailure.INVALID_MEMBER_ID,
+            MusedInstallFailure.INVALID_PROFILE_ID,
             (installer.install("../escape") as MusedInstallResult.Failure).kind,
         )
         assertEquals(
@@ -755,7 +757,7 @@ class MusedInstallerTest {
         )
         assertEquals(
             MusedPaths.guestHome(uuid),
-            (MusedInstallPlan.forMember(uuid) ?: error("plan")).guestHome,
+            (MusedInstallPlan.forProfile(uuid) ?: error("plan")).guestHome,
         )
         // Ids a rewriting sanitizer would map onto another home are refused.
         assertNull(MusedPaths.homeKey("a b"))
@@ -764,7 +766,7 @@ class MusedInstallerTest {
     }
 
     @Test
-    fun `guest home wipe deletes only the member home shape`() {
+    fun `guest home wipe deletes only the per-account home shape`() {
         val fileSystem = FakeGuestFileSystem()
         val home = "/root/agents/external-muse/member-a"
         fileSystem.files["$home/.config/mused/session"] = "cookie".toByteArray()
@@ -772,7 +774,7 @@ class MusedInstallerTest {
             "other".toByteArray()
         fileSystem.directories += home
 
-        val result = GuestHomeWipe.wipeMusedMemberHome(fileSystem, "member-a")
+        val result = GuestHomeWipe.wipeMusedProfileHome(fileSystem, "member-a")
 
         assertEquals(GuestHomeWipeResult.Wiped(home), result)
         assertFalse(fileSystem.files.keys.any { it.startsWith("$home/") })
@@ -783,7 +785,7 @@ class MusedInstallerTest {
             val outcome = GuestHomeWipe.wipeGuestHome(fileSystem, refused)
             assertTrue("$refused must be refused", outcome is GuestHomeWipeResult.Refused)
         }
-        assertTrue(GuestHomeWipe.wipeMusedMemberHome(fileSystem, "../escape") is GuestHomeWipeResult.Refused)
+        assertTrue(GuestHomeWipe.wipeMusedProfileHome(fileSystem, "../escape") is GuestHomeWipeResult.Refused)
         assertTrue(MusedPaths.isMemberGuestHome("/root/agents/instinct-telegram/member-a"))
         assertFalse(MusedPaths.isMemberGuestHome("/root/agents/external-muse"))
     }
@@ -818,5 +820,118 @@ class MusedInstallerTest {
             rootfs.deleteRecursively()
             outside.deleteRecursively()
         }
+    }
+
+    // --- External cleanup: unified profile key, legacy homes, failure ---
+
+    @Test
+    fun `cleanup wipes profile and legacy member homes plus config and token claims`() {
+        val fileSystem = FakeGuestFileSystem()
+        // The real session lives under the profile key (launch/install);
+        // older wiring may also have left one under the member key.
+        val homes =
+            listOf(
+                "/root/agents/external-muse/profile-1/.config/mused/session",
+                "/root/agents/external-instinct/profile-1/instinct.session",
+                "/root/agents/external-muse/member-1/.config/mused/session",
+                "/root/agents/external-instinct/member-1/instinct.session",
+                "/root/agents/external-muse/profile-2/.config/mused/session",
+            )
+        homes.forEach { fileSystem.files[it] = "secret".toByteArray() }
+        val removedConfigs = mutableListOf<String>()
+        val releasedClaims = mutableListOf<String>()
+
+        val cleaned =
+            ExternalMemberCleanup.clean(
+                fileSystem = fileSystem,
+                target = ExternalCleanupTarget(memberId = "member-1", profileId = "profile-1"),
+                removeExternalConfig = { removedConfigs += it; true },
+                releaseTokenClaims = { releasedClaims += it },
+            )
+
+        assertTrue(cleaned)
+        assertEquals(
+            listOf("/root/agents/external-muse/profile-2/.config/mused/session"),
+            fileSystem.files.keys.toList(),
+        )
+        assertEquals(listOf("profile-1"), removedConfigs)
+        assertEquals(listOf("member-1", "profile-1"), releasedClaims)
+    }
+
+    @Test
+    fun `cleanup reports failure when a home wipe or config removal fails`() {
+        val fileSystem = FakeGuestFileSystem()
+        fileSystem.files["/root/agents/external-muse/profile-1/.config/mused/session"] =
+            "cookie".toByteArray()
+        fileSystem.failDeletes = true
+
+        val wipeFailed =
+            ExternalMemberCleanup.clean(
+                fileSystem = fileSystem,
+                target = ExternalCleanupTarget(memberId = "member-1", profileId = "profile-1"),
+                removeExternalConfig = { true },
+                releaseTokenClaims = {},
+            )
+        assertFalse("a failed wipe must not report success", wipeFailed)
+        assertTrue(fileSystem.files.isNotEmpty())
+
+        fileSystem.failDeletes = false
+        val configFailed =
+            ExternalMemberCleanup.clean(
+                fileSystem = fileSystem,
+                target = ExternalCleanupTarget(memberId = "member-1", profileId = "profile-1"),
+                removeExternalConfig = { false },
+                releaseTokenClaims = {},
+            )
+        assertFalse("a failed config removal must not report success", configFailed)
+    }
+
+    @Test
+    fun `cleanup keeps a shared profile's homes and config, wipes only legacy member homes`() {
+        val fileSystem = FakeGuestFileSystem()
+        fileSystem.files["/root/agents/external-muse/profile-1/.config/mused/session"] =
+            "shared".toByteArray()
+        fileSystem.files["/root/agents/external-muse/member-1/.config/mused/session"] =
+            "legacy".toByteArray()
+        var configRemovals = 0
+
+        val cleaned =
+            ExternalMemberCleanup.clean(
+                fileSystem = fileSystem,
+                target =
+                    ExternalCleanupTarget(
+                        memberId = "member-1",
+                        profileId = "profile-1",
+                        wipeProfileHomes = false,
+                        removeExternalConfig = false,
+                    ),
+                removeExternalConfig = { configRemovals++; true },
+                releaseTokenClaims = {},
+            )
+
+        assertTrue(cleaned)
+        assertEquals(
+            listOf("/root/agents/external-muse/profile-1/.config/mused/session"),
+            fileSystem.files.keys.toList(),
+        )
+        assertEquals(0, configRemovals)
+    }
+
+    @Test
+    fun `cleanup without a rootfs still removes config and token claims`() {
+        val removedConfigs = mutableListOf<String>()
+        val releasedClaims = mutableListOf<String>()
+
+        val cleaned =
+            ExternalMemberCleanup.clean(
+                fileSystem = null,
+                target = ExternalCleanupTarget(memberId = "member-1", profileId = "profile-1"),
+                removeExternalConfig = { removedConfigs += it; true },
+                releaseTokenClaims = { releasedClaims += it },
+            )
+
+        assertTrue(cleaned)
+        assertEquals(listOf("profile-1"), removedConfigs)
+        assertEquals(listOf("member-1", "profile-1"), releasedClaims)
     }
 }

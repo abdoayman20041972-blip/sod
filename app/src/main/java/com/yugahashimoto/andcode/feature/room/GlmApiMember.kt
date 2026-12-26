@@ -24,10 +24,13 @@ import java.util.concurrent.TimeUnit
  * Phase 11 GLM official free API key member: the one owner-approved API-key
  * exception, an explicit choice separate from the GLM web member. The key
  * is the owner's own free key from Z.ai, entered by hand in the member
- * wizard and kept only in the app's encrypted preferences
- * ([EncryptedPreferences], the same store other secrets use), keyed by
- * account profile id. It is never written to code, the room database, audit
- * details, or logs, and every failure message passes through
+ * wizard and captured by the coordinator into the encrypted account
+ * vault under the member's own id (glm / API_KEY identity), so members
+ * sharing a profile each hold their own key. Keys saved before the
+ * vault, keyed by account profile id in [GlmApiKeyStore], remain a
+ * read-only fallback so existing members keep working; nothing writes
+ * there anymore. The key is never written to code, the room database,
+ * audit details, or logs, and every failure message passes through
  * [SecretRedaction] before it can reach the room.
  *
  * The member has NO tools, exactly like a web member: one chat completion
@@ -156,24 +159,21 @@ class GlmApiClient(
 }
 
 /**
- * The owner's GLM free API keys, one per account profile, in the app's
- * encrypted preferences. Saving a blank key clears it. Keys are read only
- * at turn time and never logged or audited.
+ * Legacy GLM free API keys, one per account profile, in the app's
+ * encrypted preferences — read-only since the vault wiring: new keys are
+ * captured per member into the account vault, and this store only
+ * answers for members enrolled before that, so they keep working
+ * without re-entering their key. There is deliberately no save door
+ * here anymore. Keys are read only at turn time and never logged or
+ * audited. Known limit: a legacy key is not wiped when its member is
+ * deleted (the vault entry is), and no door removes it yet; it stays
+ * readable as the fallback of a future member reusing the same profile
+ * that has no vault key of its own.
  */
 class GlmApiKeyStore(context: Context) {
     private val preferences = EncryptedPreferences.open(context, PREFS_NAME)
 
     fun keyFor(profileId: String): String? = preferences.getString(profileId, null)?.takeIf { it.isNotBlank() }
-
-    fun save(
-        profileId: String,
-        key: String,
-    ) {
-        val trimmed = key.trim()
-        preferences.edit().apply {
-            if (trimmed.isEmpty()) remove(profileId) else putString(profileId, trimmed)
-        }.apply()
-    }
 
     private companion object {
         const val PREFS_NAME = "sod_glm_api_keys"

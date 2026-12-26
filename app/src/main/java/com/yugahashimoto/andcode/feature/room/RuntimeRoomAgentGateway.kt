@@ -84,8 +84,12 @@ class RuntimeRoomAgentGateway(
     private val manual: RoomManualBroker = RoomManualBroker(),
     /** Phase 11 web members: the card's WebView bridge answers through here. */
     private val web: RoomWebBroker = RoomWebBroker(),
-    /** Phase 11 GLM API member: reads the owner's key from encrypted storage. */
-    private val glmApiKeyFor: (profileId: String) -> String? = { null },
+    /**
+     * Phase 11 GLM API member: reads the member's own key from encrypted
+     * storage at turn time (its vault entry first, the legacy
+     * profile-keyed key as read-only fallback; see RoomCoordinator).
+     */
+    private val glmApiKeyFor: (member: RoomMember) -> String? = { null },
     private val glmApiClient: GlmApiClient = GlmApiClient(),
     /** Null when the local PRoot runtime is ready, else a user-readable reason. */
     private val ensureLocalRuntime: suspend () -> String?,
@@ -570,7 +574,7 @@ class RuntimeRoomAgentGateway(
             )
         }
         return try {
-            when (val outcome = glmApiClient.runTurn(glmApiKeyFor(member.accountProfileId), packetReport.text)) {
+            when (val outcome = glmApiClient.runTurn(glmApiKeyFor(member), packetReport.text)) {
                 is GlmApiOutcome.Reply -> {
                     audit(
                         RoomAuditType.WEB_IMPORTED,

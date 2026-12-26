@@ -12,13 +12,17 @@ import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
+import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Thin UI state over [RoomRepository] and [RoomCoordinator]; runs live in the coordinator. */
 class RoomViewModel(
@@ -44,6 +48,53 @@ class RoomViewModel(
     private val mutableCatalog = MutableStateFlow<CatalogState>(CatalogState.Idle)
     val catalog: StateFlow<CatalogState> = mutableCatalog.asStateFlow()
     private var catalogJob: Job? = null
+
+    init {
+        // Startup orphan prune: a secret whose member row is already
+        // gone (deleted before vault cleanup existed, or a deletion
+        // that crashed halfway) must not outlive the member forever.
+        // Runs once when the rooms surface first opens, against every
+        // member id in the database. A failed wipe is never reported
+        // as cleaned: the orphans stay and the next startup retries.
+        // The ideal home is coordinator/application startup; this is
+        // the same prune, idempotent wherever it runs first.
+        viewModelScope.launch {
+            try {
+                val knownMemberIds = repository.observeAllMembers().first().map { it.id }.toSet()
+                withContext(Dispatchers.IO) {
+                    coordinator.vault.pruneOrphansChecked(knownMemberIds)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Startup cleanup must never crash the rooms surface;
+                // the orphans remain for the next startup's prune.
+            }
+        }
+    }
+
+    /**
+     * Live "needs you" items for [members] of one room, newest first —
+     * the data behind the room screen's needs-you card. Read from the
+     * vault on each call; the screen re-reads when members, messages, or
+     * the running state change.
+     */
+    fun needsYouItems(members: List<MemberEntity>): List<NeedsYouItem> =
+        coordinator.needsYouItems(members.map { it.toRoomMemberForNeedsYou() })
+
+    private fun MemberEntity.toRoomMemberForNeedsYou(): RoomMember =
+        RoomMember(
+            id = id,
+            displayName = displayName,
+            mentionSlug = mentionSlug,
+            role = role,
+            accountProfileId = accountProfileId,
+            toolId = toolId,
+            providerId = providerId,
+            modelId = modelId,
+            isLeader = isLeader,
+            enabled = enabled,
+        )
 
     /**
      * Catalog state is always tagged with the tool it belongs to (5e): a slow

@@ -1008,6 +1008,8 @@ private fun setupErrorText(result: MemberSetupResult): String =
             -> R.string.sod_room_setup_error_profile
             MemberSetupResult.MEMBER_NOT_FOUND -> R.string.sod_room_setup_error_member_gone
             MemberSetupResult.ROOM_RUNNING -> R.string.sod_room_setup_error_running
+            MemberSetupResult.FAILED -> R.string.sod_room_setup_error_cleanup_failed
+            MemberSetupResult.CREDENTIAL_SAVE_FAILED -> R.string.sod_room_setup_error_credential_save_failed
             MemberSetupResult.SUCCESS -> R.string.sod_room_save
         },
     )
@@ -1348,6 +1350,11 @@ fun RoomScreen(
     val roomApprovals = pendingApprovals.filter { it.roomId == room.id }
     val roomManual = pendingManual.filter { it.roomId == room.id }
     val roomWeb = pendingWeb.filter { it.roomId == room.id }
+    // The room's live "needs you" items, re-read whenever the things
+    // that can create or clear one change: members, transcript (a reply
+    // clears its item), and the running state.
+    val needsYouItems =
+        remember(members, running, messages.size) { viewModel.needsYouItems(members) }
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
     var showAddMember by remember { mutableStateOf(false) }
@@ -1393,6 +1400,24 @@ fun RoomScreen(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
+            }
+            if (needsYouItems.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    NeedsYouInbox(
+                        items = needsYouItems,
+                        // No takeover window exists yet; finishing opens
+                        // the member's own setup, where the account/key
+                        // behind the failure is fixed. The button itself
+                        // is gated inside the inbox: rate limits and
+                        // blocks offer nothing to finish.
+                        onFinishYourself = { item ->
+                            editingMember = members.firstOrNull { it.id == item.memberId }
+                        },
+                        modifier = Modifier.heightIn(max = 260.dp),
+                    )
+                }
             }
             RoomTimeline(
                 messages = messages,

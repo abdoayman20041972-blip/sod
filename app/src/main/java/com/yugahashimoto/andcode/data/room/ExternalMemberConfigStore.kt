@@ -35,6 +35,20 @@ class ExternalMemberConfigStore(
             .apply()
     }
 
+    /**
+     * Deletes the saved setup for [profileId] (member/room deletion or
+     * account change), including the Telegram API credentials. Committed,
+     * not applied: true only when the removal is durable, so cleanup can
+     * report failure instead of claiming the credentials are gone.
+     */
+    fun remove(profileId: String): Boolean =
+        preferences.edit()
+            .remove(key(profileId, KEY_PRESET))
+            .remove(key(profileId, KEY_ENDPOINT))
+            .remove(key(profileId, KEY_TELEGRAM_API_ID))
+            .remove(key(profileId, KEY_TELEGRAM_API_HASH))
+            .commit()
+
     fun load(profileId: String): ExternalMemberConfig? {
         val presetId = preferences.getString(key(profileId, KEY_PRESET), null) ?: return null
         val preset = ExternalPreset.entries.firstOrNull { it.presetId == presetId } ?: return null

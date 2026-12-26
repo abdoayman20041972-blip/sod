@@ -60,8 +60,7 @@ import com.yugahashimoto.andcode.feature.room.MusedAcpTransport
 import com.yugahashimoto.andcode.feature.room.RoomApprovalBroker
 import com.yugahashimoto.andcode.feature.room.RoomCoordinator
 import com.yugahashimoto.andcode.feature.room.TelegramRelayTransport
-import com.yugahashimoto.andcode.feature.room.bridge.GuestHomeWipe
-import com.yugahashimoto.andcode.feature.room.bridge.GuestHomeWipeResult
+import com.yugahashimoto.andcode.feature.room.bridge.ExternalMemberCleanup
 import com.yugahashimoto.andcode.feature.room.bridge.InstinctTokenRegistry
 import com.yugahashimoto.andcode.feature.room.bridge.RootfsMusedGuestFileSystem
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleStore
@@ -907,6 +906,7 @@ class AndCodeApplication : Application() {
                         listOf(settings.ttsOpenAiApiKey, settings.ttsElevenLabsApiKey)
                 },
             )
+        val externalConfigStore = ExternalMemberConfigStore(this)
         roomCoordinator =
             RoomCoordinator(
                 context = this,
@@ -938,7 +938,7 @@ class AndCodeApplication : Application() {
                 // owner installed one (never bundled or invented); the
                 // Telegram relay sits behind its bindable MTProto layer,
                 // unbound in this build and failing explicitly.
-                externalConfigStore = ExternalMemberConfigStore(this),
+                externalConfigStore = externalConfigStore,
                 externalTransports =
                     mapOf(
                         ExternalPreset.MUSE to
@@ -953,14 +953,21 @@ class AndCodeApplication : Application() {
                 // Phase 13 ACP members: adapter + official CLI inside PRoot
                 // under the account's isolated HOME; explicit failure when
                 // either is absent, never a silent direct-door fallback.
-                memberHomeWiper = { memberId ->
-                    InstinctTokenRegistry.shared.release(memberId)
-                    val rootfs = installer.installedRuntime()?.rootfs
-                    rootfs == null ||
-                        GuestHomeWipe.wipeMusedMemberHome(
-                            RootfsMusedGuestFileSystem(rootfs),
-                            memberId,
-                        ) is GuestHomeWipeResult.Wiped
+                // Deletion/account-change cleanup: mused + Telethon guest
+                // homes (profile-keyed, plus legacy member-keyed), the
+                // saved external setup, and Instinct token claims. False
+                // when anything remains, so the coordinator answers FAILED
+                // instead of a false SUCCESS. No installed rootfs means no
+                // guest home exists; setup and claims still go.
+                memberHomeWiper = { target ->
+                    ExternalMemberCleanup.clean(
+                        fileSystem =
+                            installer.installedRuntime()?.rootfs
+                                ?.let { RootfsMusedGuestFileSystem(it) },
+                        target = target,
+                        removeExternalConfig = externalConfigStore::remove,
+                        releaseTokenClaims = InstinctTokenRegistry.shared::release,
+                    )
                 },
                 acpTransportFactory =
                     OfficialAcpLauncher(

@@ -183,3 +183,184 @@ fun memberKindOf(toolId: String): MemberKind =
  * wizard and setup rules treat them alike; how the turn itself runs differs.
  */
 fun isExperimentalTool(toolId: String): Boolean = memberKindOf(toolId) != MemberKind.OFFICIAL
+
+/*
+ * Two-phase web send, phase two: asynchronous confirmation from Kotlin.
+ *
+ * The send script clicks exactly once and reports what it saw in that
+ * same synchronous tick, but chat pages render asynchronously — the
+ * composer may clear, the user block may appear, and generation may
+ * start only hundreds of milliseconds (or a full navigation) later.
+ * Treating "no evidence in the click tick" as a failed send was both
+ * fragile and dangerous: the message often HAD been sent, so a retry
+ * would send it twice. Instead the click only dispatches; this tracker
+ * then confirms the submission from repeated poll observations, under a
+ * deadline, and never lets a reply be imported before confirmation.
+ *
+ * All turn state lives here in Kotlin, never on the page's `window`:
+ * navigation to the new conversation (SPA route change or full reload)
+ * destroys page state, which used to lose the assistant-block baseline
+ * and fail the poll — or worse, slice a different conversation's blocks
+ * by a stale count. The baseline counts, the pre-send URL, and a short
+ * snippet of the packet are held here and passed into each poll script.
+ *
+ * Navigation invalidates the counts: a new conversation's block counts
+ * say nothing about the old page. After the URL changes, the only proof
+ * accepted is our own sent message rendered as a user block on the new
+ * page ([WebPollObservation.userMatched]), and the only reply candidate
+ * the poll script may offer is the assistant block anchored after that
+ * user block. A bare URL change is not evidence of sending, and an
+ * unverifiable new page fails loudly after a grace period instead of
+ * importing whatever reply happens to be there.
+ */
+
+/** One poll script run's raw DOM observation; the tracker decides. */
+data class WebPollObservation(
+    /** Current page URL; compared against the pre-send URL. */
+    val href: String,
+    /** A composer exists and is empty (the typed packet left it). */
+    val composerCleared: Boolean,
+    val userCount: Int,
+    val assistantCount: Int,
+    /** A user block on this page renders the packet we sent. */
+    val userMatched: Boolean,
+    /** A stop/generating control is visible. */
+    val generating: Boolean,
+    /**
+     * Candidate reply text the poll script extracted: beyond the baseline
+     * on the original page, or anchored after our user block after
+     * navigation. Empty when there is no safe candidate.
+     */
+    val candidateText: String,
+)
+
+/** What one poll observation means for the turn. */
+sealed interface WebTurnDecision {
+    /** Keep polling; [partialText] may feed the stability tracker. */
+    data class Pending(val partialText: String) : WebTurnDecision
+
+    /** Confirmed send and a settled-looking candidate reply. */
+    data class Reply(val text: String) : WebTurnDecision
+
+    /** Loud failure; nothing is imported and nothing is re-sent. */
+    data class Failed(val reason: String) : WebTurnDecision
+}
+
+/**
+ * Confirmation state for one dispatched web turn. Pure Kotlin with an
+ * explicit clock so the deadline and navigation rules are unit-testable
+ * without a WebView or a JS engine.
+ */
+class WebTurnTracker(
+    /** Assistant blocks on the page before the click. */
+    val assistantBaseline: Int,
+    /** User blocks on the page before the click. */
+    val userBaseline: Int,
+    /** Page URL before the click; any change means navigation. */
+    val hrefBefore: String,
+    /** Normalized packet snippet used to recognize our user block. */
+    val packetSnippet: String,
+    dispatchedAtMillis: Long,
+    /** Immediate same-tick evidence on the original page, if any. */
+    initiallyConfirmed: Boolean,
+    /** The URL had already changed in the click tick. */
+    initiallyNavigated: Boolean,
+) {
+    private val confirmDeadlineMillis = dispatchedAtMillis + CONFIRM_TIMEOUT_MILLIS
+    private var navigationFirstSeenMillis: Long? =
+        dispatchedAtMillis.takeIf { initiallyNavigated }
+
+    /** True once page evidence proves the submission happened. */
+    var confirmed: Boolean = initiallyConfirmed && !initiallyNavigated
+        private set
+
+    /**
+     * Feeds one poll observation. Confirmation evidence on the original
+     * page: composer cleared, a new user/assistant block beyond the
+     * baselines, or generation started (the send script refused to click
+     * while a previous reply was generating, so generation now is new).
+     * After navigation only [WebPollObservation.userMatched] confirms —
+     * counts and composer state on a different page prove nothing.
+     */
+    @Suppress("ReturnCount") // Each state decides explicitly; no fallthrough import.
+    fun observe(
+        observation: WebPollObservation,
+        nowMillis: Long,
+    ): WebTurnDecision {
+        val navigated = observation.href != hrefBefore
+        if (navigated && navigationFirstSeenMillis == null) {
+            navigationFirstSeenMillis = nowMillis
+        }
+        if (!confirmed) {
+            val pageEvidence =
+                observation.composerCleared ||
+                    observation.userCount > userBaseline ||
+                    observation.assistantCount > assistantBaseline ||
+                    observation.generating
+            val evidence = observation.userMatched || (!navigated && pageEvidence)
+            if (evidence) {
+                confirmed = true
+            } else if (nowMillis > confirmDeadlineMillis) {
+                return WebTurnDecision.Failed(
+                    "sending was not confirmed by the page within " +
+                        "${CONFIRM_TIMEOUT_MILLIS / 1000} seconds: no user message, " +
+                        "reply, or generation appeared; check the page before " +
+                        "retrying so the message is not sent twice",
+                )
+            } else {
+                return WebTurnDecision.Pending("")
+            }
+        }
+        if (navigated && !observation.userMatched) {
+            // Confirmed on the old page, then the page moved (or it moved
+            // before confirmation and our message has not rendered yet).
+            // Give the new page a grace period to show our user block;
+            // never fall back to slicing its blocks by the old baseline.
+            val graceDeadline = (navigationFirstSeenMillis ?: nowMillis) + NAVIGATION_GRACE_MILLIS
+            return if (nowMillis > graceDeadline) {
+                WebTurnDecision.Failed(
+                    "the page navigated after sending and the sent message could " +
+                        "not be verified on the new page; refusing to import a reply",
+                )
+            } else {
+                WebTurnDecision.Pending("")
+            }
+        }
+        if (!navigated && !observation.userMatched && observation.assistantCount < assistantBaseline) {
+            return WebTurnDecision.Failed(
+                "the conversation changed since sending; " +
+                    "refusing to import a reply from another conversation",
+            )
+        }
+        val candidate = observation.candidateText.trim()
+        return if (observation.generating || candidate.isEmpty()) {
+            WebTurnDecision.Pending(candidate)
+        } else {
+            WebTurnDecision.Reply(candidate)
+        }
+    }
+
+    companion object {
+        /** How long polls may take to prove the click actually submitted. */
+        const val CONFIRM_TIMEOUT_MILLIS: Long = 60_000L
+
+        /** How long a navigated page may take to render our user block. */
+        const val NAVIGATION_GRACE_MILLIS: Long = 60_000L
+
+        private const val SNIPPET_MAX_CHARS = 80
+
+        /**
+         * The text used to recognize our message as a rendered user
+         * block: the packet's first non-blank line, whitespace-collapsed
+         * and capped. The packet is already secret-redacted and was typed
+         * into the page; the snippet stays in Kotlin and in script-local
+         * variables only, never on `window`.
+         */
+        fun snippetOf(packet: String): String =
+            packet.lineSequence()
+                .map { line -> line.replace(Regex("\\s+"), " ").trim() }
+                .firstOrNull { it.isNotEmpty() }
+                .orEmpty()
+                .take(SNIPPET_MAX_CHARS)
+    }
+}

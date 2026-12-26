@@ -211,14 +211,15 @@ object ReadinessGate {
     /**
      * State for a member with no live failure and no current activity.
      *
-     * A null [meta] is a member from before the vault (or one whose link
-     * method manages its own sign-in and has not enrolled): it keeps the
-     * state it always had — usable while enabled — instead of showing
-     * "preparing" forever for an enrollment that may never come. The
-     * moment an adapter enrolls it (metadata exists), the strict gate
-     * applies: [MemberHealthState.PREPARING] until a secret is stored and
-     * a real round-trip verifies it, [MemberHealthState.SIGNED_OUT] once
-     * the credential passes its stated expiry.
+     * [MemberHealthState.READY] requires metadata AND a stored secret AND
+     * a recent real round-trip ([isReady]); nothing weaker may claim it.
+     * A null [meta] — a member from before the vault, or one whose link
+     * method has not enrolled yet — is therefore [MemberHealthState.PREPARING],
+     * never ready: without an entry there is no captured credential and
+     * no verification behind the word, and showing "ready" for a member
+     * nobody ever signed in is exactly the false state this vocabulary
+     * exists to prevent. A credential past its stated expiry is
+     * [MemberHealthState.SIGNED_OUT].
      */
     fun idleState(
         meta: VaultEntryMeta?,
@@ -228,7 +229,7 @@ object ReadinessGate {
     ): MemberHealthState =
         when {
             !enabled -> MemberHealthState.PAUSED
-            meta == null -> MemberHealthState.READY
+            meta == null -> MemberHealthState.PREPARING
             meta.expiresAtMillis != null && meta.expiresAtMillis <= nowMillis ->
                 MemberHealthState.SIGNED_OUT
             isReady(meta, nowMillis, hasSecret) -> MemberHealthState.READY
@@ -293,3 +294,56 @@ fun acceptsGeneration(
     stored: VaultEntryMeta?,
     incoming: VaultEntryMeta,
 ): Boolean = stored == null || incoming.generation > stored.generation
+
+/**
+ * The provider/kind pair a member's vault entry must carry. A reply, a
+ * captured secret, or a stored secret is only ever credited to the member
+ * when the entry's provider AND kind match this identity: a reply that
+ * arrived through some other door (a manual paste, a different tool the
+ * member was edited into, another provider's session) must never stamp
+ * this entry verified, and a secret captured for one provider must never
+ * be handed to another.
+ */
+data class VaultIdentity(
+    val providerId: String,
+    val kind: CredentialKind,
+)
+
+/** True when [meta] belongs to [identity] — provider and kind both match. */
+fun VaultEntryMeta.matchesIdentity(identity: VaultIdentity): Boolean =
+    providerId == identity.providerId && kind == identity.kind
+
+/**
+ * The vault identity a member with [toolId] (and [providerId] for the
+ * any-provider tool) enrolls under, or null when the member holds no
+ * vault credential at all — manual members, whose replies the owner
+ * carries by hand, and unknown tools. A null identity can never stamp
+ * verification and never receives a secret. The tool-id shapes mirror
+ * `RoomTools`; they are spelled out here so this file stays pure.
+ */
+fun vaultIdentityForMember(
+    toolId: String,
+    providerId: String? = null,
+): VaultIdentity? {
+    val base = toolId.removePrefix("acp:")
+    return when {
+        toolId.startsWith("manual:") -> null
+        toolId == "glm-api" -> VaultIdentity("glm", CredentialKind.API_KEY)
+        toolId.startsWith("web:") ->
+            toolId.removePrefix("web:").takeIf { it.isNotBlank() }
+                ?.let { VaultIdentity(it, CredentialKind.WEBVIEW_ONLY) }
+        toolId.startsWith("bridge:") ->
+            toolId.removePrefix("bridge:").takeIf { it.isNotBlank() }
+                ?.let { VaultIdentity(it, CredentialKind.WEB_COOKIE) }
+        toolId == "external:muse" -> VaultIdentity("muse", CredentialKind.MUSED_HOME)
+        toolId == "external:instinct" -> VaultIdentity("instinct", CredentialKind.MTPROTO_SESSION)
+        base == "codex" -> VaultIdentity("openai", CredentialKind.OAUTH_CLI)
+        base == "claude-code" -> VaultIdentity("claude-code", CredentialKind.OAUTH_CLI)
+        base == "antigravity" -> VaultIdentity("antigravity", CredentialKind.OAUTH_CLI)
+        base == "muse-code" -> VaultIdentity("muse-code", CredentialKind.OAUTH_CLI)
+        base == "opencode" ->
+            providerId?.takeIf { it.isNotBlank() }
+                ?.let { VaultIdentity(it, CredentialKind.OAUTH_CLI) }
+        else -> null
+    }
+}

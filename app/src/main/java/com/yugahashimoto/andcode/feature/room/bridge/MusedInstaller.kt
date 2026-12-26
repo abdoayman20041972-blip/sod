@@ -44,9 +44,10 @@ import java.security.MessageDigest
  *     version sidecar ([MusedSidecar]) recording what Sōd installed, so a
  *     later pin bump upgrades the old binary instead of freezing it and a
  *     newer-than-pin binary is refused rather than silently downgraded.
- *  3. Per-member isolation: every member gets its own HOME and its own
- *     `MUSED_CONFIG_DIR` derived from the member id, so two Muse accounts
- *     can run as two members without sharing a session.
+ *  3. Per-account isolation: every dedicated account profile gets its own
+ *     HOME and its own `MUSED_CONFIG_DIR` derived from the profile id — the
+ *     one home key install, sign-in, launch, and deletion all share — so
+ *     two Muse accounts can run as two members without sharing a session.
  *  4. Sign-in: the session cookie captured from the member's isolated
  *     WebView login is handed to `mused login --manual` over stdin only.
  *     The cookie never appears in process arguments, environment, result
@@ -137,15 +138,15 @@ object MusedPaths {
     private val GUEST_PATH = Regex("^/[A-Za-z0-9._\\-/]+$")
 
     /**
-     * The filesystem-safe segment for [memberId], or null when the id cannot
+     * The filesystem-safe segment for [profileId], or null when the id cannot
      * be used safely. Unlike a sanitizer, this rejects instead of rewriting:
      * an id containing `/`, `..`, spaces, or a leading dot names no member
      * home at all, so a crafted id can neither escape [GUEST_HOME_ROOT] nor
-     * silently collide with another member's home. Lowercasing matches the
+     * silently collide with another account's home. Lowercasing matches the
      * runtime layer's account-id handling (profile ids are UUIDs).
      */
-    fun memberSegment(memberId: String): String? {
-        val segment = memberId.trim().lowercase()
+    fun homeSegment(profileId: String): String? {
+        val segment = profileId.trim().lowercase()
         if (segment.length !in 1..MAX_MEMBER_SEGMENT_LENGTH || !MEMBER_SEGMENT.matches(segment)) {
             return null
         }
@@ -154,19 +155,20 @@ object MusedPaths {
     }
 
     /**
-     * The home key for [memberId]: the one derivation the installer, the
-     * login importer, and the PRoot launcher must all share. The launcher
-     * keys its HOME from the member's profile id through this same function
-     * (never through the runtime layer's rewriting sanitizer, which could
-     * map two ids onto one home or one id onto a different home), so wiring
-     * must pass the same id to install/login and to launch — profile id and
-     * member id are the same key for a mused member. A null key means no
-     * home exists for the id and every layer must refuse, not improvise.
+     * The home key for [profileId]: the one derivation the installer, the
+     * login importer, the PRoot launcher, and deletion must all share. The
+     * key is the dedicated account's profile id — never the member id,
+     * which names a room row, not the account holding the session (keying
+     * launch by profile and deletion by member once left the real session
+     * home alive after the member was deleted). Never derive through the
+     * runtime layer's rewriting sanitizer, which could map two ids onto
+     * one home or one id onto a different home. A null key means no home
+     * exists for the id and every layer must refuse, not improvise.
      */
-    fun homeKey(memberId: String): String? = memberSegment(memberId)
+    fun homeKey(profileId: String): String? = homeSegment(profileId)
 
-    /** Guest HOME of [memberId]'s dedicated Muse account, or null if invalid. */
-    fun guestHome(memberId: String): String? = memberSegment(memberId)?.let { "$GUEST_HOME_ROOT/$it" }
+    /** Guest HOME of [profileId]'s dedicated Muse account, or null if invalid. */
+    fun guestHome(profileId: String): String? = homeSegment(profileId)?.let { "$GUEST_HOME_ROOT/$it" }
 
     /** Sidecar guest path recording what Sōd installed at [guestBinaryPath]. */
     fun sidecarGuestPath(guestBinaryPath: String): String = "$guestBinaryPath.sod-pin"
@@ -184,26 +186,26 @@ object MusedPaths {
         return segments.size == 4 &&
             segments[0] == "root" &&
             segments[1] == "agents" &&
-            memberSegment(segments[2]) == segments[2] &&
-            memberSegment(segments[3]) == segments[3]
+            homeSegment(segments[2]) == segments[2] &&
+            homeSegment(segments[3]) == segments[3]
     }
 
     /**
-     * Guest `MUSED_CONFIG_DIR` of [memberId]: inside that member's own HOME,
+     * Guest `MUSED_CONFIG_DIR` of [profileId]: inside that account's own HOME,
      * so the session mused stores there is per-member by construction.
      */
-    fun guestConfigDir(memberId: String): String? = guestHome(memberId)?.let(::configDirForHome)
+    fun guestConfigDir(profileId: String): String? = guestHome(profileId)?.let(::configDirForHome)
 
     /** `MUSED_CONFIG_DIR` inside an already-derived [guestHome]. */
     internal fun configDirForHome(guestHome: String): String = "$guestHome/.config/mused"
 
     /**
-     * Environment for every mused process of [memberId] (login, doctor, ACP
+     * Environment for every mused process of [profileId] (login, doctor, ACP
      * turn). `MUSED_CONFIG_DIR` is set explicitly rather than relying on the
      * `~/.config/mused` default, so isolation holds even if HOME handling
      * changes. No cookie or token ever belongs in this map.
      */
-    fun environment(memberId: String): Map<String, String>? = guestHome(memberId)?.let(::environmentForHome)
+    fun environment(profileId: String): Map<String, String>? = guestHome(profileId)?.let(::environmentForHome)
 
     /** Environment rooted at an already-derived [home]; see [environment]. */
     internal fun environmentForHome(home: String): Map<String, String> =
@@ -316,12 +318,13 @@ data class MusedCommandSpec(
 )
 
 /**
- * Everything needed to install and run mused for one member, derived purely
- * from the member id (and an optional configured guest path). Build with
- * [forMember]; a null result means the id or configured path was rejected.
+ * Everything needed to install and run mused for one dedicated account,
+ * derived purely from its profile id (and an optional configured guest
+ * path). Build with [forProfile]; a null result means the id or configured
+ * path was rejected.
  */
 data class MusedInstallPlan(
-    val memberId: String,
+    val profileId: String,
     val guestHome: String,
     val guestConfigDir: String,
     val guestBinaryPath: String,
@@ -373,15 +376,15 @@ data class MusedInstallPlan(
         )
 
     companion object {
-        fun forMember(
-            memberId: String,
+        fun forProfile(
+            profileId: String,
             configuredGuestPath: String = "",
             downloadUrl: String = MusedReleasePin.DOWNLOAD_URL,
             assetName: String = MusedReleasePin.ASSET_NAME,
             expectedArchiveSha256: String = MusedReleasePin.ARCHIVE_SHA256,
             expectedBinarySha256: String = MusedReleasePin.BINARY_SHA256,
         ): MusedInstallPlan? {
-            val segment = MusedPaths.memberSegment(memberId) ?: return null
+            val segment = MusedPaths.homeSegment(profileId) ?: return null
             val configured = configuredGuestPath.trim()
             if (configured.isNotEmpty() && !MusedPaths.isSafeGuestPath(configured)) return null
             // The segment is already validated, so the home derivation is
@@ -389,7 +392,7 @@ data class MusedInstallPlan(
             // from that home directly instead of re-validating the id.
             val home = MusedPaths.guestHome(segment) ?: return null
             return MusedInstallPlan(
-                memberId = segment,
+                profileId = segment,
                 guestHome = home,
                 guestConfigDir = MusedPaths.configDirForHome(home),
                 guestBinaryPath = configured.ifEmpty { MUSED_DEFAULT_GUEST_BINARY_PATH },
@@ -473,7 +476,7 @@ data class MusedSidecar(
 
 /** Why an install did not happen; each kind maps to one honest UI message. */
 enum class MusedInstallFailure {
-    INVALID_MEMBER_ID,
+    INVALID_PROFILE_ID,
     INVALID_GUEST_PATH,
     DOWNLOAD_FAILED,
     CHECKSUM_MISMATCH,
@@ -849,13 +852,13 @@ class MusedInstaller(
     ): Boolean = isTrustedMusedBinary(fileSystem, plan, guestPath)
 
     fun install(
-        memberId: String,
+        profileId: String,
         configuredGuestPath: String = "",
     ): MusedInstallResult {
-        if (MusedPaths.memberSegment(memberId) == null) {
+        if (MusedPaths.homeSegment(profileId) == null) {
             return failure(
-                MusedInstallFailure.INVALID_MEMBER_ID,
-                "The member id cannot be used for an isolated mused home. Nothing was installed.",
+                MusedInstallFailure.INVALID_PROFILE_ID,
+                "The account profile id cannot be used for an isolated mused home. Nothing was installed.",
             )
         }
         val configured = configuredGuestPath.trim()
@@ -867,10 +870,10 @@ class MusedInstaller(
             )
         }
         val plan =
-            MusedInstallPlan.forMember(memberId, configured)
+            MusedInstallPlan.forProfile(profileId, configured)
                 ?: return failure(
-                    MusedInstallFailure.INVALID_MEMBER_ID,
-                    "The member id cannot be used for an isolated mused home. Nothing was installed.",
+                    MusedInstallFailure.INVALID_PROFILE_ID,
+                    "The account profile id cannot be used for an isolated mused home. Nothing was installed.",
                 )
         return install(plan)
     }
@@ -1067,7 +1070,7 @@ class MusedInstaller(
         return MusedInstallResult.Installed(plan, plan.guestBinaryPath)
     }
 
-    /** Creates the member's owner-only HOME/config dirs; failure or null. */
+    /** Creates the account's owner-only HOME/config dirs; failure or null. */
     private fun ensureMemberDirectories(plan: MusedInstallPlan): MusedInstallResult.Failure? {
         val ok =
             try {
@@ -1081,7 +1084,7 @@ class MusedInstaller(
         } else {
             failure(
                 MusedInstallFailure.WRITE_FAILED,
-                "Creating the member's isolated mused home inside PRoot failed. Nothing was installed.",
+                "Creating the account's isolated mused home inside PRoot failed. Nothing was installed.",
             )
         }
     }
@@ -1347,33 +1350,46 @@ sealed interface GuestHomeWipeResult {
 }
 
 /**
- * Member-home deletion for external members, ready for RoomCoordinator
- * wiring: when a member (or its room) is deleted, the caller must wipe
- * the member's guest home through here so the mused session cookie /
- * Telethon session file inside it does not stay live in the shared
- * rootfs after the member is gone. Blocking; call off the main thread.
+ * Member-home deletion for external members: when a member (or its room)
+ * is deleted, or its account changes, the caller wipes the account's guest
+ * homes through here so the mused session cookie / Telethon session file
+ * inside them does not stay live in the shared rootfs after the member is
+ * gone. Blocking; call off the main thread.
  *
- * Only the exact per-member home shape `/root/agents/<tool>/<segment>`
+ * Only the exact per-account home shape `/root/agents/<tool>/<segment>`
  * ([MusedPaths.isMemberGuestHome]) is ever deleted, recursively and
  * without following symlinks; anything else is [GuestHomeWipeResult.Refused]
  * with nothing touched.
  */
 object GuestHomeWipe {
-    /** Wipe the mused home of [memberId] (same home key as install/launch). */
-    fun wipeMusedMemberHome(
+    /** Wipe the mused home of [profileId] (the install/launch home key). */
+    fun wipeMusedProfileHome(
         fileSystem: MusedGuestFileSystem,
-        memberId: String,
+        profileId: String,
     ): GuestHomeWipeResult {
         val guestHome =
-            MusedPaths.guestHome(memberId)
+            MusedPaths.guestHome(profileId)
                 ?: return GuestHomeWipeResult.Refused(
-                    "The member id cannot name an isolated mused home; nothing was deleted.",
+                    "The account profile id cannot name an isolated mused home; nothing was deleted.",
+                )
+        return wipeGuestHome(fileSystem, guestHome)
+    }
+
+    /** Wipe the Telethon home of [profileId] (script + session file). */
+    fun wipeTelethonProfileHome(
+        fileSystem: MusedGuestFileSystem,
+        profileId: String,
+    ): GuestHomeWipeResult {
+        val guestHome =
+            InstinctTelethonScript.guestHome(profileId)
+                ?: return GuestHomeWipeResult.Refused(
+                    "The account profile id cannot name an isolated Telethon home; nothing was deleted.",
                 )
         return wipeGuestHome(fileSystem, guestHome)
     }
 
     /**
-     * Wipe one per-member guest home (mused, Instinct/Telethon, or any
+     * Wipe one per-account guest home (mused, Instinct/Telethon, or any
      * external member using the `/root/agents/<tool>/<segment>` layout).
      */
     fun wipeGuestHome(
@@ -1382,8 +1398,8 @@ object GuestHomeWipe {
     ): GuestHomeWipeResult {
         if (!MusedPaths.isMemberGuestHome(guestHome)) {
             return GuestHomeWipeResult.Refused(
-                "Refusing to delete '$guestHome': only a per-member home " +
-                    "(/root/agents/<tool>/<member>) may be wiped. Nothing was deleted.",
+                "Refusing to delete '$guestHome': only a per-account home " +
+                    "(/root/agents/<tool>/<profile>) may be wiped. Nothing was deleted.",
             )
         }
         val wiped =
@@ -1401,5 +1417,77 @@ object GuestHomeWipe {
                     "session files may remain. Retry the deletion.",
             )
         }
+    }
+}
+
+/**
+ * What one external-member cleanup must remove. [memberId] names the room
+ * row (legacy homes and token claims were keyed by it); [profileId] names
+ * the dedicated account (the unified home/config key). The coordinator
+ * clears [wipeProfileHomes]/[removeExternalConfig] when another member
+ * still uses the same profile, so deleting one member never kills a
+ * session another member is still signed in with.
+ */
+data class ExternalCleanupTarget(
+    val memberId: String,
+    val profileId: String,
+    val wipeProfileHomes: Boolean = true,
+    val removeExternalConfig: Boolean = true,
+)
+
+/**
+ * The full external cleanup for member/room deletion and account change:
+ * mused + Telethon guest homes (profile-keyed, plus the legacy
+ * member-keyed homes older wiring created), the saved external setup, and
+ * the Instinct token-registry claims. Every step is attempted even when
+ * another fails; the result is true only when everything is gone, so the
+ * caller can refuse to report a deletion that left a live session behind.
+ * Blocking; call off the main thread.
+ */
+object ExternalMemberCleanup {
+    fun clean(
+        fileSystem: MusedGuestFileSystem?,
+        target: ExternalCleanupTarget,
+        removeExternalConfig: (String) -> Boolean,
+        releaseTokenClaims: (String) -> Unit,
+    ): Boolean {
+        var allGone = true
+        // Token claims were keyed by member id; release the profile key too
+        // so a claim made under either identity cannot outlive the member.
+        for (claimKey in listOf(target.memberId, target.profileId).distinct()) {
+            if (runCatching { releaseTokenClaims(claimKey) }.isFailure) allGone = false
+        }
+        if (target.removeExternalConfig) {
+            val removed =
+                runCatching { removeExternalConfig(target.profileId) }.getOrDefault(false)
+            if (!removed) allGone = false
+        }
+        // A null filesystem means no PRoot rootfs is installed, so no guest
+        // home exists to wipe; config and token claims above still go.
+        if (fileSystem != null && !wipeHomes(fileSystem, target)) allGone = false
+        return allGone
+    }
+
+    private fun wipeHomes(
+        fileSystem: MusedGuestFileSystem,
+        target: ExternalCleanupTarget,
+    ): Boolean {
+        val homes =
+            buildList {
+                if (target.wipeProfileHomes) {
+                    MusedPaths.guestHome(target.profileId)?.let(::add)
+                    InstinctTelethonScript.guestHome(target.profileId)?.let(::add)
+                }
+                // Legacy member-keyed homes: install/wipe once keyed by
+                // member id while launch keyed by profile id, so a session
+                // may sit under either key. Both go.
+                MusedPaths.guestHome(target.memberId)?.let(::add)
+                InstinctTelethonScript.guestHome(target.memberId)?.let(::add)
+            }.distinct()
+        // An id no layer could derive a home from never had a home created
+        // under it (install/launch refuse it too), so only an attempted
+        // deletion that did not complete counts as failure here.
+        return homes.map { GuestHomeWipe.wipeGuestHome(fileSystem, it) }
+            .all { it !is GuestHomeWipeResult.Failed }
     }
 }

@@ -16,11 +16,13 @@ import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
 import com.yugahashimoto.andcode.data.room.VaultEntryState
+import com.yugahashimoto.andcode.feature.room.bridge.ExternalCleanupTarget
 import com.yugahashimoto.andcode.feature.room.vault.FailureClass
 import com.yugahashimoto.andcode.feature.room.vault.MemberHealthState
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
 import com.yugahashimoto.andcode.feature.room.vault.isMemberWorking
 import com.yugahashimoto.andcode.feature.room.vault.resolveMemberHealth
+import com.yugahashimoto.andcode.feature.room.vault.vaultIdentityForMember
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
@@ -77,12 +79,14 @@ class RoomCoordinator(
     /** Phase 12 transports by preset, handed to each room gateway. */
     private val externalTransports: Map<ExternalPreset, ExternalTransport> = emptyMap(),
     /**
-     * Wipes an external member's guest home (mused/Telethon session files)
-     * and releases its token claims; false when the wipe did not complete.
-     * Wired by the application over the PRoot rootfs; the default keeps
-     * tests and non-external builds explicit no-ops.
+     * Full external cleanup for one member: wipes the mused/Telethon guest
+     * homes (profile-keyed, plus legacy member-keyed), removes the saved
+     * external setup, and releases Instinct token claims; false when any
+     * part did not complete. Wired by the application over the PRoot
+     * rootfs; the default keeps tests and non-external builds explicit
+     * no-ops. A false result is never reported as a successful deletion.
      */
-    private val memberHomeWiper: (String) -> Boolean = { true },
+    private val memberHomeWiper: (ExternalCleanupTarget) -> Boolean = { true },
 ) {
     private val mutableRunningRooms = MutableStateFlow<Set<String>>(emptySet())
     val runningRooms: StateFlow<Set<String>> = mutableRunningRooms.asStateFlow()
@@ -95,25 +99,34 @@ class RoomCoordinator(
 
     private val notifications by lazy { RuntimeNotificationHelper(context) }
 
-    /** Phase 11: the owner's GLM free API keys, encrypted, keyed by profile id. */
+    /**
+     * Phase 11 legacy GLM free API keys, encrypted, keyed by profile id.
+     * Read-only fallback for members enrolled before the vault: new keys
+     * are captured per member into [vault] and never written here, so two
+     * members sharing a profile no longer overwrite each other's key.
+     */
     private val glmApiKeys by lazy { GlmApiKeyStore(context) }
 
     /** Encrypted account vault outside PRoot; one pinned account per member. */
     val vault by lazy { AccountVaultStore(context) }
 
     /**
-     * Stores the wizard's GLM key for [profileId] when the setup carries
-     * one. A blank field on edit keeps the saved key; the key never enters
-     * the room database, audit, or logs.
+     * Captures the wizard's GLM key into the vault under [memberId] when
+     * the setup carries one; false when the capture was refused (degraded
+     * or corrupt vault, or an entry pinned to another identity), so the
+     * caller refuses the setup instead of reporting success over a key
+     * that was never saved. A blank field keeps the saved vault key (or
+     * the legacy profile key); the key never enters the room database,
+     * audit, or logs.
      */
     private fun saveGlmApiKey(
         setup: MemberSetup,
-        profileId: String,
-    ) {
-        if (RoomTools.isGlmApi(setup.toolId) && setup.glmApiKey.isNotBlank()) {
-            glmApiKeys.save(profileId, setup.glmApiKey)
-        }
-    }
+        memberId: String,
+    ): Boolean = captureGlmApiKey(vault, memberId, setup.toolId, setup.glmApiKey, clock())
+
+    /** The GLM key a turn for [member] runs with: its vault key, else the legacy profile key. */
+    private fun glmApiKeyForMember(member: RoomMember): String? =
+        resolveGlmApiKey(vault, member) { profileId -> glmApiKeys.keyFor(profileId) }
 
     init {
         // Approval cards live in the room; the notification only brings the
@@ -235,23 +248,16 @@ class RoomCoordinator(
         )
 
     /**
-     * A real reply from [memberId] just landed — the round-trip proof
-     * readiness requires. For a vault-enrolled member this stamps the
-     * verification; for a pre-vault member there is nothing to stamp and
-     * it simply clears any stale inbox item the reply just disproved.
-     * The inbox clears first: a crash between the two leaves an honest
-     * "preparing", never a failure item beside a fresh verification.
+     * A real reply from [member] just landed — the round-trip proof
+     * readiness requires. The stamp is bound to the member's real vault
+     * identity ([vaultIdentityForMember] over its tool/provider): a reply
+     * is credited only when the stored entry's provider and kind match
+     * the member that actually replied. A member with no vault identity
+     * (manual) or no entry yet (pre-vault, e.g. a GLM member still on the
+     * legacy profile key) gets no stamp; the reply only clears any stale
+     * inbox item it just disproved.
      */
-    fun markMemberVerified(memberId: String): Boolean {
-        val cleared = vault.clearNeedsYou(memberId)
-        val stamped =
-            when (vault.entryState(memberId)) {
-                is VaultEntryState.Absent -> true
-                is VaultEntryState.Present -> vault.markVerified(memberId, clock())
-                is VaultEntryState.Corrupt -> false
-            }
-        return cleared && stamped
-    }
+    fun markMemberVerified(member: RoomMember): Boolean = verifyMemberReply(vault, member, clock())
 
     /** Append-only audit event (5f); audit failure never breaks the action it records. */
     @Suppress("LongParameterList") // One structured audit event; see RoomAuditStore.
@@ -332,6 +338,14 @@ class RoomCoordinator(
             onError(profileError(setup))
             return null
         }
+        // The GLM key is captured into the vault before any row exists:
+        // a refused capture creates no room at all, never a room whose
+        // member silently has no key.
+        val memberId = UUID.randomUUID().toString()
+        if (!saveGlmApiKey(setup, memberId)) {
+            onError(MemberSetupResult.CREDENTIAL_SAVE_FAILED)
+            return null
+        }
         repository.upsertRoom(
             RoomEntity(
                 id = roomId,
@@ -342,9 +356,7 @@ class RoomCoordinator(
                 updatedAtMillis = now,
             ),
         )
-        val memberId = UUID.randomUUID().toString()
         repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
-        saveGlmApiKey(setup, profile.id)
         audit(roomId, RoomAuditType.ROOM_CREATED, "USER", toolId = setup.toolId)
         audit(
             roomId,
@@ -385,11 +397,15 @@ class RoomCoordinator(
             profile == null -> profileError(setup)
             else -> {
                 val memberId = UUID.randomUUID().toString()
+                // Capture before the row (and before leadership moves):
+                // a refused GLM key adds no member at all.
+                if (!saveGlmApiKey(setup, memberId)) {
+                    return MemberSetupResult.CREDENTIAL_SAVE_FAILED
+                }
                 if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
                     repository.clearOtherLeaders(roomId, memberId)
                 }
                 repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
-                saveGlmApiKey(setup, profile.id)
                 audit(
                     roomId,
                     RoomAuditType.MEMBER_ADDED,
@@ -452,9 +468,6 @@ class RoomCoordinator(
             refused != null -> refused
             profile == null || existing == null || model == null -> profileError(setup)
             else -> {
-                if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
-                    repository.clearOtherLeaders(roomId, memberId)
-                }
                 // A tool/profile change is a different account: the old
                 // account's vault secret, verification, and inbox item
                 // must not be inherited by the new one under the same
@@ -462,12 +475,81 @@ class RoomCoordinator(
                 // halfway leaves a member that needs a fresh sign-in,
                 // never a new account holding the old account's secret.
                 val vaultCleared = if (sessionReset) vault.remove(memberId) else true
-                if (sessionReset) runCatching { memberHomeWiper(memberId) }
+                // Account change: the old account's guest homes, saved
+                // external setup, and token claims go too — unless another
+                // member still uses that profile. When the profile itself
+                // is unchanged and new external setup was just saved under
+                // it, that fresh setup is kept; the old homes still wipe.
+                val homeWiped =
+                    if (sessionReset) {
+                        val oldProfileId = existing.accountProfileId
+                        val otherUsesOldProfile =
+                            repository.observeAllMembers().first()
+                                .any { it.id != memberId && it.accountProfileId == oldProfileId }
+                        val hasNewExternalSetup =
+                            setup.externalEndpoint.isNotBlank() ||
+                                setup.telegramApiId.isNotBlank() ||
+                                setup.telegramApiHash.isNotBlank()
+                        runCatching {
+                            memberHomeWiper(
+                                ExternalCleanupTarget(
+                                    memberId = memberId,
+                                    profileId = oldProfileId,
+                                    wipeProfileHomes = !otherUsesOldProfile,
+                                    removeExternalConfig =
+                                        !otherUsesOldProfile &&
+                                            (oldProfileId != profile.id || !hasNewExternalSetup),
+                                ),
+                            )
+                        }.getOrDefault(false)
+                    } else {
+                        true
+                    }
+                if (sessionReset && (!vaultCleared || !homeWiped)) {
+                    // Explicit failure, edit not applied: the member stays
+                    // on the old account (without its vault secret) so the
+                    // owner can retry instead of believing the old session
+                    // was wiped when it may still be live.
+                    audit(
+                        roomId,
+                        RoomAuditType.MEMBER_UPDATED,
+                        "USER",
+                        memberId = memberId,
+                        memberSlug = setup.mentionSlug,
+                        toolId = setup.toolId,
+                        detail =
+                            listOfNotNull(
+                                "session reset; vault remove failed".takeUnless { vaultCleared },
+                                "session reset; member home wipe failed".takeUnless { homeWiped },
+                            ).joinToString("; "),
+                    )
+                    return MemberSetupResult.FAILED
+                }
+                // A new GLM key is captured (after any account-change
+                // wipe above, so it lands under the new account) before
+                // the edit lands: a refused capture leaves the member
+                // row untouched for a retry, never an edited member
+                // whose key was silently dropped. Leadership moves only
+                // once the edit can no longer be refused here.
+                if (!saveGlmApiKey(setup, memberId)) {
+                    audit(
+                        roomId,
+                        RoomAuditType.MEMBER_UPDATED,
+                        "USER",
+                        memberId = memberId,
+                        memberSlug = setup.mentionSlug,
+                        toolId = setup.toolId,
+                        detail = "glm key capture failed; edit not applied",
+                    )
+                    return MemberSetupResult.CREDENTIAL_SAVE_FAILED
+                }
+                if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
+                    repository.clearOtherLeaders(roomId, memberId)
+                }
                 repository.upsertMember(
                     memberEntity(roomId, memberId, setup, model, profile.id)
                         .copy(lastSeenSeq = existing.lastSeenSeq),
                 )
-                saveGlmApiKey(setup, profile.id)
                 if (sessionReset) repository.deleteMemberSessions(memberId)
                 audit(
                     roomId,
@@ -476,12 +558,7 @@ class RoomCoordinator(
                     memberId = memberId,
                     memberSlug = setup.mentionSlug,
                     toolId = setup.toolId,
-                    detail =
-                        when {
-                            sessionReset && !vaultCleared -> "session reset; vault remove failed"
-                            sessionReset -> "session reset"
-                            else -> ""
-                        },
+                    detail = if (sessionReset) "session reset" else "",
                 )
                 MemberSetupResult.SUCCESS
             }
@@ -522,14 +599,32 @@ class RoomCoordinator(
             return MemberSetupResult.MEMBER_NOT_FOUND
         }
         if (isRunning(roomId)) return MemberSetupResult.ROOM_RUNNING
-        // Vault first: a failure halfway must leave a member without its
-        // secret, never a secret without its member. The orphan prune
-        // after the row goes is the backstop for a removal that failed
-        // or a secret orphaned by an older deletion.
-        val vaultCleared = vault.remove(memberId)
-        val homeWiped = runCatching { memberHomeWiper(memberId) }.getOrDefault(false)
-        repository.deleteMember(memberId)
-        vault.pruneOrphans(repository.observeAllMembers().first().map { it.id }.toSet())
+        // Cleanup first, row last: vault secret, guest homes (mused +
+        // Telethon, profile-keyed and legacy member-keyed), saved external
+        // setup, and token claims must all be gone before the member is
+        // reported deleted. A profile another member still uses keeps its
+        // homes/setup; only this member's legacy homes and claims go. Any
+        // failure answers FAILED with the row intact for a retry — never
+        // a false SUCCESS over a session that may still be live.
+        val profileStillInUse =
+            repository.observeAllMembers().first()
+                .any { it.id != memberId && it.accountProfileId == existing.accountProfileId }
+        val deleted =
+            deleteMemberAndCleanup(
+                vault = vault,
+                target =
+                    ExternalCleanupTarget(
+                        memberId = memberId,
+                        profileId = existing.accountProfileId,
+                        wipeProfileHomes = !profileStillInUse,
+                        removeExternalConfig = !profileStillInUse,
+                    ),
+                wipeMemberHome = memberHomeWiper,
+                deleteMemberRow = { repository.deleteMember(memberId) },
+                remainingMemberIds = {
+                    repository.observeAllMembers().first().map { it.id }.toSet()
+                },
+            )
         audit(
             roomId,
             RoomAuditType.MEMBER_DELETED,
@@ -537,13 +632,9 @@ class RoomCoordinator(
             memberId = memberId,
             memberSlug = existing.mentionSlug,
             toolId = existing.toolId,
-            detail =
-                listOfNotNull(
-                    "vault remove failed".takeUnless { vaultCleared },
-                    "member home wipe failed".takeUnless { homeWiped },
-                ).joinToString("; "),
+            detail = if (deleted) "" else "cleanup failed; member kept for retry",
         )
-        return MemberSetupResult.SUCCESS
+        return if (deleted) MemberSetupResult.SUCCESS else MemberSetupResult.FAILED
     }
 
     /**
@@ -564,13 +655,37 @@ class RoomCoordinator(
             claimSlot = { claimRoomSlot(roomId) },
             releaseSlot = { releaseRoomSlot(roomId) },
             delete = {
-                deleteRoomAndVault(
-                    memberIds = { repository.members(roomId).map { it.id } },
-                    deleteRoom = { repository.deleteRoom(roomId) },
-                    remainingMemberIds = { repository.observeAllMembers().first().map { it.id }.toSet() },
-                    vault = vault,
-                    wipeMemberHome = { id -> runCatching { memberHomeWiper(id) }.getOrDefault(false) },
-                )
+                val cleaned =
+                    deleteRoomAndVault(
+                        members = {
+                            val roomMembers = repository.members(roomId)
+                            val roomMemberIds = roomMembers.map { it.id }.toSet()
+                            val profilesUsedElsewhere =
+                                repository.observeAllMembers().first()
+                                    .filter { it.id !in roomMemberIds }
+                                    .map { it.accountProfileId }
+                                    .toSet()
+                            roomMembers.map { member ->
+                                ExternalCleanupTarget(
+                                    memberId = member.id,
+                                    profileId = member.accountProfileId,
+                                    wipeProfileHomes =
+                                        member.accountProfileId !in profilesUsedElsewhere,
+                                    removeExternalConfig =
+                                        member.accountProfileId !in profilesUsedElsewhere,
+                                )
+                            }
+                        },
+                        deleteRoom = { repository.deleteRoom(roomId) },
+                        remainingMemberIds = {
+                            repository.observeAllMembers().first().map { it.id }.toSet()
+                        },
+                        vault = vault,
+                        wipeMemberHome = memberHomeWiper,
+                    )
+                // Cleanup failure leaves the room intact and answers
+                // FAILED (via the guard), never a false SUCCESS.
+                check(cleaned) { "member cleanup did not complete" }
                 runCatching { notifications.cancelRoomNotification(roomId, "interrupted") }
             },
         )
@@ -912,9 +1027,11 @@ class RoomCoordinator(
                     persistQueue.trySend(message)
                     // A member message is a real reply — the round-trip
                     // proof readiness requires — so it stamps the vault
-                    // verification and clears any stale inbox item.
+                    // verification under that member's own identity and
+                    // clears any stale inbox item.
                     if (message.authorKind == RoomAuthorKind.MEMBER) {
-                        message.authorMemberId?.let { markMemberVerified(it) }
+                        members.firstOrNull { it.id == message.authorMemberId }
+                            ?.let { markMemberVerified(it) }
                     }
                 },
                 onPacketRedaction = { member, report ->
@@ -1035,7 +1152,7 @@ class RoomCoordinator(
             approvals = approvals,
             manual = manual,
             web = web,
-            glmApiKeyFor = { profileId -> glmApiKeys.keyFor(profileId) },
+            glmApiKeyFor = { member -> glmApiKeyForMember(member) },
             ensureLocalRuntime = ensureLocalRuntime,
             approvalTimeoutMillis = approvalTimeoutMillis,
             externalConfig = externalConfigStore,
@@ -1378,24 +1495,131 @@ internal fun ensureRoomWorkspaceDir(
 }
 
 /**
- * Whole-room deletion with its vault cleanup, extracted so the exact
- * sequence is unit-testable without Android: member ids are read before
- * the rows go (after deletion there is no way to know whose secrets to
- * remove, and they would outlive the room forever), the room is deleted,
- * its members' vault entries are removed, and any secret orphaned by an
- * older deletion that never cleaned the vault is pruned against the
- * members that remain.
+ * One member's deletion with its cleanup, extracted so the exact sequence
+ * is unit-testable without Android: vault secret and external cleanup
+ * (guest homes, saved setup, token claims) go first, and the member row
+ * is deleted only when both completed. False means the row stays, so the
+ * owner can retry — a failed wipe is never reported as a deletion. The
+ * orphan prune after the row goes is the backstop for a secret orphaned
+ * by an older deletion.
+ */
+internal suspend fun deleteMemberAndCleanup(
+    vault: AccountVaultStore,
+    target: ExternalCleanupTarget,
+    wipeMemberHome: (ExternalCleanupTarget) -> Boolean,
+    deleteMemberRow: suspend () -> Unit,
+    remainingMemberIds: suspend () -> Set<String>,
+): Boolean {
+    val vaultCleared = vault.remove(target.memberId)
+    val homeWiped = runCatching { wipeMemberHome(target) }.getOrDefault(false)
+    if (!vaultCleared || !homeWiped) return false
+    deleteMemberRow()
+    vault.pruneOrphans(remainingMemberIds())
+    return true
+}
+
+/**
+ * Whole-room deletion with its cleanup, extracted so the exact sequence
+ * is unit-testable without Android: members are read before the rows go
+ * (after deletion there is no way to know whose secrets and session homes
+ * to remove, and they would outlive the room forever), every member's
+ * vault entry and external cleanup must complete, and only then is the
+ * room deleted and any secret orphaned by an older deletion pruned
+ * against the members that remain. False leaves the room intact for a
+ * retry; the caller answers FAILED, never a false SUCCESS.
  */
 internal suspend fun deleteRoomAndVault(
-    memberIds: suspend () -> List<String>,
+    members: suspend () -> List<ExternalCleanupTarget>,
     deleteRoom: suspend () -> Unit,
     remainingMemberIds: suspend () -> Set<String>,
     vault: AccountVaultStore,
-    wipeMemberHome: (String) -> Boolean = { true },
-) {
-    val ids = memberIds()
+    wipeMemberHome: (ExternalCleanupTarget) -> Boolean = { true },
+): Boolean {
+    val targets = members()
+    val vaultCleared = vault.removeAll(targets.map { it.memberId })
+    val homesWiped =
+        targets.map { target -> runCatching { wipeMemberHome(target) }.getOrDefault(false) }
+            .all { it }
+    if (!vaultCleared || !homesWiped) return false
     deleteRoom()
-    vault.removeAll(ids)
-    ids.forEach { wipeMemberHome(it) }
     vault.pruneOrphans(remainingMemberIds())
+    return true
+}
+
+/**
+ * Credits a real reply from [member] as its round-trip verification,
+ * extracted so the exact rule is unit-testable without Android. The
+ * inbox item clears first: a crash between the two leaves an honest
+ * "preparing", never a failure item beside a fresh verification. The
+ * stamp itself is identity-bound: it lands only when the stored entry's
+ * provider and kind match [vaultIdentityForMember] for this member's
+ * tool/provider. No entry (pre-vault member) or no identity (manual
+ * member) means no stamp — the cleared inbox is the whole effect, and
+ * a stale entry pinned to another identity is never stamped by this
+ * member's reply (false, so the caller never believes it verified).
+ */
+internal fun verifyMemberReply(
+    vault: AccountVaultStore,
+    member: RoomMember,
+    nowMillis: Long,
+): Boolean {
+    val cleared = vault.clearNeedsYou(member.id)
+    val identity = vaultIdentityForMember(member.toolId, member.providerId)
+    val stamped =
+        when (vault.entryState(member.id)) {
+            is VaultEntryState.Absent -> true
+            is VaultEntryState.Present ->
+                identity?.let { vault.markVerified(member.id, nowMillis, it) } ?: false
+            is VaultEntryState.Corrupt -> false
+        }
+    return cleared && stamped
+}
+
+/**
+ * Captures a wizard-entered GLM key into [vault] under [memberId]'s own
+ * identity (glm / API_KEY), extracted for unit tests. True when there
+ * is nothing to capture (not a GLM member, or a blank field keeping the
+ * saved vault/legacy key); false when the vault refused the capture —
+ * degraded/corrupt vault, or an entry pinned to a different identity
+ * that an account change has not wiped yet — so setup can refuse
+ * instead of silently dropping the key. The fresh key starts
+ * unverified: the member shows as getting ready until a real reply
+ * stamps it, exactly like every other vault credential.
+ */
+internal fun captureGlmApiKey(
+    vault: AccountVaultStore,
+    memberId: String,
+    toolId: String,
+    rawKey: String,
+    nowMillis: Long,
+): Boolean {
+    if (!RoomTools.isGlmApi(toolId) || rawKey.isBlank()) return true
+    val identity = vaultIdentityForMember(toolId) ?: return false
+    return vault.captureCredential(memberId, identity, rawKey.trim(), nowMillis)
+}
+
+/**
+ * The GLM key a turn for [member] runs with, extracted for unit tests:
+ * the member's own vault secret, bound to its glm/API_KEY identity,
+ * first; the legacy profile-keyed key ([legacyKeyForProfile]) only as a
+ * read-only fallback while the member has no vault entry at all — a
+ * member enrolled before the vault keeps working without re-entering
+ * its key, but once an entry exists the vault is the only source: an
+ * entry pinned to another provider/kind, an enrollment still awaiting
+ * capture, or a corrupt/degraded vault answers null (the turn fails
+ * loudly, matching the member's health) instead of resurrecting the
+ * old shared profile key. A non-GLM member never receives a key here.
+ */
+internal fun resolveGlmApiKey(
+    vault: AccountVaultStore,
+    member: RoomMember,
+    legacyKeyForProfile: (profileId: String) -> String?,
+): String? {
+    if (!RoomTools.isGlmApi(member.toolId)) return null
+    val identity = vaultIdentityForMember(member.toolId, member.providerId) ?: return null
+    return when (vault.entryState(member.id)) {
+        is VaultEntryState.Absent -> legacyKeyForProfile(member.accountProfileId)
+        is VaultEntryState.Present -> vault.secretFor(member.id, identity)
+        is VaultEntryState.Corrupt -> null
+    }
 }

@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.feature.room.vault.FailureClass
 import com.yugahashimoto.andcode.feature.room.vault.NEEDS_YOU_TTL_MILLIS
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
 import com.yugahashimoto.andcode.feature.room.vault.VaultEntryMeta
+import com.yugahashimoto.andcode.feature.room.vault.VaultIdentity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,6 +32,11 @@ class AccountVaultStoreTest {
         lastVerifiedAtMillis = verifiedAt,
         generation = generation,
     )
+
+    private fun identity(
+        providerId: String = "deepseek",
+        kind: CredentialKind = CredentialKind.WEB_COOKIE,
+    ) = VaultIdentity(providerId, kind)
 
     private fun needsYou(
         memberId: String = "m1",
@@ -83,17 +89,17 @@ class AccountVaultStoreTest {
     @Test
     fun markVerifiedRequiresStoredSecret() {
         assertTrue(store.enrollMeta(meta()))
-        assertFalse(store.markVerified("m1", 5_000L))
+        assertFalse(store.markVerified("m1", 5_000L, identity()))
         assertNull(store.metaFor("m1")?.lastVerifiedAtMillis)
         assertTrue(store.saveCredential(meta(generation = 2), "secret"))
-        assertTrue(store.markVerified("m1", 5_000L))
+        assertTrue(store.markVerified("m1", 5_000L, identity()))
         assertEquals(5_000L, store.metaFor("m1")?.lastVerifiedAtMillis)
     }
 
     @Test
     fun markVerifiedDoesNotAdvanceGeneration() {
         assertTrue(store.saveCredential(meta(generation = 3), "secret"))
-        assertTrue(store.markVerified("m1", 5_000L))
+        assertTrue(store.markVerified("m1", 5_000L, identity()))
         assertEquals(3L, store.metaFor("m1")?.generation)
         assertEquals(5_000L, store.metaFor("m1")?.lastVerifiedAtMillis)
         // A legitimate writer at the next generation still lands.
@@ -158,7 +164,7 @@ class AccountVaultStoreTest {
         assertFalse(degradedStore.saveCredential(meta(), "secret"))
         assertFalse(degradedStore.enrollMeta(meta()))
         assertFalse(degradedStore.saveMeta(meta()))
-        assertFalse(degradedStore.markVerified("m1", 5_000L))
+        assertFalse(degradedStore.markVerified("m1", 5_000L, identity()))
         assertFalse(degradedStore.saveNeedsYou(needsYou()))
         assertNull(degradedStore.secretFor("m1"))
         assertNull(degradedStore.needsYouFor("m1", nowMillis = 3_000L))
@@ -310,6 +316,114 @@ class AccountVaultStoreTest {
             .commit()
         assertNull(store.needsYouFor("m1", nowMillis = 3_000L))
         assertFalse(preferences.contains("m1:needs-failure"))
+    }
+
+    @Test
+    fun markVerifiedRequiresMatchingProviderAndKind() {
+        assertTrue(store.saveCredential(meta(), "secret"))
+        // A reply through another provider or another kind never stamps.
+        assertFalse(store.markVerified("m1", 5_000L, identity(providerId = "qwen")))
+        assertFalse(store.markVerified("m1", 5_000L, identity(kind = CredentialKind.WEBVIEW_ONLY)))
+        assertNull(store.metaFor("m1")?.lastVerifiedAtMillis)
+        assertTrue(store.markVerified("m1", 5_000L, identity()))
+        assertEquals(5_000L, store.metaFor("m1")?.lastVerifiedAtMillis)
+    }
+
+    @Suppress("DEPRECATION") // The refusing legacy overload is the point.
+    @Test
+    fun markVerifiedWithoutIdentityRefusesInsteadOfMintingReady() {
+        assertTrue(store.saveCredential(meta(), "secret"))
+        assertFalse(store.markVerified("m1", 5_000L))
+        assertNull(store.metaFor("m1")?.lastVerifiedAtMillis)
+    }
+
+    @Test
+    fun captureAndRetrieveAreBoundToIdentity() {
+        assertTrue(store.captureCredential("m1", identity(), "secret-1", nowMillis = 1_000L))
+        assertEquals("secret-1", store.secretFor("m1", identity()))
+        // The same secret is never handed to another provider or kind.
+        assertNull(store.secretFor("m1", identity(providerId = "qwen")))
+        assertNull(store.secretFor("m1", identity(kind = CredentialKind.API_KEY)))
+        // Re-capture under the same identity rotates at the next generation.
+        assertTrue(store.captureCredential("m1", identity(), "secret-2", nowMillis = 2_000L))
+        assertEquals("secret-2", store.secretFor("m1", identity()))
+        assertEquals(2L, store.metaFor("m1")?.generation)
+        assertNull(store.metaFor("m1")?.lastVerifiedAtMillis)
+        // A different identity is an account change: refused until removal.
+        assertFalse(store.captureCredential("m1", identity(providerId = "qwen"), "other", nowMillis = 3_000L))
+        assertEquals("secret-2", store.secretFor("m1", identity()))
+        assertTrue(store.remove("m1"))
+        assertTrue(store.captureCredential("m1", identity(providerId = "qwen"), "other", nowMillis = 3_000L))
+        assertEquals("other", store.secretFor("m1", identity(providerId = "qwen")))
+    }
+
+    @Test
+    fun degradedVaultWipeIsRefusedNotFaked() {
+        val degradedStore = AccountVaultStore(InMemorySharedPreferences(), degraded = true)
+        // The real file may still hold the secret: no false "deleted".
+        assertFalse(degradedStore.remove("m1"))
+        assertFalse(degradedStore.removeAll(listOf("m1", "m2")))
+        assertFalse(degradedStore.clearNeedsYou("m1"))
+        val prune = degradedStore.pruneOrphansChecked(setOf("m1"))
+        assertFalse(prune.succeeded)
+        assertTrue(prune.enumerationFailed)
+        assertEquals(emptySet<String>(), prune.removed)
+    }
+
+    @Test
+    fun wipeThatCannotEnumerateAnswersFalse() {
+        // Enumeration throws: unknown keys may remain, so the wipe must
+        // not report success.
+        val throwingStore = AccountVaultStore(ThrowingPreferences())
+        assertFalse(throwingStore.remove("m1"))
+        val prune = throwingStore.pruneOrphansChecked(emptySet())
+        assertFalse(prune.succeeded)
+        assertTrue(prune.enumerationFailed)
+    }
+
+    @Test
+    fun pruneOrphansCheckedNamesFailures() {
+        assertTrue(store.saveCredential(meta(memberId = "kept"), "secret"))
+        assertTrue(store.saveCredential(meta(memberId = "orphan"), "secret"))
+        val result = store.pruneOrphansChecked(setOf("kept"))
+        assertTrue(result.succeeded)
+        assertEquals(setOf("orphan"), result.removed)
+        assertEquals(emptySet<String>(), result.failed)
+    }
+
+    @Test
+    fun schemaStampNeverRegressesOnWipeOrClear() {
+        assertTrue(store.saveCredential(meta(), "secret"))
+        assertTrue(store.saveNeedsYou(needsYou()))
+        preferences.edit().putInt("__schema__:version", 99).commit()
+        // Owner deletion still works against a newer schema, and the
+        // stamp stays 99: overwriting it would make newer entries
+        // suddenly (mis)readable by this schema.
+        assertTrue(store.remove("m1"))
+        assertEquals(99, preferences.getInt("__schema__:version", 0))
+        assertTrue(store.clearNeedsYou("m1"))
+        assertEquals(99, preferences.getInt("__schema__:version", 0))
+        assertEquals(emptySet<String>(), store.memberIds())
+    }
+
+    @Test
+    fun schemaKeyIsNotAMemberAndSurvivesPrune() {
+        assertTrue(store.saveCredential(meta(memberId = "kept"), "secret"))
+        assertEquals(setOf("kept"), store.memberIds())
+        assertTrue(store.pruneOrphansChecked(setOf("kept")).succeeded)
+        assertEquals(1, preferences.getInt("__schema__:version", 0))
+        // Even a direct remove of the reserved id cannot delete the stamp.
+        assertTrue(store.remove("__schema__"))
+        assertEquals(1, preferences.getInt("__schema__:version", 0))
+        assertEquals("secret", store.secretFor("kept"))
+    }
+
+    @Test
+    fun reservedAndColonMemberIdsAreRefused() {
+        assertFalse(store.saveCredential(meta(memberId = "__schema__"), "secret"))
+        assertFalse(store.saveCredential(meta(memberId = "a:b"), "secret"))
+        assertFalse(store.captureCredential("__schema__", identity(), "secret", nowMillis = 1_000L))
+        assertEquals(0, preferences.getInt("__schema__:version", 0))
     }
 
     /** Preferences whose disk write always fails; counts commit vs apply. */

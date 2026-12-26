@@ -90,7 +90,8 @@ class RoomPhase11Test {
         assertFalse(script.contains("</script>"))
         assertFalse(script.contains("document.cookie"))
         assertFalse(script.contains("localStorage"))
-        // Probe/poll never carry the packet.
+        // Probe never carries the packet; an armed poll carries only its
+        // first-line snippet (to recognize our user block), never the rest.
         assertFalse(RoomWebBridge.probeScript(WebPresets.GLM).contains("alert(1)"))
         assertFalse(RoomWebBridge.pollScript(WebPresets.GLM).contains("alert(1)"))
     }
@@ -102,30 +103,37 @@ class RoomPhase11Test {
             WebBridgeOutcome.Ready,
             RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"ready\\\"}\""),
         )
+        // Phase one only dispatches (one click, baselines to Kotlin);
+        // confirmation and the reply arrive through poll observations.
+        RoomWebBridge.sendScript(WebPresets.GLM, "room packet")
         assertEquals(
             WebBridgeOutcome.Sent,
             RoomWebBridge.parseOutcome(
-                "\"{\\\"status\\\":\\\"sent\\\",\\\"confirmed\\\":\\\"composer-cleared\\\"}\"",
+                "\"{\\\"status\\\":\\\"dispatched\\\",\\\"preset\\\":\\\"glm\\\"," +
+                    "\\\"evidence\\\":\\\"composer-cleared\\\",\\\"baseline\\\":0," +
+                    "\\\"userBaseline\\\":0,\\\"hrefBefore\\\":\\\"https://chat.z.ai/\\\"," +
+                    "\\\"href\\\":\\\"https://chat.z.ai/\\\"}\"",
+            ),
+        )
+        assertEquals(
+            WebBridgeOutcome.Reply("hello"),
+            RoomWebBridge.parseOutcome(
+                "\"{\\\"status\\\":\\\"poll\\\",\\\"preset\\\":\\\"glm\\\"," +
+                    "\\\"href\\\":\\\"https://chat.z.ai/\\\",\\\"composerCleared\\\":true," +
+                    "\\\"userCount\\\":1,\\\"assistantCount\\\":1,\\\"userMatched\\\":false," +
+                    "\\\"generating\\\":false,\\\"text\\\":\\\" hello \\\"}\"",
             ),
         )
         assertEquals(
             WebBridgeOutcome.NeedsLogin,
             RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"login\\\"}\""),
         )
-        assertEquals(
-            WebBridgeOutcome.Reply("hello"),
-            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"reply\\\",\\\"text\\\":\\\" hello \\\"}\""),
-        )
-        assertEquals(
-            WebBridgeOutcome.Pending("partial"),
-            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"pending\\\",\\\"text\\\":\\\"partial\\\"}\""),
-        )
         val error =
             RoomWebBridge.parseOutcome(
                 "\"{\\\"status\\\":\\\"error\\\",\\\"reason\\\":\\\"composer not found\\\"}\"",
             )
         assertEquals(WebBridgeOutcome.Failed("composer not found"), error)
-        // Empty reply, garbage, null, and unknown status are failures, never replies.
+        // Legacy/unknown statuses, garbage, and null are failures, never replies.
         assertTrue(
             RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"reply\\\",\\\"text\\\":\\\"  \\\"}\"")
                 is WebBridgeOutcome.Failed,

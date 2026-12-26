@@ -94,14 +94,63 @@ class AccountVaultTest {
     }
 
     @Test
-    fun preVaultMemberKeepsItsStateInsteadOfPreparingForever() {
+    fun noMetaIsNeverReady() {
         val now = 100_000_000L
-        // No vault entry: a member from before the vault stays usable.
-        assertEquals(MemberHealthState.READY, ReadinessGate.idleState(null, now))
+        // No vault entry means no captured credential and no round-trip
+        // behind the word: preparing, never a false READY — even with a
+        // stray secret flag, readiness needs metadata AND secret.
+        assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(null, now))
+        assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(null, now, hasSecret = true))
         assertEquals(MemberHealthState.PAUSED, ReadinessGate.idleState(null, now, enabled = false))
-        // Once enrolled (metadata exists) the strict gate applies.
         assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(meta(), now, hasSecret = false))
         assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(meta(), now, hasSecret = true))
+        // The full health resolution agrees: no meta, no secret, not ready.
+        assertEquals(
+            MemberHealthState.PREPARING,
+            resolveMemberHealth(
+                enabled = true,
+                needsYouFailure = null,
+                working = false,
+                meta = null,
+                hasSecret = false,
+                vaultUnreadable = false,
+                nowMillis = now,
+            ),
+        )
+    }
+
+    @Test
+    fun vaultIdentityFollowsTheMemberTool() {
+        assertEquals(VaultIdentity("glm", CredentialKind.API_KEY), vaultIdentityForMember("glm-api"))
+        assertEquals(VaultIdentity("deepseek", CredentialKind.WEBVIEW_ONLY), vaultIdentityForMember("web:deepseek"))
+        assertEquals(VaultIdentity("qwen", CredentialKind.WEB_COOKIE), vaultIdentityForMember("bridge:qwen"))
+        assertEquals(VaultIdentity("muse", CredentialKind.MUSED_HOME), vaultIdentityForMember("external:muse"))
+        assertEquals(
+            VaultIdentity("instinct", CredentialKind.MTPROTO_SESSION),
+            vaultIdentityForMember("external:instinct"),
+        )
+        assertEquals(VaultIdentity("openai", CredentialKind.OAUTH_CLI), vaultIdentityForMember("codex"))
+        assertEquals(VaultIdentity("openai", CredentialKind.OAUTH_CLI), vaultIdentityForMember("acp:codex"))
+        assertEquals(VaultIdentity("claude-code", CredentialKind.OAUTH_CLI), vaultIdentityForMember("claude-code"))
+        assertEquals(
+            VaultIdentity("zhipu", CredentialKind.OAUTH_CLI),
+            vaultIdentityForMember("opencode", providerId = "zhipu"),
+        )
+        // Manual members hold no vault credential: a pasted reply can
+        // never stamp anything, and neither can an unknown tool or an
+        // any-provider tool with no provider chosen.
+        assertEquals(null, vaultIdentityForMember("manual:claude"))
+        assertEquals(null, vaultIdentityForMember("something-else"))
+        assertEquals(null, vaultIdentityForMember("opencode"))
+        assertEquals(null, vaultIdentityForMember("opencode", providerId = " "))
+    }
+
+    @Test
+    fun identityMatchNeedsProviderAndKindBoth() {
+        val entry = meta().copy(providerId = "deepseek", kind = CredentialKind.WEB_COOKIE)
+        assertTrue(entry.matchesIdentity(VaultIdentity("deepseek", CredentialKind.WEB_COOKIE)))
+        assertFalse(entry.matchesIdentity(VaultIdentity("qwen", CredentialKind.WEB_COOKIE)))
+        assertFalse(entry.matchesIdentity(VaultIdentity("deepseek", CredentialKind.WEBVIEW_ONLY)))
     }
 
     @Test

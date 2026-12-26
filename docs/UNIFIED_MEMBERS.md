@@ -21,6 +21,28 @@ whatever link method runs behind it.
   getting ready / needs you / signed out / paused / not responding, in
   owner language with no link-method vocabulary. READY requires a
   recent real round-trip test message, never a sign-in or ping alone.
+- **Live vault wiring** (`RoomCoordinator`): a member's real reply
+  stamps verification only under that member's own vault identity
+  (`vaultIdentityForMember(toolId, providerId)` — provider and kind
+  must match the stored entry); manual members and pre-vault members
+  with no entry get no stamp, only their stale "needs you" item
+  clears. The GLM API key is captured per member into the vault
+  (`captureCredential`, glm/API_KEY) at create/add/edit and read back
+  per member at turn time (`secretFor` bound to the same identity),
+  so members sharing a profile no longer overwrite each other's key.
+  A key saved before the vault, keyed by profile, remains a read-only
+  fallback only while the member has no vault entry, so existing
+  members keep working without re-entering it; once an entry exists
+  the vault is the only source, and a mismatched or corrupt entry
+  fails the turn loudly instead of resurrecting the shared key. A
+  refused capture (degraded/corrupt vault) refuses the setup before
+  any row changes (`CREDENTIAL_SAVE_FAILED`), never a silent success
+  over a dropped key; a freshly captured or rotated key is unverified
+  until a real reply stamps it. Known limit: the legacy profile key
+  itself is not wiped on member/room deletion or account change (the
+  vault entry is, and its removal failing answers FAILED with the row
+  kept); it stays readable as the fallback of a future member reusing
+  that profile with no vault key of its own.
 - **Web members**: free ChatGPT added beside free Claude/GLM/Qwen/
   DeepSeek/Kimi; the in-page bridge is DOM-only (PR28 review removed the
   fetch/stream hook): it types the packet, confirms the send from page
@@ -73,16 +95,21 @@ part of the contract and must be honored when the room wiring lands.
   pin bump upgrades an old install instead of freezing it, and a
   newer-than-pin binary is refused rather than silently downgraded. The
   sidecar is bookkeeping, never a trust anchor.
-- **Rootfs isolation limit (17):** the launcher masks `/root` and `/home`
-  with empty binds, binds back only the member's own home (and the
-  verified binary when it lives under `/root`), and gives the member a
-  private `/tmp`; no workspace or device-storage binds. Explicit limit:
-  this is organizational isolation, not a security boundary against a
-  compromised member. Everything runs under one Android UID with PRoot
-  fake root; `/proc` stays bound so `/proc/*/environ` of sibling
-  processes remains readable, and shared rootfs system locations stay
-  writable. The binary-hash gate is what keeps a planted binary from
-  being trusted. Nested-bind behavior still needs the device trial.
+- **Rootfs isolation limit (17) — NOT closed; owner decision + device
+  trial required:** the launcher masks `/root` and `/home` with empty
+  binds, binds back only the member's own home (and the verified binary
+  when it lives under `/root`), and gives the member a private `/tmp`;
+  no workspace or device-storage binds. Explicit limit: this is
+  organizational isolation, not a security boundary against a compromised
+  member. Everything runs under one Android UID with PRoot fake root;
+  `/proc` stays bound so `/proc/*/environ` of sibling processes remains
+  readable, and shared rootfs system locations stay writable. The
+  binary-hash gate is what keeps a planted binary from being trusted.
+  Whether this organizational isolation is acceptable for dedicated
+  accounts is the owner's decision to make with eyes open, and whether
+  PRoot on the owner's device honors the nested binds (mask, then home
+  bound back over it) still needs a device trial. Until both happen,
+  blocker 17 stays open and nothing here claims it closed.
 - **Telegram peer identity (18):** Secretary resolves the peer with
   `getChat` before the first send (private chat, id match, expected
   Instinct bot username; Bot API Chat has no `is_bot`, replies
@@ -93,21 +120,35 @@ part of the contract and must be honored when the room wiring lands.
   (`verifyPeerIdentity`/`confirmPeerIdentity`, resp. `verify_peer`/
   `confirm_peer`). Wiring must display the identity, persist the
   confirmed identity (Secretary) and re-verify on every start.
-- **Home-key equality (19):** installer, login importer, and launcher all
-  derive the mused home through `MusedPaths.guestHome` from the same id;
-  wiring must pass the same id as member id and profile id. An id that
-  cannot name a home refuses everywhere instead of being rewritten onto
-  another member's home.
-- **Lifecycle (20):** `GuestHomeWipe.wipeMusedMemberHome(fileSystem,
-  memberId)` / `GuestHomeWipe.wipeGuestHome(fileSystem, guestHome)` is
-  the ready API for member/room deletion — wiring must call it (for every
-  external member home) so session files do not stay live after deletion.
-  Member homes/config dirs are owner-only (700), the Telethon session
-  file 600 under `umask 077`. Duplicate Secretary bot tokens/business
-  connections between members are refused via `InstinctTokenRegistry`
-  (wiring passes the member id and calls `release` on deletion). Reply
-  collection requires exact chat + connection + peer-bot sender.
-  Partial multi-chunk sends disclose delivered/total chunk counts.
-  Telethon is pinned by version and SHA-256 (`pinnedRequirements()` +
+- **Home-key equality (19):** one stable identity keys every external
+  home: the dedicated account's **profile id**. Installer
+  (`MusedInstallPlan.forProfile`), login importer, launcher, Telethon
+  home (`InstinctTelethonScript.guestHome`), saved external setup, and
+  deletion all derive from the profile id through `MusedPaths` — never
+  the member id, which names a room row, not the account holding the
+  session. (Launch once keyed by profile while deletion keyed by member,
+  so deleting a member left the real session home alive.) Deletion also
+  wipes the legacy member-keyed mused/Telethon homes if they exist. An
+  id that cannot name a home refuses everywhere instead of being
+  rewritten onto another account's home.
+- **Lifecycle (20):** deletion is wired end to end.
+  `ExternalMemberCleanup.clean` (called by `RoomCoordinator` through the
+  application-wired `memberHomeWiper` on member deletion, room deletion,
+  and account/tool change) wipes the mused and Telethon guest homes
+  (profile-keyed plus legacy member-keyed), removes the saved external
+  setup including Telegram API credentials
+  (`ExternalMemberConfigStore.remove`, committed), and releases the
+  `InstinctTokenRegistry` claims under both member and profile identity.
+  A profile another member still uses keeps its homes and setup. If any
+  part fails — home wipe, setup removal, or vault removal — the result
+  is an explicit failure (`MemberSetupResult.FAILED` /
+  `RoomDeleteResult.FAILED`) with the member/room row kept for retry,
+  never a false SUCCESS over a session that may still be live. Member
+  homes/config dirs are owner-only (700), the Telethon session file 600
+  under `umask 077`. Duplicate Secretary bot tokens/business connections
+  between members are refused via `InstinctTokenRegistry`. Reply
+  collection requires exact chat + connection + peer-bot sender. Partial
+  multi-chunk sends disclose delivered/total chunk counts. Telethon is
+  pinned by version and SHA-256 (`pinnedRequirements()` +
   `installCommand()`, pip `--require-hashes`); the script refuses other
   versions and never emits raw exception text.

@@ -1,19 +1,30 @@
 package com.yugahashimoto.andcode.feature.room
 
 import com.yugahashimoto.andcode.data.room.AccountVaultStore
+import com.yugahashimoto.andcode.data.room.VaultEntryState
 import com.yugahashimoto.andcode.data.security.InMemorySharedPreferences
+import com.yugahashimoto.andcode.feature.room.bridge.ExternalCleanupTarget
 import com.yugahashimoto.andcode.feature.room.vault.CredentialKind
+import com.yugahashimoto.andcode.feature.room.vault.FailureClass
+import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
 import com.yugahashimoto.andcode.feature.room.vault.VaultEntryMeta
+import com.yugahashimoto.andcode.feature.room.vault.VaultIdentity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Vault cleanup on whole-room deletion: the room's members' secrets are
- * removed with the room, and secrets orphaned by older deletions are
- * pruned, while other rooms' members keep theirs.
+ * Live vault wiring in the coordinator: a reply stamps verification
+ * only under the replying member's own identity, the GLM key is
+ * captured and resolved per member with the legacy profile key as a
+ * read-only fallback, and cleanup on member/room deletion removes
+ * vault secrets and external session homes (orphans pruned, other
+ * rooms' members untouched) — a failed wipe, vault removal included,
+ * is an explicit failure with the row kept for retry, never a false
+ * success.
  */
 class RoomCoordinatorVaultTest {
     private val vault = AccountVaultStore(InMemorySharedPreferences())
@@ -41,23 +52,249 @@ class RoomCoordinatorVaultTest {
             save("orphan-from-old-deletion")
             val order = mutableListOf<String>()
 
-            deleteRoomAndVault(
-                memberIds = {
-                    order += "read-member-ids"
-                    listOf("room-member-1", "room-member-2")
-                },
-                deleteRoom = { order += "delete-room" },
-                remainingMemberIds = { setOf("other-room-member") },
-                vault = vault,
-            )
+            val cleaned =
+                deleteRoomAndVault(
+                    members = {
+                        order += "read-members"
+                        listOf(
+                            ExternalCleanupTarget("room-member-1", "profile-1"),
+                            ExternalCleanupTarget("room-member-2", "profile-2"),
+                        )
+                    },
+                    deleteRoom = { order += "delete-room" },
+                    remainingMemberIds = { setOf("other-room-member") },
+                    vault = vault,
+                    wipeMemberHome = { order += "wipe-${it.profileId}"; true },
+                )
+
+            assertTrue(cleaned)
 
             // Ids are read before the rows go, or there would be no way
             // to know whose secrets to remove.
-            assertEquals(listOf("read-member-ids", "delete-room"), order)
+            assertEquals(listOf("read-members", "wipe-profile-1", "wipe-profile-2", "delete-room"), order)
             assertNull(vault.secretFor("room-member-1"))
             assertNull(vault.secretFor("room-member-2"))
             assertNull(vault.secretFor("orphan-from-old-deletion"))
             assertEquals("secret-other-room-member", vault.secretFor("other-room-member"))
             assertEquals(setOf("other-room-member"), vault.memberIds())
+        }
+
+    @Test
+    fun failedHomeWipeKeepsRoomAndReportsFailure() =
+        runBlocking {
+            save("room-member-1")
+            var roomDeleted = false
+
+            val cleaned =
+                deleteRoomAndVault(
+                    members = { listOf(ExternalCleanupTarget("room-member-1", "profile-1")) },
+                    deleteRoom = { roomDeleted = true },
+                    remainingMemberIds = { emptySet() },
+                    vault = vault,
+                    wipeMemberHome = { false },
+                )
+
+            assertFalse("a failed wipe must not report success", cleaned)
+            assertFalse("the room row stays so deletion can be retried", roomDeleted)
+        }
+
+    @Test
+    fun deletingMemberWipesBeforeRowAndFailedWipeKeepsMember() =
+        runBlocking {
+            save("member-1")
+            val order = mutableListOf<String>()
+            val target = ExternalCleanupTarget("member-1", "profile-1")
+
+            val failed =
+                deleteMemberAndCleanup(
+                    vault = vault,
+                    target = target,
+                    wipeMemberHome = { order += "wipe-${it.profileId}"; false },
+                    deleteMemberRow = { order += "delete-row" },
+                    remainingMemberIds = { emptySet() },
+                )
+            assertFalse(failed)
+            assertEquals(listOf("wipe-profile-1"), order)
+
+            val deleted =
+                deleteMemberAndCleanup(
+                    vault = vault,
+                    target = target,
+                    wipeMemberHome = { order += "wipe-${it.profileId}"; true },
+                    deleteMemberRow = { order += "delete-row" },
+                    remainingMemberIds = { emptySet() },
+                )
+            assertTrue(deleted)
+            assertEquals(listOf("wipe-profile-1", "wipe-profile-1", "delete-row"), order)
+            assertNull(vault.secretFor("member-1"))
+        }
+
+    private fun member(
+        id: String,
+        toolId: String,
+        providerId: String? = null,
+        profileId: String = "profile-1",
+    ): RoomMember =
+        RoomMember(
+            id = id,
+            displayName = id,
+            mentionSlug = id,
+            role = "",
+            accountProfileId = profileId,
+            toolId = toolId,
+            providerId = providerId,
+        )
+
+    private fun needsYou(memberId: String) {
+        assertTrue(
+            vault.saveNeedsYou(
+                NeedsYouItem(
+                    memberId = memberId,
+                    memberName = memberId,
+                    failure = FailureClass.SESSION_EXPIRED,
+                    whatHappened = "signed out",
+                    afterYouFinish = "queued send",
+                    createdAtMillis = 1_500L,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun replyStampsVerificationOnlyUnderTheMembersOwnIdentity() {
+        // GLM member with a vault-captured key: its reply stamps and
+        // clears the inbox item the reply disproved.
+        val glm = member("glm-1", RoomTools.GLM_API_TOOL)
+        assertTrue(captureGlmApiKey(vault, glm.id, glm.toolId, "key-1", nowMillis = 1_000L))
+        needsYou(glm.id)
+        assertTrue(verifyMemberReply(vault, glm, nowMillis = 2_000L))
+        assertEquals(2_000L, vault.metaFor(glm.id)?.lastVerifiedAtMillis)
+        assertNull(vault.needsYouFor(glm.id, nowMillis = 2_000L))
+
+        // Same member id shape, entry pinned to another provider: the
+        // reply must not stamp it, though the inbox still clears.
+        save("web-1")
+        needsYou("web-1")
+        assertFalse(verifyMemberReply(vault, member("web-1", "web:qwen"), nowMillis = 2_000L))
+        assertNull(vault.metaFor("web-1")?.lastVerifiedAtMillis)
+        assertNull(vault.needsYouFor("web-1", nowMillis = 2_000L))
+
+        // A manual member has no vault identity: a stale entry under its
+        // id is never stamped by a hand-carried reply.
+        save("manual-1")
+        assertFalse(verifyMemberReply(vault, member("manual-1", "manual:claude"), nowMillis = 2_000L))
+        assertNull(vault.metaFor("manual-1")?.lastVerifiedAtMillis)
+
+        // No entry at all (manual, or a pre-vault GLM member on the
+        // legacy profile key): nothing to stamp, inbox clears, success.
+        needsYou("manual-2")
+        assertTrue(verifyMemberReply(vault, member("manual-2", "manual:claude"), nowMillis = 2_000L))
+        assertEquals(VaultEntryState.Absent, vault.entryState("manual-2"))
+        assertTrue(
+            verifyMemberReply(vault, member("glm-legacy", RoomTools.GLM_API_TOOL), nowMillis = 2_000L),
+        )
+        assertEquals(VaultEntryState.Absent, vault.entryState("glm-legacy"))
+
+        // The any-provider tool stamps only under its own provider.
+        assertTrue(
+            vault.captureCredential(
+                "oc-1",
+                VaultIdentity("zhipu", CredentialKind.OAUTH_CLI),
+                "secret-oc",
+                nowMillis = 1_000L,
+            ),
+        )
+        assertFalse(
+            verifyMemberReply(vault, member("oc-1", "opencode", providerId = "other"), nowMillis = 2_000L),
+        )
+        assertNull(vault.metaFor("oc-1")?.lastVerifiedAtMillis)
+        assertTrue(
+            verifyMemberReply(vault, member("oc-1", "opencode", providerId = "zhipu"), nowMillis = 2_000L),
+        )
+        assertEquals(2_000L, vault.metaFor("oc-1")?.lastVerifiedAtMillis)
+    }
+
+    @Test
+    fun glmKeyIsCapturedPerMemberAndLegacyKeyIsReadOnlyFallback() {
+        val legacy = mapOf("profile-1" to "legacy-shared-key")
+        val first = member("glm-a", RoomTools.GLM_API_TOOL)
+        val second = member("glm-b", RoomTools.GLM_API_TOOL)
+
+        // Two members sharing one profile each capture their own key
+        // (trimmed); neither overwrites the other or the legacy key.
+        assertTrue(captureGlmApiKey(vault, first.id, first.toolId, "  key-a  ", nowMillis = 1_000L))
+        assertTrue(captureGlmApiKey(vault, second.id, second.toolId, "key-b", nowMillis = 1_000L))
+        assertEquals("key-a", resolveGlmApiKey(vault, first) { legacy[it] })
+        assertEquals("key-b", resolveGlmApiKey(vault, second) { legacy[it] })
+
+        // A pre-vault member on the same profile still resolves the
+        // legacy key; a member with neither vault nor legacy gets null.
+        assertEquals(
+            "legacy-shared-key",
+            resolveGlmApiKey(vault, member("glm-c", RoomTools.GLM_API_TOOL)) { legacy[it] },
+        )
+        assertNull(
+            resolveGlmApiKey(vault, member("glm-d", RoomTools.GLM_API_TOOL, profileId = "profile-2")) {
+                legacy[it]
+            },
+        )
+
+        // Blank keeps the saved key; a non-GLM setup captures nothing.
+        assertTrue(captureGlmApiKey(vault, first.id, first.toolId, "  ", nowMillis = 2_000L))
+        assertEquals("key-a", resolveGlmApiKey(vault, first) { legacy[it] })
+        assertTrue(captureGlmApiKey(vault, "web-9", "web:glm", "key-x", nowMillis = 2_000L))
+        assertEquals(VaultEntryState.Absent, vault.entryState("web-9"))
+
+        // Once an entry exists the vault is the only source: an entry
+        // pinned to another identity refuses the GLM capture and never
+        // falls back to the legacy key.
+        save("glm-stale")
+        val stale = member("glm-stale", RoomTools.GLM_API_TOOL)
+        assertFalse(captureGlmApiKey(vault, stale.id, stale.toolId, "key-new", nowMillis = 2_000L))
+        assertNull(resolveGlmApiKey(vault, stale) { legacy[it] })
+
+        // A non-GLM member never receives a key through this door.
+        assertNull(resolveGlmApiKey(vault, member("web-9", "web:glm")) { legacy[it] })
+
+        // A degraded vault refuses the capture, so setup can refuse too.
+        val degraded = AccountVaultStore(InMemorySharedPreferences(), degraded = true)
+        assertFalse(
+            captureGlmApiKey(degraded, "glm-e", RoomTools.GLM_API_TOOL, "key-e", nowMillis = 1_000L),
+        )
+        assertNull(
+            resolveGlmApiKey(degraded, member("glm-e", RoomTools.GLM_API_TOOL)) { legacy[it] },
+        )
+    }
+
+    @Test
+    fun failedVaultRemoveKeepsMemberAndRoomForRetry() =
+        runBlocking {
+            // A degraded vault answers false from remove/removeAll: the
+            // real file may still hold the secret, so deletion must
+            // report failure with the row kept, never SUCCESS.
+            val degraded = AccountVaultStore(InMemorySharedPreferences(), degraded = true)
+            var memberRowDeleted = false
+            val memberDeleted =
+                deleteMemberAndCleanup(
+                    vault = degraded,
+                    target = ExternalCleanupTarget("member-1", "profile-1"),
+                    wipeMemberHome = { true },
+                    deleteMemberRow = { memberRowDeleted = true },
+                    remainingMemberIds = { emptySet() },
+                )
+            assertFalse("a failed vault remove must not report success", memberDeleted)
+            assertFalse("the member row stays so deletion can be retried", memberRowDeleted)
+
+            var roomDeleted = false
+            val roomCleaned =
+                deleteRoomAndVault(
+                    members = { listOf(ExternalCleanupTarget("member-1", "profile-1")) },
+                    deleteRoom = { roomDeleted = true },
+                    remainingMemberIds = { emptySet() },
+                    vault = degraded,
+                    wipeMemberHome = { true },
+                )
+            assertFalse("a failed vault remove must not report success", roomCleaned)
+            assertFalse("the room row stays so deletion can be retried", roomDeleted)
         }
 }

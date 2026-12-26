@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">Temizlik tamamlanmadı, bu yüzden hiçbir şey silinmedi. Üye ve oturum dosyaları hâlâ orada olabilir; tekrar deneyin.</string>
+    <string name="sod_room_setup_error_credential_save_failed">Hesap anahtarı güvenli şekilde kaydedilemedi, bu yüzden değişiklik uygulanmadı. Anahtarı tekrar girip yeniden deneyin.</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>

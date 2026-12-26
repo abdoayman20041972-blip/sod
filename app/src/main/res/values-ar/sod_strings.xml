@@ -170,6 +170,8 @@
     <string name="sod_room_setup_error_profile">ملف الحساب هذا لم يعد موجوداً أو يخص أداة أخرى. اختر ملفاً آخر.</string>
     <string name="sod_room_setup_error_model">اختر نموذجاً أو اختر افتراضي الحساب صراحةً أولاً.</string>
     <string name="sod_room_setup_error_member_gone">هذا العضو لم يعد موجوداً.</string>
+    <string name="sod_room_setup_error_cleanup_failed">لم يكتمل التنظيف، فلم يُحذف شيء. قد يبقى العضو وملفات جلسته؛ حاول مرة أخرى.</string>
+    <string name="sod_room_setup_error_credential_save_failed">تعذّر حفظ مفتاح الحساب بأمان، فلم يُطبق التغيير. أدخل المفتاح مجددًا وحاول مرة أخرى.</string>
     <string name="sod_room_members_usage">الأعضاء والاستخدام</string>
     <string name="sod_room_audit">سجل التدقيق</string>
     <string name="sod_room_audit_title">سجل التدقيق</string>

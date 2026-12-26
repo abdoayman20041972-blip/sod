@@ -8,8 +8,10 @@ import com.yugahashimoto.andcode.feature.room.vault.CredentialKind
 import com.yugahashimoto.andcode.feature.room.vault.FailureClass
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
 import com.yugahashimoto.andcode.feature.room.vault.VaultEntryMeta
+import com.yugahashimoto.andcode.feature.room.vault.VaultIdentity
 import com.yugahashimoto.andcode.feature.room.vault.acceptsGeneration
 import com.yugahashimoto.andcode.feature.room.vault.isNeedsYouExpired
+import com.yugahashimoto.andcode.feature.room.vault.matchesIdentity
 
 /**
  * What the vault holds for one member, read defensively. [Corrupt] is an
@@ -34,6 +36,22 @@ sealed interface VaultEntryState {
     data class Corrupt(
         val reason: String,
     ) : VaultEntryState
+}
+
+/**
+ * The honest outcome of an orphan prune: what was removed, what is still
+ * there because its removal failed, and whether the vault could not even
+ * be enumerated (in which case nothing was pruned and [failed] cannot
+ * name the orphans). A bare empty set cannot tell "nothing orphaned"
+ * from "the wipe failed", and a secret left behind must never read as
+ * cleaned up.
+ */
+data class VaultPruneResult(
+    val removed: Set<String> = emptySet(),
+    val failed: Set<String> = emptySet(),
+    val enumerationFailed: Boolean = false,
+) {
+    val succeeded: Boolean get() = failed.isEmpty() && !enumerationFailed
 }
 
 /**
@@ -65,17 +83,28 @@ sealed interface VaultEntryState {
  * When the encrypted file cannot be opened at all the store is
  * [degraded]: reads answer absent/corrupt honestly and every save is
  * refused, so a secret is never "saved" into memory that dies with the
- * process while the caller believes it persisted.
+ * process while the caller believes it persisted. A wipe is refused the
+ * same way — the real file may still hold the secret, so reporting it
+ * deleted would be a false success — and a wipe that does run is
+ * verified by re-reading the keys before it answers true.
+ *
+ * Recovery never deletes this file silently: an unopenable vault file is
+ * moved aside to a quarantined copy (see [EncryptedPreferences.openChecked])
+ * and [recoveredQuarantine] says so, instead of the secrets vanishing
+ * with no trace and the members quietly showing as never enrolled.
  */
 @Suppress("TooManyFunctions") // One store for vault entries, metadata, and needs-you items.
 class AccountVaultStore(
     private val preferences: SharedPreferences,
     /** True when encryption could not be opened; saves are refused, never faked. */
     val degraded: Boolean = false,
+    /** True when opening quarantined an unopenable vault file instead of deleting it. */
+    val recoveredQuarantine: Boolean = false,
 ) {
     constructor(context: Context) : this(openVaultPreferences(context))
 
-    private constructor(handle: EncryptedPreferences.Handle) : this(handle.preferences, handle.degraded)
+    private constructor(handle: EncryptedPreferences.Handle) :
+        this(handle.preferences, handle.degraded, handle.quarantined)
 
     /** The member's entry, parsed defensively; never throws on damaged data. */
     @Synchronized
@@ -153,6 +182,22 @@ class AccountVaultStore(
     }
 
     /**
+     * [secretFor] bound to the member's expected [identity]: a secret
+     * captured for another provider or kind — the member was edited into
+     * a different tool, or a stale entry outlived an account change — is
+     * never handed out. This is the retrieve door live callers use.
+     */
+    @Synchronized
+    fun secretFor(
+        memberId: String,
+        identity: VaultIdentity,
+    ): String? {
+        val state = entryState(memberId) as? VaultEntryState.Present ?: return null
+        if (!state.meta.matchesIdentity(identity)) return null
+        return secretFor(memberId)
+    }
+
+    /**
      * Starts enrollment for a member with no entry yet: metadata without
      * a secret, so the member shows as preparing until capture and a
      * real round-trip verify it. Refused when an entry already exists
@@ -223,19 +268,67 @@ class AccountVaultStore(
     }
 
     /**
+     * The capture door live callers use: stores [secret] for [memberId]
+     * under [identity], computing the next generation from what is
+     * stored so callers never guess it. A first capture enrolls the
+     * entry; a re-capture under the same identity rotates it. A capture
+     * under a DIFFERENT provider/kind than the stored entry is refused —
+     * that is an account change, which goes through [remove] first, so
+     * one account's secret can never silently replace another's under
+     * the same member. The fresh credential starts unverified.
+     */
+    @Synchronized
+    fun captureCredential(
+        memberId: String,
+        identity: VaultIdentity,
+        secret: String,
+        nowMillis: Long,
+        expiresAtMillis: Long? = null,
+        silentResignInOptIn: Boolean = false,
+    ): Boolean {
+        if (nowMillis < 0L) return false
+        val stored =
+            when (val state = entryState(memberId)) {
+                is VaultEntryState.Absent -> null
+                is VaultEntryState.Present -> state.meta
+                is VaultEntryState.Corrupt -> return false
+            }
+        if (stored != null && !stored.matchesIdentity(identity)) return false
+        return saveCredential(
+            VaultEntryMeta(
+                memberId = memberId,
+                providerId = identity.providerId,
+                kind = identity.kind,
+                capturedAtMillis = nowMillis,
+                expiresAtMillis = expiresAtMillis,
+                generation = (stored?.generation ?: 0L) + 1L,
+                silentResignInOptIn = silentResignInOptIn,
+            ),
+            secret,
+        )
+    }
+
+    /**
      * Records a real round-trip proof; the only path to a READY state.
-     * Requires a stored secret — verifying an entry with nothing behind
-     * it would mint readiness from thin air. Verification is not a
-     * credential rotation: it must not advance the generation, or a
-     * legitimate in-flight credential writer would be rejected as stale.
+     * The proof is credited only when the stored entry's provider AND
+     * kind match the member's expected [identity]: any reply arriving
+     * through another door — a manual paste, a tool the member was
+     * edited into, another provider's session — must not stamp this
+     * entry verified. Requires a stored secret — verifying an entry
+     * with nothing behind it would mint readiness from thin air.
+     * Verification is not a credential rotation: it must not advance the
+     * generation, or a legitimate in-flight credential writer would be
+     * rejected as stale.
      */
     @Synchronized
     fun markVerified(
         memberId: String,
         nowMillis: Long,
+        identity: VaultIdentity,
     ): Boolean {
         if (degraded || nowMillis <= 0L) return false
         val state = entryState(memberId) as? VaultEntryState.Present ?: return false
+        if (!state.meta.matchesIdentity(identity)) return false
         if (!state.hasSecret || nowMillis < state.meta.capturedAtMillis) return false
         val editor = preferences.edit()
         editor.putLong(key(memberId, KEY_VERIFIED), nowMillis)
@@ -244,10 +337,28 @@ class AccountVaultStore(
     }
 
     /**
+     * Refuses, always: a verification stamp with no provider/kind to
+     * match against would credit any reply to whatever entry happens to
+     * be stored. Kept only so existing callers fail honestly (no stamp,
+     * member stays preparing) instead of minting a false READY until
+     * they pass the member's [VaultIdentity] to the overload above.
+     */
+    @Deprecated("Pass the member's VaultIdentity; an unmatched stamp is a false READY.")
+    fun markVerified(
+        memberId: String,
+        nowMillis: Long,
+    ): Boolean = false
+
+    /**
      * Removes a member's credential, metadata, and inbox item together,
      * committed before returning. Also the only exit from a corrupt
      * entry, so it removes every key under the member's prefix, not just
-     * the fields this schema knows.
+     * the fields this schema knows. Answers true only when the wipe is
+     * verified gone: a degraded vault (the real file may still hold the
+     * secret), a failed commit, an unenumerable file, or keys still
+     * present after the commit all answer false, never a false success
+     * the caller could report as deleted. The schema stamp is not a
+     * member key and is never removed here.
      */
     @Synchronized
     fun remove(memberId: String): Boolean = removeAll(listOf(memberId))
@@ -256,43 +367,73 @@ class AccountVaultStore(
     @Synchronized
     fun removeAll(memberIds: Collection<String>): Boolean {
         if (memberIds.isEmpty()) return true
+        if (degraded) return false
+        val before = storedKeysOrNull() ?: return false
         val editor = preferences.edit()
         memberIds.forEach { memberId ->
             ALL_FIELDS.forEach { field -> editor.remove(key(memberId, field)) }
-            storedKeys()
-                .filter { it.startsWith("$memberId:") }
+            before
+                .filter { it.startsWith("$memberId:") && it != KEY_SCHEMA_VERSION }
                 .forEach { editor.remove(it) }
         }
         stampSchema(editor)
-        return commit(editor)
+        if (!commit(editor)) return false
+        val after = storedKeysOrNull() ?: return false
+        return memberIds.none { memberId ->
+            after.any { it.startsWith("$memberId:") && it != KEY_SCHEMA_VERSION }
+        }
     }
 
     /**
      * Every member id the vault holds anything for, corrupt entries
      * included, so orphan cleanup can find secrets whose member row is
-     * already gone. Empty when the file cannot be enumerated.
+     * already gone. Empty when the file cannot be enumerated — callers
+     * that must tell "empty" from "unreadable" use [pruneOrphansChecked].
+     * The schema stamp is never reported as a member.
      */
     @Synchronized
-    fun memberIds(): Set<String> =
-        storedKeys()
-            .mapNotNull { storedKey ->
+    fun memberIds(): Set<String> = memberIdsOrNull().orEmpty()
+
+    private fun memberIdsOrNull(): Set<String>? {
+        // A degraded vault answers from memory, not the real file: its
+        // contents are unknown, never "no orphans".
+        if (degraded) return null
+        return storedKeysOrNull()
+            ?.mapNotNull { storedKey ->
+                if (storedKey == KEY_SCHEMA_VERSION) return@mapNotNull null
                 ALL_FIELDS.firstOrNull { field -> storedKey.endsWith(":$field") }
                     ?.let { field -> storedKey.removeSuffix(":$field") }
-                    ?.takeIf { it.isNotBlank() }
-            }.toSet()
+                    ?.takeIf { it.isNotBlank() && it != SCHEMA_MEMBER_ID }
+            }?.toSet()
+    }
 
     /**
      * Removes every entry whose member is not in [knownMemberIds] —
      * secrets orphaned by a room or member deleted before vault cleanup
-     * existed, or by a deletion that crashed halfway. Returns the ids
-     * removed; empty when nothing was orphaned or the removal failed.
+     * existed, or by a deletion that crashed halfway — and reports the
+     * outcome honestly: [VaultPruneResult.failed] names orphans whose
+     * wipe did not complete, and an unenumerable or degraded vault is a
+     * failure, not a clean bill. Run at startup against every member id
+     * in the database, and after deletions as the backstop.
      */
     @Synchronized
-    fun pruneOrphans(knownMemberIds: Set<String>): Set<String> {
-        val orphans = memberIds() - knownMemberIds
-        if (orphans.isEmpty()) return emptySet()
-        return if (removeAll(orphans)) orphans else emptySet()
+    fun pruneOrphansChecked(knownMemberIds: Set<String>): VaultPruneResult {
+        val stored = memberIdsOrNull() ?: return VaultPruneResult(enumerationFailed = true)
+        val orphans = stored - knownMemberIds
+        if (orphans.isEmpty()) return VaultPruneResult()
+        return if (removeAll(orphans)) {
+            VaultPruneResult(removed = orphans)
+        } else {
+            VaultPruneResult(failed = orphans)
+        }
     }
+
+    /**
+     * [pruneOrphansChecked] for callers that only need the removed ids.
+     * Prefer the checked form anywhere the failure must not be swallowed.
+     */
+    @Synchronized
+    fun pruneOrphans(knownMemberIds: Set<String>): Set<String> = pruneOrphansChecked(knownMemberIds).removed
 
     /**
      * Persists one "needs you" item so it survives process death. The
@@ -302,7 +443,7 @@ class AccountVaultStore(
      */
     @Synchronized
     fun saveNeedsYou(item: NeedsYouItem): Boolean {
-        if (degraded || item.memberId.isBlank() || item.createdAtMillis <= 0L) return false
+        if (degraded || !isValidMemberId(item.memberId) || item.createdAtMillis <= 0L) return false
         val knownSecrets = listOfNotNull(secretFor(item.memberId))
         val editor = preferences.edit()
         editor
@@ -377,16 +518,35 @@ class AccountVaultStore(
         )
     }
 
+    /**
+     * Clears the member's inbox item, verified gone before answering
+     * true. A degraded vault answers false: the item may still be in
+     * the real file, and "cleared" must not be faked from memory.
+     */
     @Synchronized
     fun clearNeedsYou(memberId: String): Boolean {
+        if (degraded) return false
         val editor = preferences.edit()
         NEEDS_FIELDS.forEach { field -> editor.remove(key(memberId, field)) }
         stampSchema(editor)
-        return commit(editor)
+        if (!commit(editor)) return false
+        return try {
+            NEEDS_FIELDS.none { preferences.contains(key(memberId, it)) }
+        } catch (_: Exception) {
+            false
+        }
     }
 
+    /**
+     * A member id usable as a key prefix: non-blank, no ':' (the key
+     * separator, which would make enumeration misread the owner), and
+     * never the reserved schema id, whose keys are the file's own.
+     */
+    private fun isValidMemberId(memberId: String): Boolean =
+        memberId.isNotBlank() && ':' !in memberId && memberId != SCHEMA_MEMBER_ID
+
     private fun isValidMeta(meta: VaultEntryMeta): Boolean =
-        meta.memberId.isNotBlank() &&
+        isValidMemberId(meta.memberId) &&
             meta.providerId.isNotBlank() &&
             meta.capturedAtMillis >= 0L &&
             meta.generation >= 1L &&
@@ -414,7 +574,25 @@ class AccountVaultStore(
         return if (version == SCHEMA_VERSION) null else "schema-version-$version"
     }
 
+    /**
+     * Stamps this schema version — but never regresses the stamp. A wipe
+     * or inbox clear against a file written by a NEWER schema must leave
+     * its stamp untouched: overwriting it with this version would make
+     * the newer entries suddenly readable (and misreadable) here, and
+     * deleting it would fold the file back into "pre-stamp legacy". An
+     * unreadable stamp is likewise preserved, not papered over.
+     */
     private fun stampSchema(editor: SharedPreferences.Editor) {
+        val present =
+            try {
+                preferences.contains(KEY_SCHEMA_VERSION)
+            } catch (_: Exception) {
+                return
+            }
+        if (present) {
+            val existing = readInt(KEY_SCHEMA_VERSION)
+            if (existing == null || existing > SCHEMA_VERSION) return
+        }
         editor.putInt(KEY_SCHEMA_VERSION, SCHEMA_VERSION)
     }
 
@@ -426,11 +604,12 @@ class AccountVaultStore(
             false
         }
 
-    private fun storedKeys(): Set<String> =
+    /** Every stored key, or null when the file cannot be enumerated at all. */
+    private fun storedKeysOrNull(): Set<String>? =
         try {
             preferences.all.keys.filterIsInstance<String>().toSet()
         } catch (_: Exception) {
-            emptySet()
+            null
         }
 
     // Typed reads that answer null on a type mismatch instead of throwing
@@ -479,7 +658,8 @@ class AccountVaultStore(
         /** The vault's own master key: recovery here never touches other files' key. */
         const val MASTER_KEY_ALIAS = "sod-account-vault-master-key"
         const val SCHEMA_VERSION = 1
-        const val KEY_SCHEMA_VERSION = "__schema__:version"
+        const val SCHEMA_MEMBER_ID = "__schema__"
+        const val KEY_SCHEMA_VERSION = "$SCHEMA_MEMBER_ID:version"
         const val UNKNOWN_TIME = -1L
         const val MAX_NEEDS_TEXT_CHARS = 500
         const val KEY_PROVIDER = "provider"

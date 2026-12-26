@@ -123,9 +123,10 @@ data class MemberSetup(
     /**
      * Phase 11: the owner's GLM official free API key, only for a
      * [RoomTools.GLM_API_TOOL] member. Transient wizard input: the
-     * coordinator stores it in encrypted preferences keyed by profile id;
-     * it is never persisted in the room database and never logged (see the
-     * redacted [toString]).
+     * coordinator captures it into the encrypted account vault under the
+     * member's own id; it is never persisted in the room database and
+     * never logged (see the redacted [toString]). Blank on edit keeps
+     * the saved key.
      */
     val glmApiKey: String = "",
     /**
@@ -153,6 +154,20 @@ enum class MemberSetupResult {
     PROFILE_TOOL_MISMATCH,
     MEMBER_NOT_FOUND,
     ROOM_RUNNING,
+
+    /**
+     * Deletion/account-change cleanup did not complete (guest-home wipe,
+     * external setup, or vault removal failed). Nothing was reported
+     * deleted; the member row stays so the owner can retry.
+     */
+    FAILED,
+
+    /**
+     * The entered credential (the GLM key) could not be captured into
+     * the vault, so the setup was refused before any row changed; the
+     * owner re-enters the key and retries instead of believing it saved.
+     */
+    CREDENTIAL_SAVE_FAILED,
 }
 
 /** Why deleting a whole room was refused; [SUCCESS] carries nothing extra. */

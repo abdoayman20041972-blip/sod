@@ -653,6 +653,39 @@ class InstinctBridgeTest {
         }
     }
 
+
+    @Test
+    fun `telethon home is profile-keyed and releaseAll frees claims under both identities`() {
+        // Same unified home key as mused: the dedicated account's profile id.
+        assertEquals(
+            "/root/agents/external-instinct/profile-1",
+            InstinctTelethonScript.guestHome("Profile-1"),
+        )
+        assertEquals(
+            "/root/agents/external-instinct/profile-1/instinct.session",
+            InstinctTelethonScript.sessionGuestPath("profile-1"),
+        )
+        assertEquals(
+            "/root/agents/external-instinct/profile-1/instinct_relay.py",
+            InstinctTelethonScript.scriptGuestPath("profile-1"),
+        )
+        assertEquals(
+            "/root/agents/external-instinct/profile-1/requirements.txt",
+            InstinctTelethonScript.requirementsGuestPath("profile-1"),
+        )
+        assertNull(InstinctTelethonScript.guestHome("../escape"))
+        assertNull(InstinctTelethonScript.sessionGuestPath("a b"))
+
+        val registry = InstinctTokenRegistry()
+        assertNull(registry.claim("member-a", FAKE_TOKEN, "conn-1"))
+        val otherToken = "987654321:BBEfakefakefakefakefakefake12"
+        assertNull(registry.claim("profile-1", otherToken, "conn-2"))
+        // Deletion cleanup releases under member and profile identity alike.
+        registry.releaseAll(listOf("member-a", "profile-1"))
+        assertNull(registry.claim("member-b", FAKE_TOKEN, "conn-1"))
+        assertNull(registry.claim("member-c", otherToken, "conn-2"))
+    }
+
     private companion object {
         const val PEER_CHAT_ID = 777L
         const val FAKE_TOKEN = "123456789:AAEfakefakefakefakefakefake12"

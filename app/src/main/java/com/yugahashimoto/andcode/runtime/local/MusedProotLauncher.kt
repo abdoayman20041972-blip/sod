@@ -21,12 +21,12 @@ import java.io.File
  * launched with this member's session. Install the pinned release through
  * the in-app installer instead of placing a binary by hand.
  *
- * Home key: the HOME is derived from the profile id through
- * [MusedPaths.guestHome], the exact derivation the installer and login
- * importer use for the member id, so install, sign-in, and launch always
- * name the same home for the same id (wiring must pass the same id to all
- * three). An id that cannot name a home refuses the launch instead of
- * being rewritten onto some other member's home.
+ * Home key: the HOME is derived from the dedicated account's profile id
+ * through [MusedPaths.guestHome] — the one key the installer, login
+ * importer, and deletion wipe all use, never the member id — so install,
+ * sign-in, launch, and deletion always name the same home. An id that
+ * cannot name a home refuses the launch instead of being rewritten onto
+ * some other account's home.
  *
  * Isolation, and its explicit limit: the process runs with no
  * room-workspace bind and no device-storage binds, `/root` and `/home` are
@@ -56,7 +56,7 @@ class MusedProotLauncher(
         val guestHome =
             musedGuestHome(config.profileId)
                 ?: return MusedLaunch.Unavailable(
-                    "This member's id cannot name an isolated mused home, so mused cannot " +
+                    "This account's profile id cannot name an isolated mused home, so mused cannot " +
                         "start safely. Recreate the member. Nothing was sent.",
                 )
         val guestPath =
@@ -172,8 +172,8 @@ class MusedProotLauncher(
 }
 
 /**
- * Guest HOME for a mused member profile id, derived exactly as the
- * installer/login importer derive it from the member id
+ * Guest HOME for a mused account profile id, derived exactly as the
+ * installer, login importer, and deletion wipe derive it
  * ([MusedPaths.guestHome]); null when the id cannot name a home.
  */
 internal fun musedGuestHome(profileId: String): String? = MusedPaths.guestHome(profileId)

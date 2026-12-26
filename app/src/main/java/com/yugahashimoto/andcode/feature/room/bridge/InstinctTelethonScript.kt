@@ -22,7 +22,11 @@ import java.util.Locale
  * was copied from the reference gateway, which declares no license.
  *
  * Shape: Kotlin generates the script text; the runtime layer writes it into
- * the member's isolated PRoot home and launches it with [launchCommand].
+ * the account's isolated PRoot home ([guestHome], keyed by the dedicated
+ * account's profile id — the same home key mused uses) and launches it
+ * with [launchCommand]. Deletion wipes that whole home
+ * ([GuestHomeWipe.wipeTelethonProfileHome] via [ExternalMemberCleanup]),
+ * so the session file cannot outlive the member.
  * Credentials arrive only through environment variables ([ENV_API_ID],
  * [ENV_API_HASH], [ENV_SESSION_PATH]) injected from the vault — never in the
  * script text, never on the command line, never echoed back. The session
@@ -141,6 +145,37 @@ object InstinctTelethonScript {
 
     /** Environment variables the launcher must inject from the vault. */
     fun requiredEnv(): List<String> = listOf(ENV_API_ID, ENV_API_HASH, ENV_SESSION_PATH)
+
+    /**
+     * Guest root of the isolated Telethon homes, mirroring the mused layout
+     * (`/root/agents/<tool>/<profile>`); the segment is the dedicated
+     * account's profile id, derived through [MusedPaths.homeSegment] so an
+     * id that cannot name a home is refused everywhere, never rewritten.
+     */
+    const val GUEST_HOME_ROOT = "/root/agents/external-instinct"
+
+    /** Relay script file inside [guestHome]. */
+    const val SCRIPT_FILE_NAME = "instinct_relay.py"
+
+    /** Telethon session file inside [guestHome]; full account access. */
+    const val SESSION_FILE_NAME = "instinct.session"
+
+    /** Pinned-requirements file inside [guestHome]. */
+    const val REQUIREMENTS_FILE_NAME = "requirements.txt"
+
+    /** Guest HOME of [profileId]'s Telethon relay, or null if invalid. */
+    fun guestHome(profileId: String): String? =
+        MusedPaths.homeSegment(profileId)?.let { "$GUEST_HOME_ROOT/$it" }
+
+    /** Guest path of the relay script for [profileId], or null if invalid. */
+    fun scriptGuestPath(profileId: String): String? = guestHome(profileId)?.let { "$it/$SCRIPT_FILE_NAME" }
+
+    /** Guest path for [ENV_SESSION_PATH] for [profileId], or null if invalid. */
+    fun sessionGuestPath(profileId: String): String? = guestHome(profileId)?.let { "$it/$SESSION_FILE_NAME" }
+
+    /** Guest path of the pinned requirements for [profileId], or null. */
+    fun requirementsGuestPath(profileId: String): String? =
+        guestHome(profileId)?.let { "$it/$REQUIREMENTS_FILE_NAME" }
 
     /**
      * pip requirements content pinning Telethon and its runtime

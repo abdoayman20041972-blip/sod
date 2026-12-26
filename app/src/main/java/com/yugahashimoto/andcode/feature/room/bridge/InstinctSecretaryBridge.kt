@@ -209,8 +209,10 @@ class InstinctSecretaryConfig(
  * race on getUpdates (409 Conflict, swallowed replies, offset loss), so
  * the second member's claim is refused with an explicit warning before
  * anything is sent. Only SHA-256 fingerprints of tokens are kept, never
- * the tokens themselves. Wiring passes the member id to the bridge and
- * calls [release] when the member is deleted or its setup changes.
+ * the tokens themselves. Wiring passes the member id to the bridge;
+ * deletion/account-change cleanup releases the claims under both the
+ * member id and the profile id ([releaseAll] via [ExternalMemberCleanup])
+ * so no claim outlives the member under either identity.
  */
 class InstinctTokenRegistry {
     private val tokenOwners = mutableMapOf<String, String>()
@@ -255,6 +257,14 @@ class InstinctTokenRegistry {
     fun release(memberId: String) {
         tokenOwners.entries.removeIf { it.value == memberId }
         connectionOwners.entries.removeIf { it.value == memberId }
+    }
+
+    /** Drop claims held under any of [ownerIds] (member + profile identity). */
+    @Synchronized
+    fun releaseAll(ownerIds: Collection<String>) {
+        val owners = ownerIds.toSet()
+        tokenOwners.entries.removeIf { it.value in owners }
+        connectionOwners.entries.removeIf { it.value in owners }
     }
 
     private fun fingerprint(botToken: String): String =

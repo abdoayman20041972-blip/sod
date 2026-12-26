@@ -135,7 +135,7 @@
     <string name="sod_room_delete_member_body">The member and its session binding are removed. Its messages stay in the transcript as history, and no new leader is chosen automatically. This cannot be undone.</string>
     <string name="sod_room_delete_room">Delete room</string>
     <string name="sod_room_delete_room_title">Delete room “%1$s”?</string>
-    <string name="sod_room_delete_room_body">The room and its local members, messages, tasks, runs, approvals, and audit are deleted. Workspace files, accounts, and tool sign-ins stay. This cannot be undone.</string>
+    <string name="sod_room_delete_room_body">The room and its local members, messages, tasks, runs, approvals, and audit are deleted. Workspace files and account profiles stay; external members' isolated session homes and saved setups are wiped. This cannot be undone.</string>
     <string name="sod_room_delete_room_running">This room is running. Stop it first, then delete it.</string>
     <string name="sod_room_delete_room_failed">Deleting this room failed. Nothing was deleted; try again.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">Cleanup did not complete, so nothing was deleted. The member and its session files may still be there; try again.</string>
+    <string name="sod_room_setup_error_credential_save_failed">The account key could not be saved securely, so the change was not applied. Enter the key again and try again.</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
