@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-25_
 
 This document describes what AndCode stores, what it sends off-device, and to whom. It describes
 the app as implemented in this repository, not aspirational behavior — where something is handled
@@ -55,8 +55,8 @@ you and the AI provider you configure.
   encrypted at rest the way `EncryptedSharedPreferences` is). See
   [OpenCode credential paths](THIRD_PARTY_SERVICES.md#opencode-credential-paths) in
   THIRD_PARTY_SERVICES.md for all three distinct OpenCode credential paths.
-- These values are redacted on a best-effort basis before being written to logs or crash reports
-  (see §7 — this is not a guarantee of complete removal in every code path). `toString()` on the
+- These values are redacted on a best-effort basis before being written to logs or the local
+  crash record (see §7 — this is not a guarantee of complete removal in every code path). `toString()` on the
   in-memory connection/credential data classes used in the codebase does not print secret fields in
   plain text.
 - There is no separate switch for "GitHub integration": while a GitHub token is stored, it is also
@@ -165,53 +165,18 @@ settings to remove these mounts.
 
 ## 7. Diagnostics and crash reporting
 
-AndCode uses **Firebase Crashlytics** (a Google service) for crash and non-fatal error reporting in
-release builds (`CrashReporter` in `core/diagnostics`). It:
+No build flavor of AndCode includes an analytics or crash-reporting SDK, and the app sends no
+usage analytics, telemetry, or crash reports off-device. The `AnalyticsReporter` and
+`CrashReporter` implementations in `core/diagnostics` are no-ops in every flavor (`github`,
+`play`, `fdroid`, `standard`, and `full`), so the "Anonymous usage analytics & crash reports"
+setting in Settings collects and sends nothing.
 
-- Is **disabled by default** and shares the "Anonymous usage analytics & crash reports" opt-in in
-  Settings. Nothing is collected until the user turns that setting on (in debug builds collection is
-  always off regardless of the setting).
-- Sends the app version, build type, and OS version as custom keys that `CrashReporter.install()`
-  sets explicitly.
-- Sends crash stack traces and short diagnostic log lines. Custom log lines and custom-key values
-  that AndCode's own code passes through `CrashReporter.log()`/`recordException()` are run through
-  redaction (`SecretRedaction`, `CrashReportSanitizer`) that strips *patterns resembling* API keys,
-  tokens, `Authorization`/`Cookie` headers, quoted credential fields, URL credentials, and
-  passwords before they are attached to a report, and truncates length. **This is a best-effort
-  pattern match, not a guarantee that every possible credential shape is caught** — for example,
-  some provider key formats not covered by the current patterns, or a key with no recognizable
-  label, could slip through if it ever ended up in a log line. Fatal crashes and their exception
-  messages/stack traces that Crashlytics' own SDK collects automatically (rather than through
-  `CrashReporter`) are **not** run through this redaction, since they are captured by Crashlytics
-  itself before AndCode's code runs.
-- Does **not** receive a runtime/provider's raw error text. A session failure is reported as a fixed
-  category made only of the runtime id and an identifier-shaped error type (for example
-  `MessageAbortedError`); the free-form message a provider returns — which can quote prompts, model
-  output, file paths and hosts — is shown on-device only.
-- The Crashlytics SDK also automatically collects standard device/app/installation diagnostics
-  independent of anything AndCode's code sends explicitly — for example, device model, OS version,
-  app version, a Firebase installation identifier, and free/total storage and RAM at crash time. See
-  Firebase's own documentation for the current complete list, since AndCode's code does not control
-  this baseline collection.
-
-Firebase Analytics is available for anonymous app-open/session and runtime outcome metrics, and is
-governed by the same **disabled-by-default** opt-in as crash reporting. It does not receive prompts,
-source files, model responses, tokens, or workspace paths, and the advertising ID is not collected
-(`google_analytics_adid_collection_enabled=false`). As with Crashlytics, the Analytics SDK also
-collects some standard device/app data on its own, independent of the events AndCode's code sends
-explicitly — for example, device model, OS version, app version, and a Firebase app-instance
-identifier. See Firebase's own documentation for the current complete list, since AndCode's code
-does not control this baseline collection. The opt-in choice is stored locally and can be withdrawn
-in Settings.
-
-Only the `github` build flavor includes Firebase (Crashlytics and Analytics). That is the flavor of
-the release APKs on GitHub, which the project's self-hosted F-Droid repository also serves. The
-`fdroid` flavor — built for the official F-Droid catalog and also attached to GitHub releases as the
-`-fdroid-release.apk` asset — excludes Firebase entirely: its `CrashReporter` and
-`AnalyticsReporter` do nothing, so no crash reports or analytics are collected there.
-
-Crashlytics and Analytics data is governed by Google's and Firebase's own privacy terms; see
-[THIRD_PARTY_SERVICES.md](THIRD_PARTY_SERVICES.md).
+The only crash record is local: `CrashLog` writes the last crash's stack trace — with the app
+version, Android version, device model, heap usage, and timestamp — to a file in the app's
+private storage (`diagnostics/last-crash.txt`) so it can be shown on the next launch. Secret
+patterns are redacted on a best-effort basis before writing and again before display; as in §2,
+this is pattern matching, not a guarantee that every possible credential shape is caught. The
+record leaves the device only if you explicitly copy or share the diagnostics report yourself.
 
 ## 8. Scheduled tasks and background processing
 
