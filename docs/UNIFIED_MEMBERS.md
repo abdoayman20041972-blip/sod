@@ -55,3 +55,4 @@ dedicated account that can be lost:
 Using an ordinary account inside a third-party tool can violate the
 provider's terms and can get that account restricted or banned without
 warning. Dedicated accounts only, never a main account.
+
