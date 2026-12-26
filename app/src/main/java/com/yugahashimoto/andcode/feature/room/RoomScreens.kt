@@ -216,30 +216,46 @@ fun RoomListScreen(
     )
 
     if (showCreate) {
-        MemberSetupDialog(
+        CreateRoomDialog(
             viewModel = viewModel,
-            mode = MemberSetupMode.CREATE_ROOM,
-            title = stringResource(R.string.sod_room_create),
-            confirmLabel = stringResource(R.string.sod_room_create_action),
-            roomName = "",
-            initialMember = null,
-            initialProfile = null,
-            roomMembers = emptyList(),
             onDismiss = { showCreate = false },
-            onConfirm = { setup, roomTitle, onResult ->
-                viewModel.createRoom(
-                    title = roomTitle,
-                    setup = setup,
-                    onCreated = { roomId ->
-                        onResult(MemberSetupResult.SUCCESS)
-                        showCreate = false
-                        onOpenRoom(roomId)
-                    },
-                    onError = onResult,
-                )
+            onCreated = { roomId ->
+                showCreate = false
+                onOpenRoom(roomId)
             },
         )
     }
+}
+
+/** Create-room entry into the two-step member setup dialog. */
+@Composable
+private fun CreateRoomDialog(
+    viewModel: RoomViewModel,
+    onDismiss: () -> Unit,
+    onCreated: (String) -> Unit,
+) {
+    MemberSetupDialog(
+        viewModel = viewModel,
+        mode = MemberSetupMode.CREATE_ROOM,
+        title = stringResource(R.string.sod_room_create),
+        confirmLabel = stringResource(R.string.sod_room_create_action),
+        roomName = "",
+        initialMember = null,
+        initialProfile = null,
+        roomMembers = emptyList(),
+        onDismiss = onDismiss,
+        onConfirm = { setup, roomTitle, onResult ->
+            viewModel.createRoom(
+                title = roomTitle,
+                setup = setup,
+                onCreated = { roomId ->
+                    onResult(MemberSetupResult.SUCCESS)
+                    onCreated(roomId)
+                },
+                onError = onResult,
+            )
+        },
+    )
 }
 
 /**

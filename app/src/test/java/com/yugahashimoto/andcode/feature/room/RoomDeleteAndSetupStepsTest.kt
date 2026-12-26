@@ -314,8 +314,11 @@ class RoomDeleteAndSetupStepsTest {
                 actorKind = "USER",
                 createdAtMillis = 1,
             )
-        // The second room carries one row of every kind too, so the
-        // deletion scope is proven per table, not assumed.
+        seedSecondRoomRows(dao)
+    }
+
+    /** One row of every kind for the second room, which must survive. */
+    private fun seedSecondRoomRows(dao: FakeDao) {
         dao.sessions +=
             MemberSessionEntity(
                 id = "s2",

@@ -119,7 +119,7 @@ class RoomCoordinator(
                     }
                 }
                 (notified.keys - current.keys).forEach { id ->
-                    runCatching { notifications.cancelRoomApproval(id) }
+                    runCatching { notifications.cancelRoomNotification(id, "approval") }
                 }
                 notified = current
             }
@@ -438,7 +438,7 @@ class RoomCoordinator(
             releaseSlot = { releaseRoomSlot(roomId) },
             delete = {
                 repository.deleteRoom(roomId)
-                runCatching { notifications.cancelRoomInterrupted(roomId) }
+                runCatching { notifications.cancelRoomNotification(roomId, "interrupted") }
             },
         )
 

@@ -445,8 +445,12 @@ class RuntimeNotificationHelper(private val context: Context) {
         safeNotify(roomNotificationId(approvalId, "approval"), notification)
     }
 
-    fun cancelRoomApproval(approvalId: String) {
-        runCatching { manager.cancel(roomNotificationId(approvalId, "approval")) }
+    /** Cancels one room notification ([kind] is "approval" or "interrupted"). */
+    fun cancelRoomNotification(
+        id: String,
+        kind: String,
+    ) {
+        runCatching { manager.cancel(roomNotificationId(id, kind)) }
     }
 
     /**
@@ -469,11 +473,6 @@ class RuntimeNotificationHelper(private val context: Context) {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
         safeNotify(roomNotificationId(roomId, "interrupted"), notification)
-    }
-
-    /** The room is gone (deleted by the owner); its deep link must not linger. */
-    fun cancelRoomInterrupted(roomId: String) {
-        runCatching { manager.cancel(roomNotificationId(roomId, "interrupted")) }
     }
 
     /**
