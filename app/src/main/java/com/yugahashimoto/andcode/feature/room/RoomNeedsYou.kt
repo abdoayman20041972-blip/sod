@@ -45,8 +45,11 @@ internal fun memberStateLabel(state: MemberHealthState): String =
 
 /** Dot plus word, never color alone, so the state reads in any theme. */
 @Composable
-internal fun MemberStateChip(state: MemberHealthState) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+internal fun MemberStateChip(
+    state: MemberHealthState,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = if (state == MemberHealthState.READY) "●" else "○",
             style = MaterialTheme.typography.labelMedium,

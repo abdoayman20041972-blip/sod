@@ -279,7 +279,9 @@ class InstinctBridgeTest {
     @Test
     fun `exchange sends as the account and collects the multi-message reply`() =
         runBlocking {
-            enqueuePeerChat()
+            // One getChat (the peer gate), then drain, send ack, reply:
+            // the queue must stay aligned with the request sequence or
+            // each step silently consumes the next step's response.
             enqueuePeerChat()
             enqueueJson("""{"ok":true,"result":[]}""") // drain
             enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
