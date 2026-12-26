@@ -4,7 +4,7 @@ import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.runtime.local.AgentPaths
-import CancellationException
+import kotlinx.coroutines.CancellationException
 
 /*
  * Phase 5e member setup: the pure decisions behind the member setup screen,

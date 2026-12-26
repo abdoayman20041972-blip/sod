@@ -383,8 +383,7 @@ class RoomDeleteAndSetupStepsTest {
 
         override fun observeRooms(): Flow<List<RoomEntity>> = flowOf(rooms.toList())
 
-        override suspend fun room(roomId: String): RoomEntity? =
-            rooms.firstOrNull { it.id == roomId }
+        override suspend fun room(roomId: String): RoomEntity? = rooms.firstOrNull { it.id == roomId }
 
         override suspend fun upsertRoom(room: RoomEntity) {
             rooms.removeAll { it.id == room.id }
@@ -400,11 +399,9 @@ class RoomDeleteAndSetupStepsTest {
             profiles += profile
         }
 
-        override fun observeAccountProfiles(): Flow<List<AccountProfileEntity>> =
-            flowOf(profiles.toList())
+        override fun observeAccountProfiles(): Flow<List<AccountProfileEntity>> = flowOf(profiles.toList())
 
-        override suspend fun accountProfile(profileId: String): AccountProfileEntity? =
-            profiles.firstOrNull { it.id == profileId }
+        override suspend fun accountProfile(profileId: String): AccountProfileEntity? = profiles.firstOrNull { it.id == profileId }
 
         override suspend fun accountProfiles(): List<AccountProfileEntity> = profiles.toList()
 
@@ -413,16 +410,13 @@ class RoomDeleteAndSetupStepsTest {
             members += member
         }
 
-        override fun observeMembers(roomId: String): Flow<List<MemberEntity>> =
-            flowOf(members.filter { it.roomId == roomId })
+        override fun observeMembers(roomId: String): Flow<List<MemberEntity>> = flowOf(members.filter { it.roomId == roomId })
 
-        override suspend fun members(roomId: String): List<MemberEntity> =
-            members.filter { it.roomId == roomId }
+        override suspend fun members(roomId: String): List<MemberEntity> = members.filter { it.roomId == roomId }
 
         override fun observeAllMembers(): Flow<List<MemberEntity>> = flowOf(members.toList())
 
-        override suspend fun member(memberId: String): MemberEntity? =
-            members.firstOrNull { it.id == memberId }
+        override suspend fun member(memberId: String): MemberEntity? = members.firstOrNull { it.id == memberId }
 
         override suspend fun deleteMember(memberId: String) {
             members.removeAll { it.id == memberId }
@@ -447,8 +441,7 @@ class RoomDeleteAndSetupStepsTest {
             sessions += session
         }
 
-        override suspend fun latestMemberSession(memberId: String): MemberSessionEntity? =
-            sessions.lastOrNull { it.memberId == memberId }
+        override suspend fun latestMemberSession(memberId: String): MemberSessionEntity? = sessions.lastOrNull { it.memberId == memberId }
 
         override suspend fun deleteMemberSessions(memberId: String) {
             sessions.removeAll { it.memberId == memberId }
@@ -463,20 +456,16 @@ class RoomDeleteAndSetupStepsTest {
             messages += message
         }
 
-        override suspend fun maxSeq(roomId: String): Long =
-            messages.filter { it.roomId == roomId }.maxOfOrNull { it.seq } ?: 0L
+        override suspend fun maxSeq(roomId: String): Long = messages.filter { it.roomId == roomId }.maxOfOrNull { it.seq } ?: 0L
 
-        override fun observeMessages(roomId: String): Flow<List<RoomMessageEntity>> =
-            flowOf(messages.filter { it.roomId == roomId })
+        override fun observeMessages(roomId: String): Flow<List<RoomMessageEntity>> = flowOf(messages.filter { it.roomId == roomId })
 
-        override suspend fun messages(roomId: String): List<RoomMessageEntity> =
-            messages.filter { it.roomId == roomId }
+        override suspend fun messages(roomId: String): List<RoomMessageEntity> = messages.filter { it.roomId == roomId }
 
         override suspend fun messagesAfter(
             roomId: String,
             afterSeq: Long,
-        ): List<RoomMessageEntity> =
-            messages.filter { it.roomId == roomId && it.seq > afterSeq }
+        ): List<RoomMessageEntity> = messages.filter { it.roomId == roomId && it.seq > afterSeq }
 
         override suspend fun deleteMessagesOfRoom(roomId: String) {
             messages.removeAll { it.roomId == roomId }
@@ -487,17 +476,13 @@ class RoomDeleteAndSetupStepsTest {
             tasks += task
         }
 
-        override fun observeTasks(roomId: String): Flow<List<TaskEntity>> =
-            flowOf(tasks.filter { it.roomId == roomId })
+        override fun observeTasks(roomId: String): Flow<List<TaskEntity>> = flowOf(tasks.filter { it.roomId == roomId })
 
-        override suspend fun runs(roomId: String): List<RunEntity> =
-            runs.filter { it.roomId == roomId }
+        override suspend fun runs(roomId: String): List<RunEntity> = runs.filter { it.roomId == roomId }
 
-        override suspend fun run(runId: String): RunEntity? =
-            runs.firstOrNull { it.id == runId }
+        override suspend fun run(runId: String): RunEntity? = runs.firstOrNull { it.id == runId }
 
-        override fun observeInterruptedRuns(roomId: String): Flow<List<RunEntity>> =
-            flowOf(emptyList())
+        override fun observeInterruptedRuns(roomId: String): Flow<List<RunEntity>> = flowOf(emptyList())
 
         override suspend fun upsertRun(run: RunEntity) {
             runs.removeAll { it.id == run.id }
@@ -528,8 +513,7 @@ class RoomDeleteAndSetupStepsTest {
         override fun observeApprovalRecords(roomId: String): Flow<List<ApprovalRecordEntity>> =
             flowOf(approvals.filter { it.roomId == roomId })
 
-        override suspend fun approvalRecords(roomId: String): List<ApprovalRecordEntity> =
-            approvals.filter { it.roomId == roomId }
+        override suspend fun approvalRecords(roomId: String): List<ApprovalRecordEntity> = approvals.filter { it.roomId == roomId }
 
         override suspend fun deleteApprovalRecordsOfRoom(roomId: String) {
             approvals.removeAll { it.roomId == roomId }
@@ -542,8 +526,7 @@ class RoomDeleteAndSetupStepsTest {
         override fun observeAuditEvents(roomId: String): Flow<List<RoomAuditEventEntity>> =
             flowOf(auditEvents.filter { it.roomId == roomId })
 
-        override suspend fun auditEvents(roomId: String): List<RoomAuditEventEntity> =
-            auditEvents.filter { it.roomId == roomId }
+        override suspend fun auditEvents(roomId: String): List<RoomAuditEventEntity> = auditEvents.filter { it.roomId == roomId }
 
         override suspend fun deleteAuditEventsOfRoom(roomId: String) {
             auditEvents.removeAll { it.roomId == roomId }
