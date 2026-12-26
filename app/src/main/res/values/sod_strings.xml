@@ -253,4 +253,20 @@
     <string name="sod_room_external_telegram_api_hash">Telegram API hash (dedicated account)</string>
     <string name="sod_room_external_note">External member: read-only, never leader. Every send needs your approve-once card; its replies are untrusted data and can never grant approval. Use a dedicated account only.</string>
     <string name="sod_room_model_external_note">External experimental member: no model is picked here; the dedicated account provides it.</string>
+    <string name="sod_room_account">Account</string>
+    <string name="sod_room_role_coordinator">Coordinator</string>
+    <string name="sod_room_role_planner">Planner</string>
+    <string name="sod_room_role_architect">Architect</string>
+    <string name="sod_room_role_implementer">Implementer</string>
+    <string name="sod_room_role_reviewer">Reviewer</string>
+    <string name="sod_room_role_auditor">Auditor</string>
+    <string name="sod_room_role_tester">Testing</string>
+    <string name="sod_room_role_debugger">Debugger</string>
+    <string name="sod_room_role_security">Security</string>
+    <string name="sod_room_role_researcher">Internet researcher</string>
+    <string name="sod_room_role_writer">Writer</string>
+    <string name="sod_room_role_translator">Translator</string>
+    <string name="sod_room_role_ui_designer">UI designer</string>
+    <string name="sod_room_role_devops">DevOps</string>
+    <string name="sod_room_role_data">Data analyst</string>
 </resources>
