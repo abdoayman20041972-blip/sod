@@ -434,6 +434,20 @@ class RuntimeRoomAgentGatewayTest {
         }
 
     @Test
+    fun `write turn uses the build agent explicitly`() =
+        runTest {
+            val target = FakeTarget()
+            target.onSend = { sessionId ->
+                reply(sessionId, "a-1", "built [FINAL]")
+                eventFlow.emit(OpenCodeEvent.SessionIdle(sessionId))
+            }
+            val result = gateway(target, FakeDao()).runTurn(request(readOnly = false))
+
+            assertEquals(RoomTurnResult.Reply("built [FINAL]"), result)
+            assertEquals("build", target.sentPrompts.first().agent)
+        }
+
+    @Test
     fun `remote target is never substituted for the local account`() =
         runTest {
             val remote =

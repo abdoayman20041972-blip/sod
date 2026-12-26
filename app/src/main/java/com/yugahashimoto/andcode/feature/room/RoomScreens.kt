@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -328,7 +329,9 @@ private val ROLE_PRESET_LABELS =
  * named after the room automatically, with no field for it, no source
  * field, and no profile warning. The member/mention name derives automatically.
  * The account default model is preselected and changing it is optional.
- * Permission, enabled, and leadership are not fields: defaults for a new
+ * The plan/build permission is an explicit choice for every member (plan =
+ * read-only, build = write with approval), starting from the saved value
+ * when editing. Enabled and leadership are not fields: defaults for a new
  * member (leader for a room's first), preserved when editing; the external
  * read-only/never-leader ceiling is enforced by the coordinator.
  *
@@ -371,6 +374,9 @@ private fun MemberSetupDialog(
     var selectedRoles by remember(stateKey) { mutableStateOf(initialRoles.first) }
     var customRole by remember(stateKey) { mutableStateOf(initialRoles.second) }
     var modelChoice by remember(stateKey) { mutableStateOf(initialModelChoice(initialMember)) }
+    var permission by remember(stateKey) {
+        mutableStateOf(initialMemberPermission(initialMember?.permission))
+    }
     var modelSearch by remember(stateKey) { mutableStateOf("") }
     var glmApiKey by remember(stateKey) { mutableStateOf("") }
     // Phase 12 external setup; blank on edit keeps the saved dedicated-account setup.
@@ -498,6 +504,10 @@ private fun MemberSetupDialog(
                     telegramApiHash = telegramApiHash,
                     onTelegramApiHashChange = { telegramApiHash = it },
                 )
+                MemberPermissionSection(
+                    permission = permission,
+                    onPermissionChange = { permission = it },
+                )
                 MemberRoleSection(
                     presetLabels = presetLabels,
                     selectedRoles = selectedRoles,
@@ -539,6 +549,7 @@ private fun MemberSetupDialog(
                             selectedRoles = selectedRoles,
                             customRole = customRole,
                             modelChoice = modelChoice,
+                            permission = permission,
                             glmApiKey = glmApiKey,
                             externalEndpoint = externalEndpoint,
                             telegramApiId = telegramApiId,
@@ -616,6 +627,39 @@ private fun ToolSetupFields(
 }
 
 /**
+ * The plan/build choice for this member: plan is read-only, build writes
+ * with the owner's approval. Shown for every member so a read-only member
+ * can always be switched back to build (and the reverse) on this screen.
+ */
+@Composable
+private fun MemberPermissionSection(
+    permission: MemberPermission,
+    onPermissionChange: (MemberPermission) -> Unit,
+) {
+    Text(
+        text = stringResource(R.string.sod_room_permission),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(
+            selected = permission == MemberPermission.READ_ONLY,
+            onClick = { onPermissionChange(MemberPermission.READ_ONLY) },
+            label = {
+                Text("plan — " + stringResource(R.string.sod_room_permission_read_only))
+            },
+        )
+        FilterChip(
+            selected = permission == MemberPermission.WRITE_WITH_APPROVAL,
+            onClick = { onPermissionChange(MemberPermission.WRITE_WITH_APPROVAL) },
+            label = {
+                Text("build — " + stringResource(R.string.sod_room_permission_write))
+            },
+        )
+    }
+}
+
+/**
  * The function section of the setup screen: preset roles as a multi-select
  * plus a free-text function. None of it is required.
  */
@@ -676,6 +720,7 @@ private data class MemberSetupDraft(
     val selectedRoles: Set<String>,
     val customRole: String,
     val modelChoice: ModelChoice,
+    val permission: MemberPermission,
     val glmApiKey: String,
     val externalEndpoint: String,
     val telegramApiId: String,
@@ -686,7 +731,7 @@ private data class MemberSetupDraft(
  * Builds the confirmed [MemberSetup] from the setup screen's [draft], or
  * null when no account resolves (confirming is disabled then, so this is
  * only a guard). The member/mention name derives automatically; an edit
- * keeps the member's existing mention name, permission, leadership, and
+ * keeps the member's existing mention name, leadership, and
  * enabled state. Tool-specific secrets ride along only for their own tool.
  */
 private fun buildMemberSetup(draft: MemberSetupDraft): MemberSetup? {
@@ -712,10 +757,7 @@ private fun buildMemberSetup(draft: MemberSetupDraft): MemberSetup? {
         toolId = draft.toolId,
         modelChoice = draft.modelChoice,
         profileChoice = profileChoice,
-        permission =
-            draft.initialMember?.permission
-                ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
-                ?: MemberPermission.WRITE_WITH_APPROVAL,
+        permission = draft.permission,
         isLeader =
             draft.initialMember?.isLeader
                 ?: (draft.mode == MemberSetupMode.CREATE_ROOM),

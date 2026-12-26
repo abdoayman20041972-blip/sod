@@ -85,6 +85,22 @@ class RoomMemberSetupSimplifyTest {
     }
 
     @Test
+    fun `plan build choice starts from the saved permission`() {
+        assertEquals(
+            MemberPermission.READ_ONLY,
+            initialMemberPermission(MemberPermission.READ_ONLY.name),
+        )
+        assertEquals(
+            MemberPermission.WRITE_WITH_APPROVAL,
+            initialMemberPermission(MemberPermission.WRITE_WITH_APPROVAL.name),
+        )
+        // A new member starts on build; an unknown saved value never locks
+        // the member into plan with no way back.
+        assertEquals(MemberPermission.WRITE_WITH_APPROVAL, initialMemberPermission(null))
+        assertEquals(MemberPermission.WRITE_WITH_APPROVAL, initialMemberPermission("bogus"))
+    }
+
+    @Test
     fun `mention name derives automatically and stays unique`() {
         assertEquals("الحساب-الأول", deriveMentionSlug("الحساب الأول"))
         assertEquals("ali-1", deriveMentionSlug(" Ali 1 "))

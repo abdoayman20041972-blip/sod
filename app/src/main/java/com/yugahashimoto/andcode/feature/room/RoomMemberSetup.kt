@@ -98,6 +98,14 @@ sealed interface ModelChoice {
     ) : ModelChoice
 }
 
+/** The plan/build choice the setup screen starts from: the member's saved
+ * permission when editing (plan = [MemberPermission.READ_ONLY], build =
+ * [MemberPermission.WRITE_WITH_APPROVAL]), build for a new member. */
+fun initialMemberPermission(savedPermission: String?): MemberPermission =
+    savedPermission
+        ?.let { runCatching { MemberPermission.valueOf(it) }.getOrNull() }
+        ?: MemberPermission.WRITE_WITH_APPROVAL
+
 /** Everything the setup screen collects for one member, create/add/edit alike. */
 data class MemberSetup(
     val memberName: String,

@@ -1280,12 +1280,15 @@ class RuntimeRoomAgentGateway(
                         text = packetReport.text,
                         providerId = member.providerId,
                         modelId = member.modelId,
-                        // Read-only OpenCode turns also run under its built-in plan
-                        // agent; other tools got their plan mode in prepareTurn, and
-                        // permission rejection below is the second line of defence.
+                        // OpenCode turns name their built-in agent explicitly:
+                        // read-only runs under plan, a write turn under build —
+                        // never null, which would inherit whatever agent the
+                        // session last used. Other tools got their plan mode in
+                        // prepareTurn, and permission rejection below is the
+                        // second line of defence.
                         agent =
-                            if (request.readOnly && member.toolId == LocalAgent.OPEN_CODE.id) {
-                                READ_ONLY_AGENT
+                            if (member.toolId == LocalAgent.OPEN_CODE.id) {
+                                if (request.readOnly) READ_ONLY_AGENT else WRITE_AGENT
                             } else {
                                 null
                             },
@@ -1869,6 +1872,7 @@ class RuntimeRoomAgentGateway(
         const val DECISION_ANSWERED_ELSEWHERE = "answered-elsewhere"
 
         private const val READ_ONLY_AGENT = "plan"
+        private const val WRITE_AGENT = "build"
         private const val DEFAULT_POLL_INTERVAL_MS = 2_000L
         private const val HANDLER_GRACE_MS = 2_000L
         private const val EVENT_DRAIN_POLL_MS = 25L
