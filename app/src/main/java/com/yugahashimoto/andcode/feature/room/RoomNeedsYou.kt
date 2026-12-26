@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.feature.room.vault.MemberHealthState
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
+import com.yugahashimoto.andcode.feature.room.vault.needsYouActionable
 
 /*
  * Unified member surface: one state vocabulary and one "needs you" inbox
@@ -101,8 +102,13 @@ internal fun NeedsYouInbox(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        OutlinedButton(onClick = { onFinishYourself(item) }) {
-                            Text(text = stringResource(R.string.sod_needs_you_finish))
+                        // No finish button for a rate limit or a block:
+                        // there is nothing for the owner to finish, and
+                        // offering one invites the retry those states forbid.
+                        if (needsYouActionable(item.failure)) {
+                            OutlinedButton(onClick = { onFinishYourself(item) }) {
+                                Text(text = stringResource(R.string.sod_needs_you_finish))
+                            }
                         }
                     }
                 }

@@ -38,6 +38,7 @@ class MusedInstallerTest {
     private class FakeGuestFileSystem : MusedGuestFileSystem {
         val files = mutableMapOf<String, ByteArray>()
         val directories = mutableSetOf<String>()
+        val privateDirectories = mutableSetOf<String>()
         var failWrites = false
 
         override fun isExecutableFile(guestPath: String): Boolean = guestPath in files
@@ -47,18 +48,43 @@ class MusedInstallerTest {
             maxBytes: Int,
         ): ByteArray? = files[guestPath]?.copyOf(minOf(maxBytes, files.getValue(guestPath).size))
 
+        override fun readFile(
+            guestPath: String,
+            maxBytes: Int,
+        ): ByteArray? = files[guestPath]?.takeIf { it.size <= maxBytes }?.copyOf()
+
         override fun ensureDirectory(guestPath: String): Boolean {
             if (failWrites) return false
             directories += guestPath
             return true
         }
 
+        override fun ensurePrivateDirectory(guestPath: String): Boolean {
+            if (failWrites) return false
+            directories += guestPath
+            privateDirectories += guestPath
+            return true
+        }
+
         override fun writeExecutableAtomically(
             guestPath: String,
             bytes: ByteArray,
+        ): Boolean = writeFileAtomically(guestPath, bytes, executable = true)
+
+        override fun writeFileAtomically(
+            guestPath: String,
+            bytes: ByteArray,
+            executable: Boolean,
         ): Boolean {
             if (failWrites) return false
             files[guestPath] = bytes
+            return true
+        }
+
+        override fun deleteRecursively(guestPath: String): Boolean {
+            files.keys.removeIf { it == guestPath || it.startsWith("$guestPath/") }
+            directories.removeIf { it == guestPath || it.startsWith("$guestPath/") }
+            privateDirectories.removeIf { it == guestPath || it.startsWith("$guestPath/") }
             return true
         }
     }
@@ -74,7 +100,16 @@ class MusedInstallerTest {
             downloadUrl = "https://example.invalid/mused.tar.gz",
             assetName = "mused.tar.gz",
             expectedArchiveSha256 = MusedChecksum.sha256Hex(archive),
+            expectedBinarySha256 = MusedChecksum.sha256Hex(elfHeader()),
         ) ?: error("test plan must build")
+
+    /** Plan whose pinned binary is the fake ELF, with that binary installed. */
+    private fun verifiedSetup(): Pair<MusedInstallPlan, FakeGuestFileSystem> {
+        val plan = planFor("fake-archive".toByteArray())
+        val fileSystem = FakeGuestFileSystem()
+        fileSystem.files[MUSED_DEFAULT_GUEST_BINARY_PATH] = elfHeader()
+        return plan to fileSystem
+    }
 
     // --- Derivation -------------------------------------------------------
 
@@ -92,6 +127,8 @@ class MusedInstallerTest {
         assertEquals(MUSED_DEFAULT_GUEST_BINARY_PATH, planA.guestBinaryPath)
         assertEquals(MusedReleasePin.DOWNLOAD_URL, planA.downloadUrl)
         assertEquals(MusedReleasePin.ARCHIVE_SHA256, planA.expectedArchiveSha256)
+        assertEquals(MusedReleasePin.BINARY_SHA256, planA.expectedBinarySha256)
+        assertEquals("/usr/local/bin/mused.sod-pin", planA.sidecarGuestPath)
     }
 
     @Test
@@ -223,6 +260,11 @@ class MusedInstallerTest {
         assertTrue(result is MusedInstallResult.Installed)
         assertEquals("https://example.invalid/mused.tar.gz", downloadedUrl)
         assertArrayEquals(binary, fileSystem.files[MUSED_DEFAULT_GUEST_BINARY_PATH] ?: error("written"))
+        val sidecar = MusedSidecar.parse(
+            fileSystem.files["/usr/local/bin/mused.sod-pin"]?.toString(Charsets.UTF_8),
+        ) ?: error("sidecar written")
+        assertEquals(MusedReleasePin.VERSION, sidecar.version)
+        assertEquals(MusedChecksum.sha256Hex(binary), sidecar.binarySha256)
         assertTrue("/root/agents/external-muse/member-a/.config/mused" in fileSystem.directories)
     }
 
@@ -247,7 +289,7 @@ class MusedInstallerTest {
     }
 
     @Test
-    fun `already installed aarch64 mused is discovered without downloading`() {
+    fun `already installed hash-verified mused is discovered without downloading`() {
         val fileSystem = FakeGuestFileSystem()
         fileSystem.files["/root/.local/bin/mused"] = elfHeader()
         var downloads = 0
@@ -261,7 +303,7 @@ class MusedInstallerTest {
                 extractor = { _, _ -> null },
             )
 
-        val result = installer.install("member-a")
+        val result = installer.install(planFor("fake-archive".toByteArray()))
 
         assertTrue(result is MusedInstallResult.AlreadyPresent)
         assertEquals(
@@ -514,9 +556,8 @@ class MusedInstallerTest {
 
     @Test
     fun `login import passes the cookie on stdin only`() {
-        val plan = MusedInstallPlan.forMember("member-a") ?: error("plan")
+        val (plan, fileSystem) = verifiedSetup()
         val secret = MusedSessionSecret.fromCookieHeader("hatch_sess=topsecret") ?: error("secret")
-        val fileSystem = FakeGuestFileSystem()
         var seenSpec: MusedCommandSpec? = null
         val stdin = ByteArrayOutputStream()
         val importer =
@@ -536,15 +577,17 @@ class MusedInstallerTest {
         assertFalse(spec.environment.values.any { it.contains("topsecret") })
         assertEquals(plan.guestConfigDir, spec.environment["MUSED_CONFIG_DIR"])
         assertTrue(plan.guestConfigDir in fileSystem.directories)
+        assertTrue(plan.guestHome in fileSystem.privateDirectories)
+        assertTrue(plan.guestConfigDir in fileSystem.privateDirectories)
     }
 
     @Test
     fun `login failures are classified without leaking the cookie`() {
-        val plan = MusedInstallPlan.forMember("member-a") ?: error("plan")
+        val (plan, verifiedFileSystem) = verifiedSetup()
         val secret = MusedSessionSecret.fromCookieHeader("hatch_sess=topsecret") ?: error("secret")
 
         val rejected =
-            MusedLoginImporter(FakeGuestFileSystem()) { _, _ -> 3 }
+            MusedLoginImporter(verifiedFileSystem) { _, _ -> 3 }
                 .importSession(plan, secret)
         assertTrue(rejected is MusedLoginResult.Failure)
         rejected as MusedLoginResult.Failure
@@ -553,7 +596,7 @@ class MusedInstallerTest {
         assertFalse(rejected.message.contains("topsecret"))
 
         val runnerFails =
-            MusedLoginImporter(FakeGuestFileSystem()) { _, _ -> throw IOException("no proot") }
+            MusedLoginImporter(verifiedFileSystem) { _, _ -> throw IOException("no proot") }
                 .importSession(plan, secret)
         assertEquals(
             MusedLoginFailure.RUNNER_FAILED,
@@ -561,11 +604,217 @@ class MusedInstallerTest {
         )
 
         val configFails =
-            MusedLoginImporter(FakeGuestFileSystem().apply { failWrites = true }) { _, _ -> 0 }
+            MusedLoginImporter(verifiedFileSystem.apply { failWrites = true }) { _, _ -> 0 }
                 .importSession(plan, secret)
         assertEquals(
             MusedLoginFailure.CONFIG_DIR_FAILED,
             (configFails as MusedLoginResult.Failure).kind,
         )
+    }
+
+    // --- Binary trust gate, sidecar, wipe (blockers 16, 19, 20) -----------
+
+    @Test
+    fun `planted aarch64 elf with wrong hash is never discovered or given the cookie`() {
+        val plan = planFor("fake-archive".toByteArray())
+        val planted = elfHeader() + byteArrayOf(0x42) // right header, wrong bytes
+        val fileSystem = FakeGuestFileSystem()
+        fileSystem.files[MUSED_DEFAULT_GUEST_BINARY_PATH] = planted
+        val installer = MusedInstaller(fileSystem, { ByteArray(0) }, { _, _ -> null })
+
+        assertNull(installer.discover(plan))
+        assertFalse(installer.isTrustedBinary(plan, MUSED_DEFAULT_GUEST_BINARY_PATH))
+
+        var runnerCalled = false
+        val secret = MusedSessionSecret.fromCookieHeader("hatch_sess=topsecret") ?: error("secret")
+        val result =
+            MusedLoginImporter(fileSystem) { _, _ ->
+                runnerCalled = true
+                0
+            }.importSession(plan, secret)
+        assertFalse("cookie must not reach an unverified binary", runnerCalled)
+        assertEquals(
+            MusedLoginFailure.UNTRUSTED_BINARY,
+            (result as MusedLoginResult.Failure).kind,
+        )
+        assertFalse(result.message.contains("topsecret"))
+    }
+
+    @Test
+    fun `planted binary at the target is replaced by the pinned install`() {
+        val archive = "fake-archive".toByteArray()
+        val fileSystem = FakeGuestFileSystem()
+        fileSystem.files[MUSED_DEFAULT_GUEST_BINARY_PATH] = elfHeader() + byteArrayOf(0x42)
+        val installer = MusedInstaller(fileSystem, { archive }, { _, _ -> elfHeader() })
+
+        val result = installer.install(planFor(archive))
+
+        assertTrue(result is MusedInstallResult.Installed)
+        assertArrayEquals(elfHeader(), fileSystem.files.getValue(MUSED_DEFAULT_GUEST_BINARY_PATH))
+    }
+
+    @Test
+    fun `extracted binary with wrong hash is discarded`() {
+        val archive = "fake-archive".toByteArray()
+        val fileSystem = FakeGuestFileSystem()
+        val installer =
+            MusedInstaller(fileSystem, { archive }, { _, _ -> elfHeader() + byteArrayOf(0x42) })
+
+        val result = installer.install(planFor(archive))
+
+        assertEquals(
+            MusedInstallFailure.BINARY_HASH_MISMATCH,
+            (result as MusedInstallResult.Failure).kind,
+        )
+        assertTrue(fileSystem.files.isEmpty())
+    }
+
+    @Test
+    fun `newer than pin binary with matching sidecar is refused not downgraded`() {
+        val archive = "fake-archive".toByteArray()
+        val newerBinary = elfHeader() + byteArrayOf(0x43)
+        val fileSystem = FakeGuestFileSystem()
+        fileSystem.files[MUSED_DEFAULT_GUEST_BINARY_PATH] = newerBinary
+        fileSystem.files["/usr/local/bin/mused.sod-pin"] =
+            MusedSidecar(
+                version = "99.0.0",
+                binarySha256 = MusedChecksum.sha256Hex(newerBinary),
+                archiveSha256 = MusedChecksum.sha256Hex(archive),
+            ).format().toByteArray(Charsets.UTF_8)
+        var downloads = 0
+        val installer =
+            MusedInstaller(
+                fileSystem,
+                {
+                    downloads++
+                    archive
+                },
+                { _, _ -> elfHeader() },
+            )
+
+        val result = installer.install(planFor(archive))
+
+        assertEquals(
+            MusedInstallFailure.BINARY_NEWER_THAN_PIN,
+            (result as MusedInstallResult.Failure).kind,
+        )
+        assertEquals(0, downloads)
+        assertArrayEquals(newerBinary, fileSystem.files.getValue(MUSED_DEFAULT_GUEST_BINARY_PATH))
+    }
+
+    @Test
+    fun `older sidecar install is upgraded instead of frozen`() {
+        val archive = "fake-archive".toByteArray()
+        val oldBinary = elfHeader() + byteArrayOf(0x44)
+        val fileSystem = FakeGuestFileSystem()
+        fileSystem.files[MUSED_DEFAULT_GUEST_BINARY_PATH] = oldBinary
+        fileSystem.files["/usr/local/bin/mused.sod-pin"] =
+            MusedSidecar(
+                version = "0.1.0",
+                binarySha256 = MusedChecksum.sha256Hex(oldBinary),
+                archiveSha256 = MusedChecksum.sha256Hex(archive),
+            ).format().toByteArray(Charsets.UTF_8)
+        val installer = MusedInstaller(fileSystem, { archive }, { _, _ -> elfHeader() })
+
+        val result = installer.install(planFor(archive))
+
+        assertTrue(result is MusedInstallResult.Installed)
+        assertArrayEquals(elfHeader(), fileSystem.files.getValue(MUSED_DEFAULT_GUEST_BINARY_PATH))
+        val sidecar =
+            MusedSidecar.parse(fileSystem.files["/usr/local/bin/mused.sod-pin"]?.toString(Charsets.UTF_8))
+                ?: error("sidecar refreshed")
+        assertEquals(MusedReleasePin.VERSION, sidecar.version)
+    }
+
+    @Test
+    fun `sidecar parse is strict and version comparison is numeric`() {
+        val sidecar =
+            MusedSidecar("0.2.2", "a".repeat(64), "b".repeat(64))
+        assertEquals(sidecar, MusedSidecar.parse(sidecar.format()))
+        assertNull(MusedSidecar.parse(null))
+        assertNull(MusedSidecar.parse("version=0.2.2\nbinary_sha256=xyz\narchive_sha256=" + "b".repeat(64)))
+        assertNull(MusedSidecar.parse("version=v0.2.2\nbinary_sha256=" + "a".repeat(64) + "\narchive_sha256=" + "b".repeat(64)))
+        assertTrue(MusedSidecar.compareVersions("0.10.0", "0.2.2") > 0)
+        assertTrue(MusedSidecar.compareVersions("0.2.2", "0.2.10") < 0)
+        assertEquals(0, MusedSidecar.compareVersions("1.0", "1.0.0"))
+        assertTrue(sidecar.isNewerThan("0.2.1"))
+        assertFalse(sidecar.isNewerThan("0.2.2"))
+    }
+
+    @Test
+    fun `home key derivation is the single shared rule`() {
+        // Installer plan, MusedPaths, and (by construction) the launcher all
+        // derive from this key; a UUID profile id maps to itself lowercased.
+        val uuid = "123E4567-E89B-12D3-A456-426614174000"
+        assertEquals(uuid.lowercase(), MusedPaths.homeKey(uuid))
+        assertEquals(
+            "/root/agents/external-muse/${uuid.lowercase()}",
+            MusedPaths.guestHome(uuid),
+        )
+        assertEquals(
+            MusedPaths.guestHome(uuid),
+            (MusedInstallPlan.forMember(uuid) ?: error("plan")).guestHome,
+        )
+        // Ids a rewriting sanitizer would map onto another home are refused.
+        assertNull(MusedPaths.homeKey("a b"))
+        assertNull(MusedPaths.homeKey(""))
+        assertNull(MusedPaths.guestHome("../member-a"))
+    }
+
+    @Test
+    fun `guest home wipe deletes only the member home shape`() {
+        val fileSystem = FakeGuestFileSystem()
+        val home = "/root/agents/external-muse/member-a"
+        fileSystem.files["$home/.config/mused/session"] = "cookie".toByteArray()
+        fileSystem.files["/root/agents/external-muse/member-b/.config/mused/session"] =
+            "other".toByteArray()
+        fileSystem.directories += home
+
+        val result = GuestHomeWipe.wipeMusedMemberHome(fileSystem, "member-a")
+
+        assertEquals(GuestHomeWipeResult.Wiped(home), result)
+        assertFalse(fileSystem.files.keys.any { it.startsWith("$home/") })
+        assertTrue(fileSystem.files.keys.any { it.contains("member-b") })
+
+        // Anything that is not exactly a per-member home is refused untouched.
+        for (refused in listOf("/root", "/root/agents", "/root/agents/external-muse", "/usr/local/bin", "$home/.config")) {
+            val outcome = GuestHomeWipe.wipeGuestHome(fileSystem, refused)
+            assertTrue("$refused must be refused", outcome is GuestHomeWipeResult.Refused)
+        }
+        assertTrue(GuestHomeWipe.wipeMusedMemberHome(fileSystem, "../escape") is GuestHomeWipeResult.Refused)
+        assertTrue(MusedPaths.isMemberGuestHome("/root/agents/instinct-telegram/member-a"))
+        assertFalse(MusedPaths.isMemberGuestHome("/root/agents/external-muse"))
+    }
+
+    @Test
+    fun `rootfs wipe removes session files but not symlink targets`() {
+        val rootfs = Files.createTempDirectory("mused-rootfs").toFile()
+        val outside = Files.createTempDirectory("mused-outside").toFile()
+        try {
+            val fileSystem = RootfsMusedGuestFileSystem(rootfs)
+            val home = "/root/agents/external-muse/member-a"
+            assertTrue(fileSystem.ensurePrivateDirectory("$home/.config/mused"))
+            assertTrue(
+                fileSystem.writeFileAtomically(
+                    "$home/.config/mused/session",
+                    "cookie".toByteArray(),
+                    executable = false,
+                ),
+            )
+            val outsideFile = File(outside, "keep.txt").apply { writeText("keep") }
+            Files.createSymbolicLink(
+                File(rootfs, "root/agents/external-muse/member-a/link").toPath(),
+                outside.toPath(),
+            )
+
+            val result = GuestHomeWipe.wipeGuestHome(fileSystem, home)
+
+            assertTrue(result is GuestHomeWipeResult.Wiped)
+            assertFalse(File(rootfs, "root/agents/external-muse/member-a").exists())
+            assertTrue("symlink target must survive", outsideFile.exists())
+        } finally {
+            rootfs.deleteRecursively()
+            outside.deleteRecursively()
+        }
     }
 }

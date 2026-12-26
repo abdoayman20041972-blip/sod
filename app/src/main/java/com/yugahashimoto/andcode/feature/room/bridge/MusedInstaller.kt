@@ -16,6 +16,8 @@ import java.io.OutputStream
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
@@ -29,11 +31,19 @@ import java.security.MessageDigest
  * PRoot. This layer removes that manual step as far as code alone can:
  *
  *  1. Discovery: an already-installed mused is found in the well-known PRoot
- *     locations (the same list the launcher uses) and accepted only when its
- *     ELF header really is aarch64.
+ *     locations (the same list the launcher uses) and accepted only when it
+ *     is an aarch64 ELF whose full SHA-256 equals the pinned binary digest
+ *     ([MusedReleasePin.BINARY_SHA256]). An executable with the right header
+ *     but any other bytes — planted by a compromised member in the shared
+ *     rootfs, or a different version — is never trusted and never receives
+ *     the session cookie.
  *  2. Install: otherwise a pinned upstream release archive is downloaded,
  *     verified against its published SHA-256, and the single `mused` binary
- *     inside is written into the rootfs through [MusedGuestFileSystem].
+ *     inside (itself verified against the pinned binary digest) is written
+ *     into the rootfs through [MusedGuestFileSystem], together with a
+ *     version sidecar ([MusedSidecar]) recording what Sōd installed, so a
+ *     later pin bump upgrades the old binary instead of freezing it and a
+ *     newer-than-pin binary is refused rather than silently downgraded.
  *  3. Per-member isolation: every member gets its own HOME and its own
  *     `MUSED_CONFIG_DIR` derived from the member id, so two Muse accounts
  *     can run as two members without sharing a session.
@@ -53,6 +63,16 @@ import java.security.MessageDigest
  * is an unofficial bridge using the account's web session cookies, which
  * upstream warns may violate Muse's terms and risk restriction or ban.
  * Dedicated accounts only, never the owner's main account.
+ *
+ * Isolation limit (explicit): per-member homes and the launcher's bind
+ * masking are organizational isolation, not a security boundary against a
+ * compromised member. Every PRoot process runs under the app's single
+ * Android UID with fake root on a shared rootfs; a member with code
+ * execution can still read `/proc/*/environ` of sibling processes, write
+ * shared rootfs locations, and read anything not masked by a bind. The
+ * binary-hash gate above is what keeps a planted `mused` from receiving a
+ * cookie or being launched; it does not make the rootfs safe. See
+ * docs/UNIFIED_MEMBERS.md.
  */
 
 /**
@@ -75,6 +95,20 @@ object MusedReleasePin {
     const val SHA256SUMS_URL =
         "https://github.com/yodeput/mused/releases/download/v0.2.2/SHA256SUMS.txt"
     const val ARCHIVE_SHA256 = "2879228d7382de3f2673e994bd443e751ac8d1ffec1e4b15a7e3ddb2b91be388"
+
+    /**
+     * SHA-256 of the `mused` binary inside the pinned archive, computed
+     * 2026-12-26 from a downloaded copy whose archive digest matched
+     * [ARCHIVE_SHA256] above (so the binary digest is anchored in the
+     * published archive digest, not in a local build). This is the trust
+     * anchor for discovery, cookie import, and launch: a binary whose bytes
+     * hash to anything else is not mused as far as Sōd is concerned, however
+     * it got into the rootfs. Bump together with [VERSION]/[ARCHIVE_SHA256].
+     */
+    const val BINARY_SHA256 = "3b9b2865931559395dae7dbba644c8c6ae0d9556b9ccfa984c95a8799dc9c647"
+
+    /** Exact size of the pinned binary; a cheap pre-check before hashing. */
+    const val BINARY_SIZE_BYTES = 8_922_056L
 
     /** The only entry inside the release archive. */
     const val ARCHIVE_BINARY_ENTRY = "mused"
@@ -119,8 +153,40 @@ object MusedPaths {
         return segment
     }
 
+    /**
+     * The home key for [memberId]: the one derivation the installer, the
+     * login importer, and the PRoot launcher must all share. The launcher
+     * keys its HOME from the member's profile id through this same function
+     * (never through the runtime layer's rewriting sanitizer, which could
+     * map two ids onto one home or one id onto a different home), so wiring
+     * must pass the same id to install/login and to launch — profile id and
+     * member id are the same key for a mused member. A null key means no
+     * home exists for the id and every layer must refuse, not improvise.
+     */
+    fun homeKey(memberId: String): String? = memberSegment(memberId)
+
     /** Guest HOME of [memberId]'s dedicated Muse account, or null if invalid. */
     fun guestHome(memberId: String): String? = memberSegment(memberId)?.let { "$GUEST_HOME_ROOT/$it" }
+
+    /** Sidecar guest path recording what Sōd installed at [guestBinaryPath]. */
+    fun sidecarGuestPath(guestBinaryPath: String): String = "$guestBinaryPath.sod-pin"
+
+    /**
+     * True only for a per-member guest home of the exact shape
+     * `/root/agents/<tool>/<segment>` — the only shape [GuestHomeWipe] may
+     * delete. `/root`, `/root/agents`, a tool root, or anything deeper or
+     * shallower is refused, so a wiring mistake cannot turn member deletion
+     * into a rootfs wipe.
+     */
+    fun isMemberGuestHome(guestHome: String): Boolean {
+        if (!isSafeGuestPath(guestHome)) return false
+        val segments = guestHome.split('/').drop(1)
+        return segments.size == 4 &&
+            segments[0] == "root" &&
+            segments[1] == "agents" &&
+            memberSegment(segments[2]) == segments[2] &&
+            memberSegment(segments[3]) == segments[3]
+    }
 
     /**
      * Guest `MUSED_CONFIG_DIR` of [memberId]: inside that member's own HOME,
@@ -264,15 +330,22 @@ data class MusedInstallPlan(
     val assetName: String,
     val expectedArchiveSha256: String,
     val environment: Map<String, String>,
+    /** SHA-256 the installed binary's bytes must hash to; see [MusedReleasePin.BINARY_SHA256]. */
+    val expectedBinarySha256: String = MusedReleasePin.BINARY_SHA256,
 ) {
+    /** Sidecar recording the Sōd-installed version beside [guestBinaryPath]. */
+    val sidecarGuestPath: String get() = MusedPaths.sidecarGuestPath(guestBinaryPath)
+
     /**
      * ACP server for a room turn. Note the `acp` subcommand: bare `mused`
      * does not speak ACP, so the launcher must pass this argv (and
      * [environment]) instead of launching the binary with no arguments.
+     * [binaryPath] is the hash-verified discovery result when it differs
+     * from the install target; never pass an unverified path here.
      */
-    fun acpSpec(): MusedCommandSpec =
+    fun acpSpec(binaryPath: String = guestBinaryPath): MusedCommandSpec =
         MusedCommandSpec(
-            command = listOf(guestBinaryPath, "acp"),
+            command = listOf(binaryPath, "acp"),
             environment = environment,
             guestWorkingDirectory = guestHome,
         )
@@ -281,18 +354,20 @@ data class MusedInstallPlan(
      * Manual cookie import. The cookie itself is never part of this spec;
      * [MusedLoginImporter] writes it to the process's stdin, which upstream
      * `login --manual` reads to EOF when stdin is not a terminal.
+     * [binaryPath] must be the hash-verified binary; the importer enforces
+     * that itself and refuses to hand the cookie to anything else.
      */
-    fun loginSpec(): MusedCommandSpec =
+    fun loginSpec(binaryPath: String = guestBinaryPath): MusedCommandSpec =
         MusedCommandSpec(
-            command = listOf(guestBinaryPath, "login", "--manual"),
+            command = listOf(binaryPath, "login", "--manual"),
             environment = environment,
             guestWorkingDirectory = guestHome,
         )
 
     /** Health/auth check that carries no secret; safe to run after login. */
-    fun doctorSpec(): MusedCommandSpec =
+    fun doctorSpec(binaryPath: String = guestBinaryPath): MusedCommandSpec =
         MusedCommandSpec(
-            command = listOf(guestBinaryPath, "doctor"),
+            command = listOf(binaryPath, "doctor"),
             environment = environment,
             guestWorkingDirectory = guestHome,
         )
@@ -304,6 +379,7 @@ data class MusedInstallPlan(
             downloadUrl: String = MusedReleasePin.DOWNLOAD_URL,
             assetName: String = MusedReleasePin.ASSET_NAME,
             expectedArchiveSha256: String = MusedReleasePin.ARCHIVE_SHA256,
+            expectedBinarySha256: String = MusedReleasePin.BINARY_SHA256,
         ): MusedInstallPlan? {
             val segment = MusedPaths.memberSegment(memberId) ?: return null
             val configured = configuredGuestPath.trim()
@@ -322,8 +398,76 @@ data class MusedInstallPlan(
                 assetName = assetName,
                 expectedArchiveSha256 = expectedArchiveSha256,
                 environment = MusedPaths.environmentForHome(home),
+                expectedBinarySha256 = expectedBinarySha256,
             )
         }
+    }
+}
+
+/**
+ * Version sidecar written beside a Sōd-installed binary
+ * (`<binary>.sod-pin`): which pinned release Sōd placed there and the
+ * digests it verified. The sidecar is bookkeeping, never a trust anchor —
+ * trust comes only from [MusedReleasePin.BINARY_SHA256]. Its jobs are to
+ * let a later pin bump recognize (and upgrade) an older Sōd install
+ * instead of freezing it forever, and to let the installer refuse a
+ * newer-than-pin binary instead of silently downgrading it. A planted
+ * sidecar gains nothing: a binary is trusted only when its own bytes hash
+ * to the pin, sidecar or not.
+ */
+data class MusedSidecar(
+    val version: String,
+    val binarySha256: String,
+    val archiveSha256: String,
+) {
+    fun format(): String =
+        "version=$version\nbinary_sha256=$binarySha256\narchive_sha256=$archiveSha256\n"
+
+    /** True when this sidecar records a release newer than [pinVersion]. */
+    fun isNewerThan(pinVersion: String): Boolean = compareVersions(version, pinVersion) > 0
+
+    companion object {
+        private val VERSION = Regex("^\\d+(\\.\\d+){0,3}$")
+        private val HEX_SHA256 = Regex("^[0-9a-f]{64}$")
+
+        /** The sidecar for the current pin, as written after a verified install. */
+        fun forPin(plan: MusedInstallPlan): MusedSidecar =
+            MusedSidecar(
+                version = MusedReleasePin.VERSION,
+                binarySha256 = plan.expectedBinarySha256,
+                archiveSha256 = plan.expectedArchiveSha256,
+            )
+
+        /** Strict parse; any malformed line or digest means no sidecar. */
+        fun parse(text: String?): MusedSidecar? {
+            if (text.isNullOrBlank() || text.length > MAX_SIDECAR_CHARS) return null
+            val fields =
+                text.lines().map { it.trim() }.filter { it.isNotEmpty() }.associate { line ->
+                    line.substringBefore('=') to line.substringAfter('=', "")
+                }
+            val version = fields["version"] ?: return null
+            val binarySha = fields["binary_sha256"] ?: return null
+            val archiveSha = fields["archive_sha256"] ?: return null
+            if (!VERSION.matches(version)) return null
+            if (!HEX_SHA256.matches(binarySha) || !HEX_SHA256.matches(archiveSha)) return null
+            return MusedSidecar(version, binarySha, archiveSha)
+        }
+
+        /** Numeric dotted-version comparison; malformed parts compare as 0. */
+        fun compareVersions(
+            left: String,
+            right: String,
+        ): Int {
+            val leftParts = left.split('.').map { it.toIntOrNull() ?: 0 }
+            val rightParts = right.split('.').map { it.toIntOrNull() ?: 0 }
+            for (index in 0 until maxOf(leftParts.size, rightParts.size)) {
+                val diff = (leftParts.getOrElse(index) { 0 }) - (rightParts.getOrElse(index) { 0 })
+                if (diff != 0) return diff
+            }
+            return 0
+        }
+
+        private const val MAX_SIDECAR_CHARS = 1024
     }
 }
 
@@ -335,6 +479,12 @@ enum class MusedInstallFailure {
     CHECKSUM_MISMATCH,
     ARCHIVE_INVALID,
     BINARY_NOT_AARCH64,
+
+    /** Extracted/installed binary bytes do not hash to the pinned digest. */
+    BINARY_HASH_MISMATCH,
+
+    /** A newer-than-pin mused is present; refused rather than downgraded or trusted. */
+    BINARY_NEWER_THAN_PIN,
     WRITE_FAILED,
     VERIFY_FAILED,
 }
@@ -363,7 +513,27 @@ interface MusedGuestFileSystem {
         maxBytes: Int,
     ): ByteArray?
 
+    /**
+     * Whole file at [guestPath], or null when unreadable or larger than
+     * [maxBytes] (an oversized binary is a hash mismatch by definition, so
+     * it is never loaded). Used for the pinned-digest check; the default
+     * refuses, so an implementation that cannot read whole files can never
+     * verify — and therefore never trust — a binary.
+     */
+    fun readFile(
+        guestPath: String,
+        maxBytes: Int,
+    ): ByteArray? = null
+
     fun ensureDirectory(guestPath: String): Boolean
+
+    /**
+     * Like [ensureDirectory], but the directory itself is owner-only
+     * (mode 700) afterwards: member homes and config dirs hold live
+     * sessions and must not be group/other-readable in the shared rootfs.
+     * The default only ensures existence; the rootfs implementation chmods.
+     */
+    fun ensurePrivateDirectory(guestPath: String): Boolean = ensureDirectory(guestPath)
 
     /**
      * Write [bytes] to [guestPath] as an executable, atomically: a crash or
@@ -374,6 +544,27 @@ interface MusedGuestFileSystem {
         guestPath: String,
         bytes: ByteArray,
     ): Boolean
+
+    /**
+     * Atomically write [bytes] to [guestPath], owner-only (700 when
+     * [executable], else 600). Used for the version sidecar. The default
+     * refuses so a minimal fake cannot silently drop the sidecar contract.
+     */
+    fun writeFileAtomically(
+        guestPath: String,
+        bytes: ByteArray,
+        executable: Boolean,
+    ): Boolean = false
+
+    /**
+     * Recursively delete [guestPath] inside the root without following
+     * symlinks (a symlink is deleted itself, never its target). True when
+     * the path is gone afterwards, including when it never existed. The
+     * default refuses; see [GuestHomeWipe] for the only sanctioned caller
+     * shape. Implementations must refuse paths outside their root and the
+     * root itself.
+     */
+    fun deleteRecursively(guestPath: String): Boolean = false
 }
 
 /** [MusedGuestFileSystem] over the PRoot rootfs directory on the host. */
@@ -401,6 +592,16 @@ class RootfsMusedGuestFileSystem(private val rootfs: File) : MusedGuestFileSyste
         }
     }
 
+    override fun readFile(
+        guestPath: String,
+        maxBytes: Int,
+    ): ByteArray? {
+        val file = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return null
+        if (!file.isFile || file.length() > maxBytes) return null
+        val bytes = file.readBytes()
+        return if (bytes.size <= maxBytes) bytes else null
+    }
+
     override fun ensureDirectory(guestPath: String): Boolean {
         val dir = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return false
         if (!dir.isDirectory) dir.mkdirs()
@@ -409,9 +610,24 @@ class RootfsMusedGuestFileSystem(private val rootfs: File) : MusedGuestFileSyste
         return dir.isDirectory && MusedPaths.resolveInsideRootfs(rootfs, guestPath) != null
     }
 
+    override fun ensurePrivateDirectory(guestPath: String): Boolean {
+        if (!ensureDirectory(guestPath)) return false
+        val dir = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return false
+        // Owner-only (700): the home/config dir holds a live session. This
+        // is hygiene inside one Android UID, not a boundary — see the file
+        // header's isolation limit.
+        return chmodOwnerOnly(dir, executable = true) && dir.isDirectory
+    }
+
     override fun writeExecutableAtomically(
         guestPath: String,
         bytes: ByteArray,
+    ): Boolean = writeFileAtomically(guestPath, bytes, executable = true)
+
+    override fun writeFileAtomically(
+        guestPath: String,
+        bytes: ByteArray,
+        executable: Boolean,
     ): Boolean {
         val destination = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return false
         val parent = prepareParentDirectory(destination, guestPath) ?: return false
@@ -421,8 +637,7 @@ class RootfsMusedGuestFileSystem(private val rootfs: File) : MusedGuestFileSyste
                 output.write(bytes)
                 output.fd.sync()
             }
-            temporary.setReadable(true, true)
-            temporary.setExecutable(true, true)
+            chmodOwnerOnly(temporary, executable)
             try {
                 Files.move(
                     temporary.toPath(),
@@ -437,10 +652,46 @@ class RootfsMusedGuestFileSystem(private val rootfs: File) : MusedGuestFileSyste
                     StandardCopyOption.REPLACE_EXISTING,
                 )
             }
-            destination.isFile && destination.canExecute()
+            chmodOwnerOnly(destination, executable)
+            destination.isFile && (!executable || destination.canExecute())
         } finally {
             temporary.delete()
         }
+    }
+
+    override fun deleteRecursively(guestPath: String): Boolean {
+        val target = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return false
+        // Never the rootfs itself, whatever the caller asked for.
+        if (target.path == rootfs.canonicalFile.path) return false
+        if (!Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
+        // Walk without following links: a symlinked child is deleted as a
+        // link, its target (possibly another member's home) is untouched.
+        val paths = mutableListOf<Path>()
+        Files.walk(target.toPath()).use { stream -> stream.forEach { paths.add(it) } }
+        var deletedAll = true
+        for (path in paths.sortedByDescending { it.nameCount }) {
+            if (!Files.deleteIfExists(path)) deletedAll = false
+        }
+        return deletedAll &&
+            !Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)
+    }
+
+    /**
+     * Owner-only permissions (700 with [executable], else 600). The
+     * clear-then-set order matters: `setReadable(true, ownerOnly = true)`
+     * alone does not remove group/other bits that already exist.
+     */
+    private fun chmodOwnerOnly(
+        file: File,
+        executable: Boolean,
+    ): Boolean {
+        file.setReadable(false, false)
+        file.setWritable(false, false)
+        file.setExecutable(false, false)
+        val readable = file.setReadable(true, true)
+        val writable = file.setWritable(true, true)
+        val executableSet = !executable || file.setExecutable(true, true)
+        return readable && writable && executableSet
     }
 
     /**
@@ -582,16 +833,20 @@ class MusedInstaller(
     private val extractor: MusedArchiveExtractor,
 ) {
     /**
-     * First discovery candidate that exists, is executable, and really is an
-     * aarch64 ELF, as a guest path; null when no usable mused is installed.
-     * A wrong-architecture file at a candidate path is skipped, not trusted.
+     * First discovery candidate that is a *trusted* mused for [plan]:
+     * executable, aarch64 ELF, and its full bytes hash to
+     * [MusedInstallPlan.expectedBinarySha256]. Anything else at a candidate
+     * path — wrong architecture, a planted ELF, a different mused version —
+     * is skipped, not trusted, and must never receive the session cookie.
+     * Null when no trusted mused is installed.
      */
-    fun discover(plan: MusedInstallPlan): String? =
-        plan.discoveryCandidates.firstOrNull { guestPath ->
-            fileSystem.isExecutableFile(guestPath) &&
-                fileSystem.readHeader(guestPath, ELF_HEADER_BYTES)
-                    ?.let { header -> MusedElf.isAarch64Executable(header) } == true
-        }
+    fun discover(plan: MusedInstallPlan): String? = trustedMusedBinary(fileSystem, plan)
+
+    /** True only when the file at [guestPath] is the pinned binary, byte for byte. */
+    fun isTrustedBinary(
+        plan: MusedInstallPlan,
+        guestPath: String,
+    ): Boolean = isTrustedMusedBinary(fileSystem, plan, guestPath)
 
     fun install(
         memberId: String,
@@ -622,21 +877,78 @@ class MusedInstaller(
 
     fun install(plan: MusedInstallPlan): MusedInstallResult {
         discover(plan)?.let { existing ->
-            return ensureMemberDirectories(plan)
-                ?: MusedInstallResult.AlreadyPresent(plan, existing)
+            ensureMemberDirectories(plan)?.let { return it }
+            // Refresh the sidecar beside the trusted binary so upgrade
+            // bookkeeping survives a lost sidecar. Non-fatal: trust comes
+            // from the hash, and a missing sidecar only means the next pin
+            // bump re-downloads instead of recognizing this install.
+            writeSidecar(plan, existing)
+            return MusedInstallResult.AlreadyPresent(plan, existing)
         }
+        newerThanPinFailure(plan)?.let { return it }
         val archive =
             when (val stage = downloadVerifiedArchive(plan)) {
                 is InstallStage.Failed -> return stage.failure
                 is InstallStage.Ready -> stage.value
             }
         val binary =
-            when (val stage = extractVerifiedBinary(archive)) {
+            when (val stage = extractVerifiedBinary(plan, archive)) {
                 is InstallStage.Failed -> return stage.failure
                 is InstallStage.Ready -> stage.value
             }
         return placeVerifiedBinary(plan, binary)
     }
+
+    /**
+     * Refusal when the install target holds a binary whose sidecar records
+     * a release newer than the pin and whose bytes match that sidecar:
+     * Sōd neither trusts it (only the pin is trusted) nor downgrades it
+     * silently — the owner updates Sōd's pin first. An older/equal sidecar,
+     * a missing sidecar, or bytes that do not match the sidecar (planted
+     * or corrupt) fall through to a pinned reinstall that replaces them.
+     */
+    private fun newerThanPinFailure(plan: MusedInstallPlan): MusedInstallResult.Failure? {
+        val sidecar = readSidecar(plan.sidecarGuestPath) ?: return null
+        if (!sidecar.isNewerThan(MusedReleasePin.VERSION)) return null
+        val bytes =
+            try {
+                fileSystem.readFile(plan.guestBinaryPath, TarGzipMusedArchiveExtractor.MAX_BINARY_BYTES)
+            } catch (error: Exception) {
+                null
+            } ?: return null
+        if (!MusedChecksum.verify(bytes, sidecar.binarySha256)) return null
+        return failure(
+            MusedInstallFailure.BINARY_NEWER_THAN_PIN,
+            "mused ${sidecar.version} is installed at ${plan.guestBinaryPath}, newer than the " +
+                "pinned ${MusedReleasePin.VERSION}. It was not trusted, downgraded, or given " +
+                "any session; update Sōd's mused pin first. Nothing was installed.",
+        )
+    }
+
+    private fun readSidecar(sidecarGuestPath: String): MusedSidecar? {
+        val bytes =
+            try {
+                fileSystem.readFile(sidecarGuestPath, MAX_SIDECAR_BYTES)
+            } catch (error: Exception) {
+                null
+            } ?: return null
+        return MusedSidecar.parse(bytes.toString(Charsets.UTF_8))
+    }
+
+    /** Writes the pin sidecar beside [guestBinaryPath]; true on success. */
+    private fun writeSidecar(
+        plan: MusedInstallPlan,
+        guestBinaryPath: String,
+    ): Boolean =
+        try {
+            fileSystem.writeFileAtomically(
+                MusedPaths.sidecarGuestPath(guestBinaryPath),
+                MusedSidecar.forPin(plan).format().toByteArray(Charsets.UTF_8),
+                executable = false,
+            )
+        } catch (error: Exception) {
+            false
+        }
 
     /** One install stage's outcome: the value it produced, or why it stopped. */
     private sealed interface InstallStage<out T> {
@@ -671,8 +983,15 @@ class MusedInstaller(
         return InstallStage.Ready(archive)
     }
 
-    /** Extracts the single binary from [archive] and checks it is aarch64. */
-    private fun extractVerifiedBinary(archive: ByteArray): InstallStage<ByteArray> {
+    /**
+     * Extracts the single binary from [archive] and checks it is aarch64
+     * and hashes to the pinned binary digest, so what gets written is the
+     * exact binary discovery and cookie import will later trust.
+     */
+    private fun extractVerifiedBinary(
+        plan: MusedInstallPlan,
+        archive: ByteArray,
+    ): InstallStage<ByteArray> {
         val binary =
             try {
                 extractor.extractBinary(archive, MusedReleasePin.ARCHIVE_BINARY_ENTRY)
@@ -690,6 +1009,15 @@ class MusedInstaller(
                 failure(
                     MusedInstallFailure.BINARY_NOT_AARCH64,
                     "The mused binary in the archive is not an aarch64 executable. Nothing was installed.",
+                ),
+            )
+        }
+        if (!MusedChecksum.verify(binary, plan.expectedBinarySha256)) {
+            return InstallStage.Failed(
+                failure(
+                    MusedInstallFailure.BINARY_HASH_MISMATCH,
+                    "The mused binary in the archive does not match the pinned binary SHA-256 " +
+                        "for ${MusedReleasePin.VERSION}; it was discarded. Nothing was installed.",
                 ),
             )
         }
@@ -722,18 +1050,26 @@ class MusedInstaller(
             return failure(
                 MusedInstallFailure.VERIFY_FAILED,
                 "mused was written to ${plan.guestBinaryPath} but discovery cannot verify it " +
-                    "as an executable aarch64 binary.",
+                    "as the pinned aarch64 binary (SHA-256 mismatch).",
+            )
+        }
+        if (!writeSidecar(plan, plan.guestBinaryPath)) {
+            return failure(
+                MusedInstallFailure.WRITE_FAILED,
+                "mused ${MusedReleasePin.VERSION} was written to ${plan.guestBinaryPath} and " +
+                    "hash-verified, but its version sidecar could not be written; " +
+                    "retry the install so upgrades stay detectable.",
             )
         }
         return MusedInstallResult.Installed(plan, plan.guestBinaryPath)
     }
 
-    /** Creates the member's HOME/config dirs; returns a failure or null. */
+    /** Creates the member's owner-only HOME/config dirs; failure or null. */
     private fun ensureMemberDirectories(plan: MusedInstallPlan): MusedInstallResult.Failure? {
         val ok =
             try {
-                fileSystem.ensureDirectory(plan.guestHome) &&
-                    fileSystem.ensureDirectory(plan.guestConfigDir)
+                fileSystem.ensurePrivateDirectory(plan.guestHome) &&
+                    fileSystem.ensurePrivateDirectory(plan.guestConfigDir)
             } catch (error: Exception) {
                 false
             }
@@ -753,7 +1089,7 @@ class MusedInstaller(
     ): MusedInstallResult.Failure = MusedInstallResult.Failure(kind, message)
 
     private companion object {
-        const val ELF_HEADER_BYTES = 64
+        const val MAX_SIDECAR_BYTES = 4096
     }
 }
 
@@ -884,6 +1220,9 @@ fun interface MusedCommandRunner {
 /** Why a cookie import did not complete. Messages never carry the cookie. */
 enum class MusedLoginFailure {
     CONFIG_DIR_FAILED,
+
+    /** No hash-verified pinned mused exists; the cookie was not handed to anything. */
+    UNTRUSTED_BINARY,
     PROCESS_FAILED,
     RUNNER_FAILED,
 }
@@ -915,10 +1254,21 @@ class MusedLoginImporter(
         plan: MusedInstallPlan,
         secret: MusedSessionSecret,
     ): MusedLoginResult {
+        // Trust gate first, before any directory or process work: the cookie
+        // is handed only to a binary whose bytes hash to the pin. A planted
+        // or replaced mused in the shared rootfs gets nothing.
+        val trustedBinary =
+            trustedMusedBinary(fileSystem, plan)
+                ?: return MusedLoginResult.Failure(
+                    MusedLoginFailure.UNTRUSTED_BINARY,
+                    "No hash-verified mused ${MusedReleasePin.VERSION} was found in PRoot, so " +
+                        "the session cookie was not handed to any binary. Install mused from " +
+                        "Sōd first, then retry the sign-in. Nothing was imported.",
+                )
         val configReady =
             try {
-                fileSystem.ensureDirectory(plan.guestHome) &&
-                    fileSystem.ensureDirectory(plan.guestConfigDir)
+                fileSystem.ensurePrivateDirectory(plan.guestHome) &&
+                    fileSystem.ensurePrivateDirectory(plan.guestConfigDir)
             } catch (error: Exception) {
                 false
             }
@@ -931,7 +1281,7 @@ class MusedLoginImporter(
         }
         val exitCode =
             try {
-                runner.run(plan.loginSpec()) { stdin -> secret.writeToStdin(stdin) }
+                runner.run(plan.loginSpec(trustedBinary)) { stdin -> secret.writeToStdin(stdin) }
             } catch (error: Exception) {
                 return MusedLoginResult.Failure(
                     MusedLoginFailure.RUNNER_FAILED,
@@ -946,6 +1296,106 @@ class MusedLoginImporter(
                 "mused login rejected the captured session (exit $exitCode). " +
                     "Sign in again in the member's login window and retry.",
                 exitCode = exitCode,
+            )
+        }
+    }
+}
+
+/**
+ * True only when the file at [guestPath] is the pinned mused binary, byte
+ * for byte: safe guest path, executable, aarch64 ELF, full SHA-256 equal
+ * to [MusedInstallPlan.expectedBinarySha256]. This is the single trust
+ * check shared by install discovery and cookie import; the PRoot launcher
+ * applies the same digest check host-side before starting a turn.
+ */
+fun isTrustedMusedBinary(
+    fileSystem: MusedGuestFileSystem,
+    plan: MusedInstallPlan,
+    guestPath: String,
+): Boolean {
+    if (!MusedPaths.isSafeGuestPath(guestPath)) return false
+    if (!fileSystem.isExecutableFile(guestPath)) return false
+    val bytes =
+        try {
+            fileSystem.readFile(guestPath, TarGzipMusedArchiveExtractor.MAX_BINARY_BYTES)
+        } catch (error: Exception) {
+            null
+        } ?: return false
+    return MusedElf.isAarch64Executable(bytes) &&
+        MusedChecksum.verify(bytes, plan.expectedBinarySha256)
+}
+
+/** First trusted mused among [plan]'s discovery candidates, or null. */
+fun trustedMusedBinary(
+    fileSystem: MusedGuestFileSystem,
+    plan: MusedInstallPlan,
+): String? = plan.discoveryCandidates.firstOrNull { guestPath -> isTrustedMusedBinary(fileSystem, plan, guestPath) }
+
+/** Outcome of a [GuestHomeWipe] call; messages never carry secret material. */
+sealed interface GuestHomeWipeResult {
+    /** The home is gone (or never existed); no session files remain. */
+    data class Wiped(val guestHome: String) : GuestHomeWipeResult
+
+    /** The id/home shape was refused; nothing was deleted. */
+    data class Refused(val message: String) : GuestHomeWipeResult
+
+    /** Deletion was attempted but the home may not be fully gone. */
+    data class Failed(val guestHome: String, val message: String) : GuestHomeWipeResult
+}
+
+/**
+ * Member-home deletion for external members, ready for RoomCoordinator
+ * wiring: when a member (or its room) is deleted, the caller must wipe
+ * the member's guest home through here so the mused session cookie /
+ * Telethon session file inside it does not stay live in the shared
+ * rootfs after the member is gone. Blocking; call off the main thread.
+ *
+ * Only the exact per-member home shape `/root/agents/<tool>/<segment>`
+ * ([MusedPaths.isMemberGuestHome]) is ever deleted, recursively and
+ * without following symlinks; anything else is [GuestHomeWipeResult.Refused]
+ * with nothing touched.
+ */
+object GuestHomeWipe {
+    /** Wipe the mused home of [memberId] (same home key as install/launch). */
+    fun wipeMusedMemberHome(
+        fileSystem: MusedGuestFileSystem,
+        memberId: String,
+    ): GuestHomeWipeResult {
+        val guestHome =
+            MusedPaths.guestHome(memberId)
+                ?: return GuestHomeWipeResult.Refused(
+                    "The member id cannot name an isolated mused home; nothing was deleted.",
+                )
+        return wipeGuestHome(fileSystem, guestHome)
+    }
+
+    /**
+     * Wipe one per-member guest home (mused, Instinct/Telethon, or any
+     * external member using the `/root/agents/<tool>/<segment>` layout).
+     */
+    fun wipeGuestHome(
+        fileSystem: MusedGuestFileSystem,
+        guestHome: String,
+    ): GuestHomeWipeResult {
+        if (!MusedPaths.isMemberGuestHome(guestHome)) {
+            return GuestHomeWipeResult.Refused(
+                "Refusing to delete '$guestHome': only a per-member home " +
+                    "(/root/agents/<tool>/<member>) may be wiped. Nothing was deleted.",
+            )
+        }
+        val wiped =
+            try {
+                fileSystem.deleteRecursively(guestHome)
+            } catch (error: Exception) {
+                false
+            }
+        return if (wiped) {
+            GuestHomeWipeResult.Wiped(guestHome)
+        } else {
+            GuestHomeWipeResult.Failed(
+                guestHome,
+                "Deleting the member home $guestHome inside PRoot did not complete; " +
+                    "session files may remain. Retry the deletion.",
             )
         }
     }

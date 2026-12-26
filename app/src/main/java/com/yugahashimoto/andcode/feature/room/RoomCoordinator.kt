@@ -15,11 +15,12 @@ import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
+import com.yugahashimoto.andcode.data.room.VaultEntryState
 import com.yugahashimoto.andcode.feature.room.vault.FailureClass
 import com.yugahashimoto.andcode.feature.room.vault.MemberHealthState
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
-import com.yugahashimoto.andcode.feature.room.vault.ReadinessGate
-import com.yugahashimoto.andcode.feature.room.vault.healthStateFor
+import com.yugahashimoto.andcode.feature.room.vault.isMemberWorking
+import com.yugahashimoto.andcode.feature.room.vault.resolveMemberHealth
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
@@ -34,6 +35,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,6 +76,13 @@ class RoomCoordinator(
     private val externalConfigStore: ExternalMemberConfigStore? = null,
     /** Phase 12 transports by preset, handed to each room gateway. */
     private val externalTransports: Map<ExternalPreset, ExternalTransport> = emptyMap(),
+    /**
+     * Wipes an external member's guest home (mused/Telethon session files)
+     * and releases its token claims; false when the wipe did not complete.
+     * Wired by the application over the PRoot rootfs; the default keeps
+     * tests and non-external builds explicit no-ops.
+     */
+    private val memberHomeWiper: (String) -> Boolean = { true },
 ) {
     private val mutableRunningRooms = MutableStateFlow<Set<String>>(emptySet())
     val runningRooms: StateFlow<Set<String>> = mutableRunningRooms.asStateFlow()
@@ -163,51 +172,85 @@ class RoomCoordinator(
 
     /**
      * The one owner-facing state for [member], whatever link method runs
-     * behind it. A persisted "needs you" item wins, then live activity,
-     * then the readiness gate: READY only after a recent real round-trip.
+     * behind it: disabled first, then an unreadable vault, then a live
+     * "needs you" item, then live work matched by member id (never by
+     * slug, which another room's member may share), then the readiness
+     * gate. A pre-vault member with no entry keeps its old usable state
+     * instead of "preparing" forever; see [resolveMemberHealth].
      */
     fun memberHealth(
         member: RoomMember,
         roomId: String? = null,
     ): MemberHealthState {
-        vault.needsYouFor(member.id)?.let { return healthStateFor(it.failure) }
-        if (mutableTaskCards.value.values.any {
-                it.memberSlug == member.mentionSlug && (roomId == null || it.roomId == roomId)
-            }
-        ) {
-            return MemberHealthState.WORKING
-        }
-        return ReadinessGate.idleState(vault.metaFor(member.id), clock(), member.enabled)
+        val now = clock()
+        val entry = vault.entryState(member.id)
+        return resolveMemberHealth(
+            enabled = member.enabled,
+            needsYouFailure = vault.needsYouFor(member.id, now)?.failure,
+            working =
+                isMemberWorking(
+                    working = mutableTaskCards.value.values.map { it.roomId to it.memberId },
+                    memberId = member.id,
+                    roomId = roomId,
+                ),
+            meta = (entry as? VaultEntryState.Present)?.meta,
+            hasSecret = (entry as? VaultEntryState.Present)?.hasSecret == true,
+            vaultUnreadable = entry is VaultEntryState.Corrupt,
+            nowMillis = now,
+        )
     }
 
-    /** Every persisted "needs you" item for [members], newest first. */
-    fun needsYouItems(members: List<RoomMember>): List<NeedsYouItem> =
-        members.mapNotNull { vault.needsYouFor(it.id) }.sortedByDescending { it.createdAtMillis }
+    /** Every live "needs you" item for enabled [members], newest first. */
+    fun needsYouItems(members: List<RoomMember>): List<NeedsYouItem> {
+        val now = clock()
+        return members
+            .filter { it.enabled }
+            .mapNotNull { vault.needsYouFor(it.id, now) }
+            .sortedByDescending { it.createdAtMillis }
+    }
 
-    /** Records a classified member failure into the "needs you" inbox. */
+    /**
+     * Records a classified member failure into the "needs you" inbox.
+     * The text is redacted here and again in the store before it touches
+     * disk: a provider failure message can carry the token that failed.
+     * Returns false when the item could not be persisted (for example a
+     * degraded vault), so the caller never believes it was recorded.
+     */
     fun recordMemberFailure(
         member: RoomMember,
         failure: FailureClass,
         whatHappened: String,
         queuedMessages: Int = 0,
-    ) {
+    ): Boolean =
         vault.saveNeedsYou(
             NeedsYouItem(
                 memberId = member.id,
                 memberName = member.displayName,
                 failure = failure,
-                whatHappened = whatHappened,
+                whatHappened = SecretRedaction.redact(whatHappened),
                 afterYouFinish = context.getString(R.string.sod_needs_you_after),
                 createdAtMillis = clock(),
                 queuedMessages = queuedMessages,
             ),
         )
-    }
 
-    /** Clears a member's inbox item after a real test message succeeds. */
-    fun markMemberVerified(memberId: String) {
-        vault.markVerified(memberId, clock())
-        vault.clearNeedsYou(memberId)
+    /**
+     * A real reply from [memberId] just landed — the round-trip proof
+     * readiness requires. For a vault-enrolled member this stamps the
+     * verification; for a pre-vault member there is nothing to stamp and
+     * it simply clears any stale inbox item the reply just disproved.
+     * The inbox clears first: a crash between the two leaves an honest
+     * "preparing", never a failure item beside a fresh verification.
+     */
+    fun markMemberVerified(memberId: String): Boolean {
+        val cleared = vault.clearNeedsYou(memberId)
+        val stamped =
+            when (vault.entryState(memberId)) {
+                is VaultEntryState.Absent -> true
+                is VaultEntryState.Present -> vault.markVerified(memberId, clock())
+                is VaultEntryState.Corrupt -> false
+            }
+        return cleared && stamped
     }
 
     /** Append-only audit event (5f); audit failure never breaks the action it records. */
@@ -411,6 +454,14 @@ class RoomCoordinator(
                 if (ExternalBoundary.cappedLeader(setup.toolId, setup.isLeader)) {
                     repository.clearOtherLeaders(roomId, memberId)
                 }
+                // A tool/profile change is a different account: the old
+                // account's vault secret, verification, and inbox item
+                // must not be inherited by the new one under the same
+                // member id. Removed before the edit lands, so a failure
+                // halfway leaves a member that needs a fresh sign-in,
+                // never a new account holding the old account's secret.
+                val vaultCleared = if (sessionReset) vault.remove(memberId) else true
+                if (sessionReset) runCatching { memberHomeWiper(memberId) }
                 repository.upsertMember(
                     memberEntity(roomId, memberId, setup, model, profile.id)
                         .copy(lastSeenSeq = existing.lastSeenSeq),
@@ -424,7 +475,12 @@ class RoomCoordinator(
                     memberId = memberId,
                     memberSlug = setup.mentionSlug,
                     toolId = setup.toolId,
-                    detail = if (sessionReset) "session reset" else "",
+                    detail =
+                        when {
+                            sessionReset && !vaultCleared -> "session reset; vault remove failed"
+                            sessionReset -> "session reset"
+                            else -> ""
+                        },
                 )
                 MemberSetupResult.SUCCESS
             }
@@ -465,8 +521,14 @@ class RoomCoordinator(
             return MemberSetupResult.MEMBER_NOT_FOUND
         }
         if (isRunning(roomId)) return MemberSetupResult.ROOM_RUNNING
+        // Vault first: a failure halfway must leave a member without its
+        // secret, never a secret without its member. The orphan prune
+        // after the row goes is the backstop for a removal that failed
+        // or a secret orphaned by an older deletion.
+        val vaultCleared = vault.remove(memberId)
+        val homeWiped = runCatching { memberHomeWiper(memberId) }.getOrDefault(false)
         repository.deleteMember(memberId)
-        vault.remove(memberId)
+        vault.pruneOrphans(repository.observeAllMembers().first().map { it.id }.toSet())
         audit(
             roomId,
             RoomAuditType.MEMBER_DELETED,
@@ -474,6 +536,10 @@ class RoomCoordinator(
             memberId = memberId,
             memberSlug = existing.mentionSlug,
             toolId = existing.toolId,
+            detail = listOfNotNull(
+                "vault remove failed".takeUnless { vaultCleared },
+                "member home wipe failed".takeUnless { homeWiped },
+            ).joinToString("; "),
         )
         return MemberSetupResult.SUCCESS
     }
@@ -496,7 +562,13 @@ class RoomCoordinator(
             claimSlot = { claimRoomSlot(roomId) },
             releaseSlot = { releaseRoomSlot(roomId) },
             delete = {
-                repository.deleteRoom(roomId)
+                deleteRoomAndVault(
+                    memberIds = { repository.members(roomId).map { it.id } },
+                    deleteRoom = { repository.deleteRoom(roomId) },
+                    remainingMemberIds = { repository.observeAllMembers().first().map { it.id }.toSet() },
+                    vault = vault,
+                    wipeMemberHome = { id -> runCatching { memberHomeWiper(id) }.getOrDefault(false) },
+                )
                 runCatching { notifications.cancelRoomNotification(roomId, "interrupted") }
             },
         )
@@ -833,7 +905,15 @@ class RoomCoordinator(
                 roomSummary = room.summary,
                 initialMessages = history,
                 initialLastSeenSeq = memberEntities.associate { it.id to it.lastSeenSeq },
-                onMessage = { message -> persistQueue.trySend(message) },
+                onMessage = { message ->
+                    persistQueue.trySend(message)
+                    // A member message is a real reply — the round-trip
+                    // proof readiness requires — so it stamps the vault
+                    // verification and clears any stale inbox item.
+                    if (message.authorKind == RoomAuthorKind.MEMBER) {
+                        message.authorMemberId?.let { markMemberVerified(it) }
+                    }
+                },
                 onPacketRedaction = { member, report ->
                     launchAudit(
                         roomId,
@@ -854,6 +934,7 @@ class RoomCoordinator(
                                 roomId to
                                     RoomTaskCard(
                                         roomId = roomId,
+                                        memberId = member.id,
                                         memberSlug = member.mentionSlug,
                                         memberName = member.displayName,
                                         toolId = member.toolId,
@@ -1291,4 +1372,27 @@ internal fun ensureRoomWorkspaceDir(
     if (relative.isEmpty() || relative.split('/').any { it == ".." }) return false
     val dir = File(workspaceHostDir, relative)
     return dir.isDirectory || dir.mkdirs()
+}
+
+/**
+ * Whole-room deletion with its vault cleanup, extracted so the exact
+ * sequence is unit-testable without Android: member ids are read before
+ * the rows go (after deletion there is no way to know whose secrets to
+ * remove, and they would outlive the room forever), the room is deleted,
+ * its members' vault entries are removed, and any secret orphaned by an
+ * older deletion that never cleaned the vault is pruned against the
+ * members that remain.
+ */
+internal suspend fun deleteRoomAndVault(
+    memberIds: suspend () -> List<String>,
+    deleteRoom: suspend () -> Unit,
+    remainingMemberIds: suspend () -> Set<String>,
+    vault: AccountVaultStore,
+    wipeMemberHome: (String) -> Boolean = { true },
+) {
+    val ids = memberIds()
+    deleteRoom()
+    vault.removeAll(ids)
+    ids.forEach { wipeMemberHome(it) }
+    vault.pruneOrphans(remainingMemberIds())
 }

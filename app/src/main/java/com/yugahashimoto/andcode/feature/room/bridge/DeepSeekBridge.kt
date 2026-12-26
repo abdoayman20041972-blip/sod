@@ -1,6 +1,5 @@
 package com.yugahashimoto.andcode.feature.room.bridge
 
-import com.yugahashimoto.andcode.core.security.SecretRedaction
 import com.yugahashimoto.andcode.feature.room.ExternalBoundary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +16,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -39,31 +39,85 @@ import java.util.Base64
  * silently falling back.
  *
  * Boundary contract (enforced inside each bridge, never left to the
- * caller): the outbound prompt is passed through
- * [SecretRedaction.redact] (with the session's own token/cookies as
- * known secrets) before any request body is built, and the inbound
- * reply is passed through [ExternalBoundary.sanitizeReply] before it
- * is returned as [BridgeResult.Reply]. Failure messages are scrubbed
- * the same way. [ChatBridge.send] therefore never transmits a raw
- * prompt, never returns a raw reply, and reports malformed input or
- * configuration as a classified [BridgeResult.Failure] instead of
- * throwing; only coroutine cancellation propagates.
+ * caller): the outbound prompt is scrubbed of the session's own
+ * token/cookie values and credential-shaped text before any request
+ * body is built, and the inbound reply is scrubbed the same way and
+ * passed through [ExternalBoundary.sanitizeReply] before it is
+ * returned as [BridgeResult.Reply]. Failure messages are scrubbed
+ * before and after truncation. A bridge is bound to one member and
+ * one pinned https provider origin; a session tagged for another
+ * member/provider, any other base URL, and any redirect are refused
+ * before credentials move. Bodies, streams, replies, prompts, and
+ * proof-of-work are hard-capped, every call has a timeout inside an
+ * overall deadline, and cancelling the coroutine cancels the call.
+ * [ChatBridge.send] therefore never transmits a raw prompt, never
+ * returns a raw reply, and reports malformed input or configuration
+ * as a classified [BridgeResult.Failure] instead of throwing; only
+ * coroutine cancellation propagates.
  */
 
+/** The free-chat providers a bridge session can be tagged for. */
+enum class BridgeProvider(
+    val providerId: String,
+    val displayName: String,
+    /** The only host credentials for this provider may ever be sent to. */
+    val host: String,
+) {
+    DEEPSEEK("deepseek", "DeepSeek", "chat.deepseek.com"),
+    QWEN("qwen", "Qwen", "chat.qwen.ai"),
+}
+
 /**
- * One member's captured web session. [token] is the bearer token the web
+ * One member's captured web session, tagged with the [memberId] and
+ * [provider] it was captured for. [token] is the bearer token the web
  * app keeps (DeepSeek `userToken`, Qwen access token); [cookies] is a
  * raw `Cookie` header value captured from the same sign-in (WAF/session
  * cookies). Either may be null when that provider does not need it.
+ * An untagged or mismatched session is refused by every bridge: a
+ * session must never be usable for another member or provider by
+ * accident at a call site.
  */
 data class BridgeSession(
+    val memberId: String? = null,
+    val provider: BridgeProvider? = null,
     val token: String? = null,
     val cookies: String? = null,
 ) {
     // Never let a session leak through a log line or audit detail.
     override fun toString(): String =
-        "BridgeSession(token=${if (token.isNullOrBlank()) "none" else "present"}, " +
+        "BridgeSession(memberId=$memberId, provider=$provider, " +
+            "token=${if (token.isNullOrBlank()) "none" else "present"}, " +
             "cookies=${if (cookies.isNullOrBlank()) "none" else "present"})"
+}
+
+/**
+ * Why [session] may not be used by the [provider] bridge bound to
+ * [expectedMemberId], or null when it may. Covers the tag mismatch
+ * and credential size caps; the failure is UNKNOWN because no
+ * provider verdict exists and nothing was sent.
+ */
+internal fun bridgeSessionProblem(
+    session: BridgeSession,
+    provider: BridgeProvider,
+    expectedMemberId: String,
+): BridgeResult.Failure? {
+    val reason =
+        when {
+            session.provider == null -> "session is not tagged with a provider"
+            session.provider != provider ->
+                "session is tagged for ${session.provider.displayName}, not ${provider.displayName}"
+            session.memberId.isNullOrBlank() -> "session is not tagged with a member id"
+            session.memberId != expectedMemberId -> "session belongs to a different member"
+            (session.token?.length ?: 0) > MAX_BRIDGE_TOKEN_CHARS ->
+                "session token exceeds $MAX_BRIDGE_TOKEN_CHARS characters"
+            (session.cookies?.length ?: 0) > MAX_BRIDGE_COOKIE_CHARS ->
+                "session cookies exceed $MAX_BRIDGE_COOKIE_CHARS characters"
+            else -> null
+        } ?: return null
+    return BridgeResult.Failure(
+        BridgeFailureKind.UNKNOWN,
+        "$reason; nothing was sent",
+    )
 }
 
 /** Why a bridge turn failed; the room reacts differently to each kind. */
@@ -106,7 +160,9 @@ sealed interface BridgeResult {
  * scrub failure messages, and classify failures (including malformed
  * input) instead of throwing. Callers may hand over a raw room
  * packet; they must not rely on having redacted it themselves, and
- * they receive an already-sanitized reply.
+ * they receive an already-sanitized reply. Each implementation is
+ * bound to one member id at construction and refuses a session
+ * tagged for anyone else.
  */
 interface ChatBridge {
     suspend fun send(
@@ -128,6 +184,15 @@ internal val bridgeJsonMediaType = "application/json; charset=utf-8".toMediaType
 internal object DeepSeekPow {
     private const val RATE = 136
     private const val DIGEST_BYTES = 32
+
+    /**
+     * Hard difficulty ceiling. The observed live difficulty is 144,000;
+     * anything past this cap is refused instead of burning the owner's
+     * phone on a hostile or broken challenge. The bridge also bounds
+     * solving time, so the cap is a backstop, not the only limit.
+     */
+    const val MAX_DIFFICULTY = 2_000_000L
+    const val MAX_SALT_CHARS = 256
 
     // Keccak-f[1600] round constants (iota), standard values.
     private val roundConstants =
@@ -201,9 +266,9 @@ internal object DeepSeekPow {
         shouldContinue: () -> Boolean = { true },
     ): Long? {
         val target = decodeHex(challengeHex)?.takeIf { it.size == DIGEST_BYTES }
-        if (target == null || salt.isEmpty() || difficulty <= 0) {
-            return null
-        }
+        val malformed = target == null || salt.isEmpty() || salt.length > MAX_SALT_CHARS
+        val outOfRange = difficulty <= 0 || difficulty > MAX_DIFFICULTY
+        if (malformed || outOfRange) return null
         val prefix = "${salt}_${expireAt}_".toByteArray(Charsets.UTF_8)
         // Prefix plus nonce digits always fits one rate block in practice;
         // fall back to the general hash if a future salt grows past it.
@@ -321,22 +386,29 @@ internal class DeepSeekStreamAccumulator {
 
     val replyText: String get() = reply.toString()
 
-    /** Returns an upstream error message, or null when the event was fine. */
+    val replyLength: Int get() = reply.length
+
+    /** Returns a structured upstream error, or null when the event was fine. */
     fun onEvent(
         event: String,
         data: String,
-    ): String? =
+    ): BridgeStreamError? =
         when (event) {
             "close" -> null
             "error" -> {
                 val root = parseBridgeJsonObject(data)
                 val code = root?.intField("code")
                 val msg = root?.stringField("msg")?.takeIf { it.isNotBlank() }
-                when {
-                    msg != null && code != null && code != 0 -> "code $code: $msg"
-                    msg != null -> msg
-                    else -> "upstream stream error"
-                }
+                val message =
+                    when {
+                        msg != null && code != null && code != 0 -> "code $code: $msg"
+                        msg != null -> msg
+                        else -> "upstream stream error"
+                    }
+                // Classification sees only the structured msg/code
+                // fields and matches them exactly; free text in the
+                // stream can never reclassify the session.
+                BridgeStreamError(code = msg ?: code?.toString(), message = message)
             }
             "ready" -> null
             "", "message", "update_session", "title" -> {
@@ -440,23 +512,56 @@ internal class DeepSeekStreamAccumulator {
  * Pure-HTTP client for one free DeepSeek chat account: create a chat
  * session, fetch and solve the DeepSeekHashV1 proof-of-work challenge,
  * then stream the completion. [session] carries the `userToken` (and
- * WAF cookies when captured); an expired WAF cookie surfaces as
- * [BridgeFailureKind.HUMAN_CHALLENGE] so the owner can refresh the
- * sign-in in a WebView. One fresh server-side chat per [send]; the
- * room packet is the whole context, exactly like a web member.
+ * WAF cookies when captured), tagged for the member this bridge is
+ * bound to ([expectedMemberId]); an expired WAF cookie surfaces as
+ * [BridgeFailureKind.HUMAN_CHALLENGE] only when a WAF header or
+ * structured provider code confirms it, otherwise UNKNOWN. One fresh
+ * server-side chat per [send]; the room packet is the whole context,
+ * exactly like a web member. [baseUrl] must be the pinned provider
+ * origin (see [validatedBridgeBaseUrl]); the internal constructor is
+ * the loopback-only test seam.
  */
 class DeepSeekBridge(
-    private val httpClient: OkHttpClient = defaultBridgeHttpClient(),
+    private val expectedMemberId: String,
+    httpClient: OkHttpClient = defaultBridgeHttpClient(),
     private val baseUrl: String = DEFAULT_BASE_URL,
     private val thinkingEnabled: Boolean = false,
     private val searchEnabled: Boolean = false,
+    private val overallTimeoutMillis: Long = BRIDGE_OVERALL_TIMEOUT_MILLIS,
 ) : ChatBridge {
-    private val root = baseUrl.trimEnd('/')
+    private val client = bridgeHttpClient(httpClient)
+    private var allowLoopbackHttpForTests = false
 
+    init {
+        require(expectedMemberId.isNotBlank()) { "expectedMemberId must not be blank" }
+    }
+
+    internal constructor(
+        expectedMemberId: String,
+        httpClient: OkHttpClient = defaultBridgeHttpClient(),
+        testBaseUrl: HttpUrl,
+        overallTimeoutMillis: Long = BRIDGE_OVERALL_TIMEOUT_MILLIS,
+    ) : this(
+        expectedMemberId,
+        httpClient,
+        testBaseUrl.toString(),
+        overallTimeoutMillis = overallTimeoutMillis,
+    ) {
+        allowLoopbackHttpForTests = true
+    }
+
+    @Suppress("ReturnCount") // Guard clauses: each refusal has its own reason.
     override suspend fun send(
         session: BridgeSession,
         prompt: String,
     ): BridgeResult {
+        bridgeSessionProblem(session, BridgeProvider.DEEPSEEK, expectedMemberId)?.let { return it }
+        val root =
+            validatedBridgeBaseUrl(baseUrl, BridgeProvider.DEEPSEEK, allowLoopbackHttpForTests)
+                ?: return BridgeResult.Failure(
+                    BridgeFailureKind.UNKNOWN,
+                    "DeepSeek bridge base URL is not the pinned https provider origin; nothing was sent",
+                )
         val token = session.token?.trim().orEmpty()
         if (token.isEmpty()) {
             return BridgeResult.Failure(
@@ -464,38 +569,71 @@ class DeepSeekBridge(
                 "no DeepSeek session token is saved for this member; sign in again in the member setup",
             )
         }
-        val safePrompt =
-            SecretRedaction.redact(
-                prompt,
-                knownSecrets = listOfNotNull(session.token, session.cookies),
+        if (prompt.length > MAX_BRIDGE_PROMPT_CHARS) {
+            return BridgeResult.Failure(
+                BridgeFailureKind.UNKNOWN,
+                "prompt exceeds $MAX_BRIDGE_PROMPT_CHARS characters; nothing was sent",
+            )
+        }
+        val safePrompt = scrubBridgeMessage(prompt, session)
+        val execution =
+            BridgeExecution(
+                context = currentCoroutineContext(),
+                deadlineMillis =
+                    System.currentTimeMillis() +
+                        overallTimeoutMillis.coerceIn(1, BRIDGE_OVERALL_TIMEOUT_MILLIS),
+                callTimeoutMillis = client.callTimeoutMillis.toLong(),
             )
         return try {
-            withContext(Dispatchers.IO) { sendBlocking(session, token, safePrompt) }
+            withContext(Dispatchers.IO) { sendBlocking(execution, root, session, token, safePrompt) }
         } catch (error: CancellationException) {
             throw error
+        } catch (error: BridgeLimitExceeded) {
+            bridgeExceptionFailure(
+                PROVIDER,
+                BridgeFailureKind.UNKNOWN,
+                "stopped: ${scrubbedBridgeSnippet(error.message.orEmpty(), session)}",
+                session,
+            )
         } catch (error: IOException) {
-            bridgeNetworkFailure(PROVIDER, error, session)
+            bridgeExceptionFailure(
+                PROVIDER,
+                BridgeFailureKind.NETWORK,
+                "request could not be completed: " +
+                    scrubbedBridgeSnippet(error.message ?: error.javaClass.simpleName, session),
+                session,
+            )
         } catch (error: IllegalArgumentException) {
-            bridgeInvalidInputFailure(PROVIDER, error, session)
+            bridgeExceptionFailure(
+                PROVIDER,
+                BridgeFailureKind.UNKNOWN,
+                "received invalid input or configuration: " +
+                    scrubbedBridgeSnippet(error.message ?: error.javaClass.simpleName, session),
+                session,
+            )
         }
     }
 
     private suspend fun sendBlocking(
+        execution: BridgeExecution,
+        root: HttpUrl,
         session: BridgeSession,
         token: String,
         prompt: String,
     ): BridgeResult {
         val chatSessionId =
-            when (val created = createChatSession(session, token)) {
+            when (val created = createChatSession(execution, root, session, token)) {
                 is Step.Ok -> created.value
                 is Step.Failed -> return created.failure
             }
         val challenge =
-            when (val fetched = fetchPowChallenge(session, token)) {
+            when (val fetched = fetchPowChallenge(execution, root, session, token)) {
                 is Step.Ok -> fetched.value
                 is Step.Failed -> return fetched.failure
             }
         val context = currentCoroutineContext()
+        val solveDeadline =
+            minOf(execution.deadlineMillis, System.currentTimeMillis() + POW_SOLVE_TIMEOUT_MILLIS)
         val answer =
             withContext(Dispatchers.Default) {
                 DeepSeekPow.solve(
@@ -503,18 +641,32 @@ class DeepSeekBridge(
                     salt = challenge.salt,
                     expireAt = challenge.expireAt,
                     difficulty = challenge.difficulty,
-                    shouldContinue = { context.isActive },
+                    shouldContinue = {
+                        context.isActive && System.currentTimeMillis() < solveDeadline
+                    },
                 )
             }
         context.ensureActive()
         if (answer == null) {
             return BridgeResult.Failure(
                 BridgeFailureKind.UNKNOWN,
-                "DeepSeek proof-of-work challenge could not be solved " +
-                    "(algorithm ${challenge.algorithm}, difficulty ${challenge.difficulty})",
+                scrubBridgeMessage(
+                    "DeepSeek proof-of-work challenge could not be solved within limits " +
+                        "(algorithm ${scrubbedBridgeSnippet(challenge.algorithm, session)}, " +
+                        "difficulty ${challenge.difficulty})",
+                    session,
+                ),
             )
         }
-        return streamCompletion(session, token, chatSessionId, prompt, powResponseHeader(challenge, answer))
+        return streamCompletion(
+            execution,
+            root,
+            session,
+            token,
+            chatSessionId,
+            prompt,
+            powResponseHeader(challenge, answer),
+        )
     }
 
     private sealed interface Step<out T> {
@@ -533,24 +685,26 @@ class DeepSeekBridge(
         val targetPath: String,
     )
 
-    private fun createChatSession(
+    private suspend fun createChatSession(
+        execution: BridgeExecution,
+        root: HttpUrl,
         session: BridgeSession,
         token: String,
     ): Step<String> {
         val body = buildJsonObject { put("agent", "chat") }.toString()
         val data =
-            when (val result = postEnvelope(session, token, "/api/v0/chat_session/create", body)) {
+            when (val result = postEnvelope(execution, root, session, token, "/api/v0/chat_session/create", body)) {
                 is Step.Ok -> result.value
                 is Step.Failed -> return result
             }
         val id =
             data.stringField("id")
                 ?: (data["chat_session"] as? JsonObject)?.stringField("id")
-        return if (id.isNullOrBlank()) {
+        return if (id.isNullOrBlank() || id.length > MAX_ID_CHARS) {
             Step.Failed(
                 BridgeResult.Failure(
                     BridgeFailureKind.UNKNOWN,
-                    "DeepSeek session response did not contain an id",
+                    "DeepSeek session response did not contain a usable id",
                 ),
             )
         } else {
@@ -559,13 +713,15 @@ class DeepSeekBridge(
     }
 
     @Suppress("CyclomaticComplexMethod") // flat-or-nested challenge fields, each validated in place
-    private fun fetchPowChallenge(
+    private suspend fun fetchPowChallenge(
+        execution: BridgeExecution,
+        root: HttpUrl,
         session: BridgeSession,
         token: String,
     ): Step<PowChallenge> {
         val body = buildJsonObject { put("target_path", COMPLETION_PATH) }.toString()
         val data =
-            when (val result = postEnvelope(session, token, "/api/v0/chat/create_pow_challenge", body)) {
+            when (val result = postEnvelope(execution, root, session, token, "/api/v0/chat/create_pow_challenge", body)) {
                 is Step.Ok -> result.value
                 is Step.Failed -> return result
             }
@@ -587,14 +743,29 @@ class DeepSeekBridge(
                 Step.Failed(
                     BridgeResult.Failure(
                         BridgeFailureKind.UNKNOWN,
-                        "DeepSeek asked for unsupported proof-of-work algorithm ${challenge.algorithm}",
+                        scrubBridgeMessage(
+                            "DeepSeek asked for unsupported proof-of-work algorithm " +
+                                scrubbedBridgeSnippet(challenge.algorithm, session),
+                            session,
+                        ),
                     ),
                 )
-            challenge.challenge.isBlank() || challenge.salt.isBlank() || challenge.difficulty <= 0 ->
+            challenge.challenge.isBlank() || challenge.salt.isBlank() ||
+                challenge.salt.length > DeepSeekPow.MAX_SALT_CHARS ||
+                challenge.signature.length > MAX_SIGNATURE_CHARS ||
+                challenge.targetPath != COMPLETION_PATH || challenge.difficulty <= 0 ->
                 Step.Failed(
                     BridgeResult.Failure(
                         BridgeFailureKind.UNKNOWN,
-                        "DeepSeek proof-of-work challenge was incomplete",
+                        "DeepSeek proof-of-work challenge was incomplete or out of bounds",
+                    ),
+                )
+            challenge.difficulty > DeepSeekPow.MAX_DIFFICULTY ->
+                Step.Failed(
+                    BridgeResult.Failure(
+                        BridgeFailureKind.UNKNOWN,
+                        "DeepSeek proof-of-work difficulty ${challenge.difficulty} exceeds " +
+                            "the cap of ${DeepSeekPow.MAX_DIFFICULTY}; refusing to solve it",
                     ),
                 )
             else -> Step.Ok(challenge)
@@ -617,7 +788,9 @@ class DeepSeekBridge(
         return Base64.getEncoder().encodeToString(payload.toByteArray(Charsets.UTF_8))
     }
 
-    private fun streamCompletion(
+    private suspend fun streamCompletion(
+        execution: BridgeExecution,
+        root: HttpUrl,
         session: BridgeSession,
         token: String,
         chatSessionId: String,
@@ -626,12 +799,12 @@ class DeepSeekBridge(
     ): BridgeResult {
         val body = completionBody(chatSessionId, prompt)
         val request =
-            requestBuilder(session, token, COMPLETION_PATH)
+            requestBuilder(session, root, token, COMPLETION_PATH)
                 .header("x-ds-pow-response", powHeader)
                 .header("Accept", "text/event-stream")
                 .post(body.toRequestBody(bridgeJsonMediaType))
                 .build()
-        return httpClient.newCall(request).execute().use { response ->
+        return executeBridgeCall(execution, client.newCall(request)) { response ->
             val wafAction = response.header("x-amzn-waf-action")
             val responseBody = response.body
             when {
@@ -639,7 +812,7 @@ class DeepSeekBridge(
                     bridgeHttpFailure(
                         PROVIDER,
                         response.code,
-                        responseBody?.string().orEmpty(),
+                        readBridgeBodyCapped(responseBody),
                         session,
                         wafAction,
                     )
@@ -652,7 +825,7 @@ class DeepSeekBridge(
                 // A JSON body here is an envelope error (e.g.
                 // CHALLENGE_REQUIRED with HTTP 200), never a stream.
                 response.header("Content-Type")?.contains("application/json") == true -> {
-                    val errorBody = responseBody.string()
+                    val errorBody = readBridgeBodyCapped(responseBody)
                     envelopeFailure(errorBody, response.code, session)
                         ?: bridgeHttpFailure(PROVIDER, response.code, errorBody, session)
                 }
@@ -683,17 +856,24 @@ class DeepSeekBridge(
         session: BridgeSession,
     ): BridgeResult {
         val accumulator = DeepSeekStreamAccumulator()
-        var streamError: String? = null
+        var streamError: BridgeStreamError? = null
         readBridgeSse(responseBody.source()) { event, data ->
             streamError = accumulator.onEvent(event, data)
+            if (accumulator.replyLength > MAX_BRIDGE_REPLY_CHARS) {
+                throw BridgeLimitExceeded("reply exceeded $MAX_BRIDGE_REPLY_CHARS characters")
+            }
             streamError == null && event != "close"
         }
         val text = accumulator.replyText.trim()
         return when {
             streamError != null ->
                 BridgeResult.Failure(
-                    kind = classifyBridgeFailure(httpStatus, streamError!!),
-                    message = scrubBridgeMessage("DeepSeek stream failed: $streamError", session),
+                    kind = classifyBridgeFailure(httpStatus, streamError!!.code),
+                    message =
+                        scrubBridgeMessage(
+                            "DeepSeek stream failed: ${scrubbedBridgeSnippet(streamError!!.message, session)}",
+                            session,
+                        ),
                     httpStatus = httpStatus,
                 )
             text.isEmpty() ->
@@ -702,44 +882,54 @@ class DeepSeekBridge(
                     "DeepSeek returned an empty reply; nothing was imported",
                     httpStatus,
                 )
-            else -> BridgeResult.Reply(ExternalBoundary.sanitizeReply(text))
+            else ->
+                BridgeResult.Reply(
+                    ExternalBoundary.sanitizeReply(scrubBridgeMessage(text, session)),
+                )
         }
     }
 
     /** POSTs JSON and unwraps the `{code,msg,data:{biz_code,biz_data}}` envelope. */
-    private fun postEnvelope(
+    private suspend fun postEnvelope(
+        execution: BridgeExecution,
+        root: HttpUrl,
         session: BridgeSession,
         token: String,
         path: String,
         body: String,
     ): Step<JsonObject> {
         val request =
-            requestBuilder(session, token, path)
+            requestBuilder(session, root, token, path)
                 .post(body.toRequestBody(bridgeJsonMediaType))
                 .build()
-        httpClient.newCall(request).execute().use { response ->
-            val responseBody = response.body?.string().orEmpty()
+        return executeBridgeCall(execution, client.newCall(request)) { response ->
+            val responseBody = readBridgeBodyCapped(response.body)
             val wafAction = response.header("x-amzn-waf-action")
-            if (!response.isSuccessful || wafAction != null) {
-                return Step.Failed(
-                    bridgeHttpFailure(PROVIDER, response.code, responseBody, session, wafAction),
-                )
-            }
-            envelopeFailure(responseBody, response.code, session)?.let { return Step.Failed(it) }
-            val data = unwrapEnvelope(responseBody)
-            return if (data == null) {
-                Step.Failed(
-                    BridgeResult.Failure(
-                        BridgeFailureKind.UNKNOWN,
-                        scrubBridgeMessage(
-                            "DeepSeek returned an unreadable response: ${bridgeSnippet(responseBody)}",
-                            session,
-                        ),
-                        response.code,
-                    ),
-                )
-            } else {
-                Step.Ok(data)
+            when {
+                !response.isSuccessful || wafAction != null ->
+                    Step.Failed(
+                        bridgeHttpFailure(PROVIDER, response.code, responseBody, session, wafAction),
+                    )
+                else -> {
+                    val failure = envelopeFailure(responseBody, response.code, session)
+                    val data = if (failure == null) unwrapEnvelope(responseBody) else null
+                    when {
+                        failure != null -> Step.Failed(failure)
+                        data == null ->
+                            Step.Failed(
+                                BridgeResult.Failure(
+                                    BridgeFailureKind.UNKNOWN,
+                                    scrubBridgeMessage(
+                                        "DeepSeek returned an unreadable response: " +
+                                            scrubbedBridgeSnippet(responseBody, session),
+                                        session,
+                                    ),
+                                    response.code,
+                                ),
+                            )
+                        else -> Step.Ok(data)
+                    }
+                }
             }
         }
     }
@@ -755,8 +945,12 @@ class DeepSeekBridge(
         if (code != 0) {
             val msg = rootObject.stringField("msg")?.takeIf { it.isNotBlank() } ?: body
             return BridgeResult.Failure(
-                kind = classifyBridgeFailure(httpStatus, "$code $msg"),
-                message = scrubBridgeMessage("DeepSeek bridge failed (code $code): ${bridgeSnippet(msg)}", session),
+                kind = classifyBridgeFailure(httpStatus, msg),
+                message =
+                    scrubBridgeMessage(
+                        "DeepSeek bridge failed (code $code): ${scrubbedBridgeSnippet(msg, session)}",
+                        session,
+                    ),
                 httpStatus = httpStatus,
             )
         }
@@ -765,10 +959,11 @@ class DeepSeekBridge(
         if (bizCode != 0) {
             val bizMsg = data?.stringField("biz_msg")?.takeIf { it.isNotBlank() } ?: body
             return BridgeResult.Failure(
-                kind = classifyBridgeFailure(httpStatus, "$bizCode $bizMsg"),
+                kind = classifyBridgeFailure(httpStatus, bizMsg),
                 message =
                     scrubBridgeMessage(
-                        "DeepSeek bridge failed (biz_code $bizCode): ${bridgeSnippet(bizMsg)}",
+                        "DeepSeek bridge failed (biz_code $bizCode): " +
+                            scrubbedBridgeSnippet(bizMsg, session),
                         session,
                     ),
                 httpStatus = httpStatus,
@@ -785,12 +980,15 @@ class DeepSeekBridge(
 
     private fun requestBuilder(
         session: BridgeSession,
+        root: HttpUrl,
         token: String,
         path: String,
     ): Request.Builder {
+        val urlBuilder = root.newBuilder()
+        path.trim('/').split('/').forEach { urlBuilder.addPathSegment(it) }
         val builder =
             Request.Builder()
-                .url(root + path)
+                .url(urlBuilder.build())
                 .header("Authorization", "Bearer $token")
                 .header("Accept", "*/*")
                 .header("x-client-version", CLIENT_VERSION)
@@ -807,5 +1005,8 @@ class DeepSeekBridge(
         private const val PROVIDER = "DeepSeek"
         private const val COMPLETION_PATH = "/api/v0/chat/completion"
         private const val CLIENT_VERSION = "2.8.0"
+        private const val POW_SOLVE_TIMEOUT_MILLIS = 30 * 1000L
+        private const val MAX_ID_CHARS = 128
+        private const val MAX_SIGNATURE_CHARS = 4_096
     }
 }

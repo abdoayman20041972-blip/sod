@@ -94,6 +94,47 @@ class EncryptedPreferencesRecoveryTest {
     }
 
     @Test
+    fun `a dedicated-key opener repairs its own key even after another file opened fine`() {
+        // The vault opens under its own master-key alias with its own
+        // opener: the shared opener having proven the default key usable
+        // must not block discarding the vault's own broken key, and the
+        // vault's repair must never discard the shared key.
+        val sharedDiscards = mutableListOf<String>()
+        val sharedOpener = RecoveringOpener<String> { "in-memory" }
+        assertEquals(
+            "encrypted",
+            sharedOpener.open(
+                name = "settings",
+                create = { "encrypted" },
+                discardStoredPreferences = {},
+                discardMasterKey = { sharedDiscards += "shared-key" },
+            ),
+        )
+
+        val vaultSteps = mutableListOf<String>()
+        val vaultOpener = RecoveringOpener<String> { "in-memory" }
+        var attempts = 0
+        assertEquals(
+            "encrypted",
+            vaultOpener.open(
+                name = "vault",
+                create = {
+                    vaultSteps += "open"
+                    if (attempts++ < 2) throw GeneralSecurityException("vault key unusable")
+                    "encrypted"
+                },
+                discardStoredPreferences = { vaultSteps += "discardPreferences" },
+                discardMasterKey = { vaultSteps += "discardVaultKey" },
+            ),
+        )
+        assertEquals(
+            listOf("open", "discardPreferences", "open", "discardPreferences", "discardVaultKey", "open"),
+            vaultSteps,
+        )
+        assertEquals(emptyList<String>(), sharedDiscards)
+    }
+
+    @Test
     fun `a failing fallback is the caller's problem and is not hidden`() {
         assertThrows(IllegalStateException::class.java) {
             openWithRecovery(

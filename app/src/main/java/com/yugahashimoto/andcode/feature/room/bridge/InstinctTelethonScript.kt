@@ -29,7 +29,13 @@ import java.util.Locale
  * file Telethon creates is full account access: it must live in the member's
  * isolated home with the same protection as a credential, on a dedicated
  * account only (ban risk is real for userbots; the owner accepted it for
- * dedicated accounts, never the main one).
+ * dedicated accounts, never the main one). The script sets `umask 077` and
+ * chmods the session file 600 / its directory 700 after connect and login.
+ * Telethon itself is pinned by version and SHA-256 ([TELETHON_VERSION],
+ * [pinnedRequirements], [installCommand]); the script refuses any other
+ * version. Exception text never leaves the script raw — only the exception
+ * class name and fixed guidance per failure kind — because Telethon
+ * exceptions can carry phone numbers and session paths.
  *
  * Protocol: JSON lines. Commands on stdin, events on stdout, diagnostics on
  * stderr. One request at a time — the script serializes sends itself, and
@@ -45,10 +51,22 @@ import java.util.Locale
  *   <- {"id":"3","type":"needs_password"}                      (only with 2FA)
  *   -> {"id":"4","type":"login_password","password":"..."}
  *   <- {"id":"4","type":"ready","authorized":true}
- *   -> {"id":"5","type":"send","text":"<packet>"}
- *   <- {"id":"5","type":"reply","text":"...","message_count":2}
- *   <- {"id":"5","type":"error","kind":"RATE_LIMITED","message":"...","retry_after_seconds":42}
+ *   -> {"id":"5","type":"verify_peer"}
+ *   <- {"id":"5","type":"peer_identity","peer_id":777,"username":"instinct_telegram_bot","is_bot":true}
+ *   -> {"id":"6","type":"confirm_peer","peer_id":777}
+ *   <- {"id":"6","type":"peer_confirmed","peer_id":777}
+ *   -> {"id":"7","type":"send","text":"<packet>"}
+ *   <- {"id":"7","type":"reply","text":"...","message_count":2}
+ *   <- {"id":"7","type":"error","kind":"RATE_LIMITED","message":"...","retry_after_seconds":42}
  *   -> {"type":"shutdown"}
+ *
+ * Peer identity gate: `send` is refused until `verify_peer` has resolved
+ * the configured username to a bot account with exactly that username and
+ * the owner has confirmed the displayed identity with `confirm_peer`
+ * carrying the same peer id. A mistyped username therefore cannot deliver
+ * the room packet to a stranger. Confirmation is per process; wiring
+ * re-runs verify + confirm (showing the identity) on every start, or
+ * compares against the previously confirmed peer id before confirming.
  *
  * Error kinds reuse [InstinctBridgeFailure] names so the room maps both
  * transports the same way. Login codes/passwords are used once and never
@@ -108,8 +126,78 @@ object InstinctTelethonScript {
     const val ENV_API_HASH = "SOD_TELEGRAM_API_HASH"
     const val ENV_SESSION_PATH = "SOD_TELEGRAM_SESSION_PATH"
 
+    /**
+     * Pinned Telethon release. Verified 2026-12-26 against PyPI: 1.46.0 is
+     * the latest release; the digests below are the PyPI-published SHA-256
+     * of each distribution file. The generated script refuses to run on
+     * any other Telethon version, and [pinnedRequirements] +
+     * [installCommand] install exactly these files with pip hash checking,
+     * so a compromised or drifted PRoot package index cannot silently
+     * substitute the library that holds the account session. Bump version
+     * and digests together from PyPI, never from a local download alone.
+     */
+    const val TELETHON_VERSION = "1.46.0"
+    const val TELETHON_WHEEL_SHA256 = "c56e55e4a1f95fde556fe13459a542fc758e8ba501c0bf76f2fc5d8409fa81cb"
+
     /** Environment variables the launcher must inject from the vault. */
     fun requiredEnv(): List<String> = listOf(ENV_API_ID, ENV_API_HASH, ENV_SESSION_PATH)
+
+    /**
+     * pip requirements content pinning Telethon and its runtime
+     * dependencies by version and SHA-256 (PyPI digests, verified
+     * 2026-12-26). pyaes ships only an sdist, so its install builds from
+     * the hash-verified source; the rest are wheels. Write this into the
+     * member's home and install with [installCommand].
+     */
+    fun pinnedRequirements(): String =
+        """
+        telethon==$TELETHON_VERSION --hash=sha256:$TELETHON_WHEEL_SHA256
+        pyaes==1.6.1 --hash=sha256:02c1b1405c38d3c370b085fb952dd8bea3fadcee6411ad99f312cc129c536d8f
+        rsa==4.9.1 --hash=sha256:68635866661c6836b8d39430f97a996acbd61bfa49406748ea243539fe239762
+        pyasn1==0.6.5 --hash=sha256:4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587
+        """.trimIndent().plus("\n")
+
+    /**
+     * Argv to install the pinned Telethon into PRoot from a requirements
+     * file written by [pinnedRequirements]. `--require-hashes` makes pip
+     * refuse any file whose digest differs; `--no-deps` keeps pip from
+     * resolving anything beyond the pinned list.
+     */
+    fun installCommand(
+        requirementsGuestPath: String,
+        pythonExecutable: String = "python3",
+    ): List<String> {
+        requirePlainGuestPath(requirementsGuestPath, "requirementsGuestPath")
+        requirePlainExecutable(pythonExecutable)
+        return listOf(
+            pythonExecutable,
+            "-m",
+            "pip",
+            "install",
+            "--require-hashes",
+            "--no-deps",
+            "-r",
+            requirementsGuestPath,
+        )
+    }
+
+    private fun requirePlainGuestPath(
+        path: String,
+        name: String,
+    ) {
+        require(path.startsWith("/") && path.none { it.isWhitespace() || it in ";|&\$`\"'\\<>(){}[]!#*?~" }) {
+            "$name must be a plain absolute guest path"
+        }
+    }
+
+    private fun requirePlainExecutable(pythonExecutable: String) {
+        require(
+            pythonExecutable.isNotBlank() &&
+                pythonExecutable.none { it.isWhitespace() || it in ";|&\$`\"'\\<>(){}[]!#*?~" },
+        ) {
+            "pythonExecutable must be a plain executable name or path"
+        }
+    }
 
     /**
      * The `send` command line for [packet] (JSON, no trailing newline).
@@ -143,12 +231,8 @@ object InstinctTelethonScript {
         scriptGuestPath: String,
         pythonExecutable: String = "python3",
     ): List<String> {
-        require(scriptGuestPath.startsWith("/") && scriptGuestPath.none { it.isWhitespace() || it in ";|&\$`\"'\\<>(){}[]!#*?~" }) {
-            "scriptGuestPath must be a plain absolute guest path"
-        }
-        require(pythonExecutable.isNotBlank() && pythonExecutable.none { it.isWhitespace() || it in ";|&\$`\"'\\<>(){}[]!#*?~" }) {
-            "pythonExecutable must be a plain executable name or path"
-        }
+        requirePlainGuestPath(scriptGuestPath, "scriptGuestPath")
+        requirePlainExecutable(pythonExecutable)
         return listOf(pythonExecutable, scriptGuestPath)
     }
 
@@ -165,6 +249,7 @@ object InstinctTelethonScript {
             .replace("__ENV_API_ID__", ENV_API_ID)
             .replace("__ENV_API_HASH__", ENV_API_HASH)
             .replace("__ENV_SESSION_PATH__", ENV_SESSION_PATH)
+            .replace("__TELETHON_VERSION__", TELETHON_VERSION)
 
     private fun seconds(ms: Long): String = String.format(Locale.US, "%.3f", ms / 1_000.0)
 
@@ -189,6 +274,7 @@ object InstinctTelethonScript {
         import time
 
         PEER_USERNAME = "__PEER_USERNAME__"
+        TELETHON_PINNED_VERSION = "__TELETHON_VERSION__"
         QUIET_SECONDS = __QUIET_SECONDS__
         SPACING_SECONDS = __SPACING_SECONDS__
         FLOOD_CAP_SECONDS = __FLOOD_CAP_SECONDS__
@@ -249,11 +335,32 @@ object InstinctTelethonScript {
             return 0 < len(trimmed) <= 500 and any(p in trimmed.lower() for p in CHALLENGE_PHRASES)
 
 
+        def safe_error_message(kind, exc):
+            # Never echo the raw exception text: Telethon exceptions can carry phone
+            # numbers, session paths, or account detail. Class name plus a
+            # fixed guidance per kind is all that leaves the script.
+            guidance = {
+                "RATE_LIMITED": "Telegram flood-wait; retry after the stated delay.",
+                "SESSION_EXPIRED": "Telegram session is no longer valid; log in again on the dedicated account.",
+                "BLOCKED": "Telegram refused the conversation (blocked or write-forbidden).",
+                "NETWORK": "Telegram connection failed; check the network and retry.",
+                "HUMAN_CHALLENGE": "Telegram is asking for human verification on the dedicated account.",
+            }.get(kind, "Telegram relay failed.")
+            return guidance + " (" + type(exc).__name__ + ")"
+
+
+        class PeerIdentityError(Exception):
+            pass
+
+
         class Relay:
-            def __init__(self, client, tg_errors):
+            def __init__(self, client, tg_errors, session_path=""):
                 self.client = client
                 self.errors = tg_errors
+                self.session_path = session_path
                 self.peer = None
+                self.verified_peer = None
+                self.confirmed_peer_id = None
                 self.phone = None
                 self.phone_code_hash = None
                 self.last_send_at = 0.0
@@ -276,10 +383,59 @@ object InstinctTelethonScript {
             async def authorized(self):
                 return await self.client.is_user_authorized()
 
+            def tighten_session_permissions(self):
+                # Session file is full account access: owner-only file and
+                # directory, whatever umask the launcher inherited.
+                if not self.session_path:
+                    return
+                for candidate in (self.session_path, self.session_path + ".session"):
+                    try:
+                        if os.path.exists(candidate):
+                            os.chmod(candidate, 0o600)
+                    except OSError:
+                        pass
+                parent = os.path.dirname(os.path.abspath(self.session_path))
+                try:
+                    os.chmod(parent, 0o700)
+                except OSError:
+                    pass
+
             async def resolve_peer(self):
                 if self.peer is None:
-                    self.peer = await self.client.get_entity(PEER_USERNAME)
+                    entity = await self.client.get_entity(PEER_USERNAME)
+                    self.peer = self.check_peer_identity(entity)
                 return self.peer
+
+            def check_peer_identity(self, entity):
+                username = (getattr(entity, "username", None) or "")
+                is_bot = getattr(entity, "bot", None) is True
+                peer_id = getattr(entity, "id", None)
+                if not is_bot or not isinstance(peer_id, int):
+                    raise PeerIdentityError("resolved peer is not a bot account")
+                if username.lower() != PEER_USERNAME.lower():
+                    raise PeerIdentityError("resolved peer username does not match the configured Instinct bot")
+                return entity
+
+            async def handle_verify_peer(self, request_id, command):
+                if not await self.authorized():
+                    error(request_id, "SESSION_EXPIRED",
+                          "Telegram session is not authorized; log in on the dedicated account first.")
+                    return
+                peer = await self.resolve_peer()
+                self.verified_peer = peer
+                emit({"id": request_id, "type": "peer_identity", "peer_id": peer.id,
+                      "username": peer.username,
+                      "first_name": getattr(peer, "first_name", None),
+                      "is_bot": True})
+
+            async def handle_confirm_peer(self, request_id, command):
+                peer_id = command.get("peer_id")
+                if self.verified_peer is None or peer_id != self.verified_peer.id:
+                    error(request_id, "UNKNOWN",
+                          "confirm_peer needs verify_peer first and the exact peer_id it displayed.")
+                    return
+                self.confirmed_peer_id = peer_id
+                emit({"id": request_id, "type": "peer_confirmed", "peer_id": peer_id})
 
             async def handle_login_start(self, request_id, command):
                 phone = str(command.get("phone") or "").strip()
@@ -305,6 +461,7 @@ object InstinctTelethonScript {
                     raise
                 self.phone = None
                 self.phone_code_hash = None
+                self.tighten_session_permissions()
                 emit({"id": request_id, "type": "ready", "authorized": True})
 
             async def handle_login_password(self, request_id, command):
@@ -315,6 +472,7 @@ object InstinctTelethonScript {
                 await self.client.sign_in(password=password)
                 self.phone = None
                 self.phone_code_hash = None
+                self.tighten_session_permissions()
                 emit({"id": request_id, "type": "ready", "authorized": True})
 
             async def send_chunk(self, peer, chunk):
@@ -347,21 +505,39 @@ object InstinctTelethonScript {
                     error(request_id, "SESSION_EXPIRED",
                           "Telegram session is not authorized; log in on the dedicated account first.")
                     return
+                if self.confirmed_peer_id is None:
+                    error(request_id, "UNKNOWN",
+                          "Peer identity not confirmed: run verify_peer, show the identity "
+                          "to the owner, then confirm_peer before sending. Nothing was sent.")
+                    return
                 from telethon import events
                 peer = await self.resolve_peer()
+                if peer.id != self.confirmed_peer_id:
+                    error(request_id, "BLOCKED",
+                          "Resolved peer no longer matches the confirmed identity. Nothing was sent.")
+                    return
                 queue = asyncio.Queue()
 
                 async def on_message(event):
                     message = event.message
+                    # Sender/connection check: only the confirmed peer bot,
+                    # in its own chat, counts as a reply. Anything else
+                    # (owner hand-typed, another bot, another chat) is
+                    # ignored even if the handler filter let it through.
                     if message.out or not (message.text or "").strip():
+                        return
+                    if getattr(event, "sender_id", None) != peer.id:
+                        return
+                    if getattr(event, "chat_id", None) != peer.id:
                         return
                     await queue.put((message.id, message.text.strip()))
 
                 self.client.add_event_handler(on_message, events.NewMessage(chats=peer))
                 self.client.add_event_handler(on_message, events.MessageEdited(chats=peer))
+                chunks = chunk_text(text)
+                sent_ids = set()
                 try:
-                    sent_ids = set()
-                    for chunk in chunk_text(text):
+                    for chunk in chunks:
                         sent_ids.add(await self.send_chunk(peer, chunk))
                     texts = {}
                     deadline = time.monotonic() + REPLY_TIMEOUT_SECONDS
@@ -403,6 +579,19 @@ object InstinctTelethonScript {
                         return
                     emit({"id": request_id, "type": "reply", "text": reply,
                           "message_count": len(texts)})
+                except Exception as exc:
+                    # Partial-send disclosure: delivered chunks stay
+                    # delivered; the owner must know before retrying.
+                    kind = self.classify(exc)
+                    message = safe_error_message(kind, exc)
+                    if sent_ids:
+                        message += (" Partial send: " + str(len(sent_ids)) + " of " +
+                                    str(len(chunks)) + " packet chunks were already delivered "
+                                    "to the Instinct chat; check it before retrying so the "
+                                    "prompt is not duplicated.")
+                    retry_after = getattr(exc, "seconds", None)
+                    error(request_id, kind, message,
+                          retry_after=retry_after if isinstance(retry_after, int) else None)
                 finally:
                     self.client.remove_event_handler(on_message)
 
@@ -420,18 +609,30 @@ object InstinctTelethonScript {
                             await self.handle_login_code(request_id, command)
                         elif kind == "login_password":
                             await self.handle_login_password(request_id, command)
+                        elif kind == "verify_peer":
+                            await self.handle_verify_peer(request_id, command)
+                        elif kind == "confirm_peer":
+                            await self.handle_confirm_peer(request_id, command)
                         elif kind == "send":
                             await self.handle_send(request_id, command)
                         else:
                             error(request_id, "UNKNOWN", "Unknown command type: " + str(kind))
+                    except PeerIdentityError:
+                        error(request_id, "BLOCKED",
+                              "The configured username does not resolve to the expected "
+                              "Instinct bot account. Check the peer username on this member. "
+                              "Nothing was sent.")
                     except Exception as exc:
                         retry_after = getattr(exc, "seconds", None)
-                        error(request_id, self.classify(exc),
-                              type(exc).__name__ + ": " + str(exc)[:300],
+                        kind = self.classify(exc)
+                        error(request_id, kind, safe_error_message(kind, exc),
                               retry_after=retry_after if isinstance(retry_after, int) else None)
 
 
         async def main():
+            # Owner-only by default for the session file and anything else
+            # the relay creates inside the member home.
+            os.umask(0o077)
             api_id = os.environ.get("__ENV_API_ID__", "").strip()
             api_hash = os.environ.get("__ENV_API_HASH__", "").strip()
             session_path = os.environ.get("__ENV_SESSION_PATH__", "").strip()
@@ -440,15 +641,23 @@ object InstinctTelethonScript {
                       "Missing Telegram API credentials/session path in the environment.")
                 return 2
             try:
+                import telethon
                 from telethon import TelegramClient
                 from telethon import errors as tg_errors
             except ImportError:
                 error(None, "UNKNOWN",
-                      "Telethon is not installed inside PRoot (pip install telethon).")
+                      "Telethon is not installed inside PRoot; install the pinned "
+                      "requirements from Sōd (hash-checked), not an unpinned pip install.")
+                return 2
+            if getattr(telethon, "__version__", None) != TELETHON_PINNED_VERSION:
+                error(None, "UNKNOWN",
+                      "Telethon version mismatch: Sōd pins " + TELETHON_PINNED_VERSION +
+                      "; reinstall the pinned hash-checked requirements. Nothing was sent.")
                 return 2
             client = TelegramClient(session_path, int(api_id), api_hash)
             await client.connect()
-            relay = Relay(client, tg_errors)
+            relay = Relay(client, tg_errors, session_path=session_path)
+            relay.tighten_session_permissions()
             emit({"id": None, "type": "ready", "authorized": await relay.authorized()})
             loop = asyncio.get_running_loop()
             queue = asyncio.Queue()

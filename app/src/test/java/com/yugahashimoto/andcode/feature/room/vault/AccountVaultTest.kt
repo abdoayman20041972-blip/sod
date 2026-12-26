@@ -38,22 +38,140 @@ class AccountVaultTest {
     }
 
     @Test
+    fun noAutoRetryAfter401Or403ClassFailure() {
+        // SESSION_EXPIRED is the 401/403 class: the request itself is
+        // never resent automatically; only silent renewal may run, and
+        // the member works again after a verifying round-trip.
+        assertFalse(mayAutoRetry(FailureClass.SESSION_EXPIRED))
+        assertFalse(mayAutoRetry(FailureClass.UNKNOWN))
+    }
+
+    @Test
     fun readinessRequiresRecentRealRoundTrip() {
         val now = 100_000_000L
-        assertFalse(ReadinessGate.isReady(null, now))
-        assertFalse(ReadinessGate.isReady(meta(verifiedAt = null), now))
-        assertTrue(ReadinessGate.isReady(meta(verifiedAt = now - 1_000L), now))
+        assertFalse(ReadinessGate.isReady(null, now, hasSecret = true))
+        assertFalse(ReadinessGate.isReady(meta(verifiedAt = null), now, hasSecret = true))
+        assertTrue(ReadinessGate.isReady(meta(verifiedAt = now - 1_000L), now, hasSecret = true))
         assertFalse(
             ReadinessGate.isReady(
                 meta(verifiedAt = now - ReadinessGate.DEFAULT_MAX_AGE_MILLIS - 1L),
                 now,
+                hasSecret = true,
             ),
         )
-        assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(null, now))
-        assertEquals(MemberHealthState.READY, ReadinessGate.idleState(meta(verifiedAt = now), now))
+        assertEquals(
+            MemberHealthState.READY,
+            ReadinessGate.idleState(meta(verifiedAt = now), now, hasSecret = true),
+        )
         assertEquals(
             MemberHealthState.PAUSED,
-            ReadinessGate.idleState(meta(verifiedAt = now), now, enabled = false),
+            ReadinessGate.idleState(meta(verifiedAt = now), now, enabled = false, hasSecret = true),
+        )
+    }
+
+    @Test
+    fun readinessRequiresStoredSecret() {
+        val now = 100_000_000L
+        // Verified on paper but nothing stored behind it: never ready.
+        assertFalse(ReadinessGate.isReady(meta(verifiedAt = now), now, hasSecret = false))
+        assertEquals(
+            MemberHealthState.PREPARING,
+            ReadinessGate.idleState(meta(verifiedAt = now), now, hasSecret = false),
+        )
+    }
+
+    @Test
+    fun expiredCredentialIsSignedOutNotReady() {
+        val now = 100_000_000L
+        val expired = meta(verifiedAt = now - 1_000L).copy(expiresAtMillis = now - 1L)
+        assertFalse(ReadinessGate.isReady(expired, now, hasSecret = true))
+        assertEquals(
+            MemberHealthState.SIGNED_OUT,
+            ReadinessGate.idleState(expired, now, hasSecret = true),
+        )
+        val stillValid = meta(verifiedAt = now - 1_000L).copy(expiresAtMillis = now + 60_000L)
+        assertTrue(ReadinessGate.isReady(stillValid, now, hasSecret = true))
+    }
+
+    @Test
+    fun preVaultMemberKeepsItsStateInsteadOfPreparingForever() {
+        val now = 100_000_000L
+        // No vault entry: a member from before the vault stays usable.
+        assertEquals(MemberHealthState.READY, ReadinessGate.idleState(null, now))
+        assertEquals(MemberHealthState.PAUSED, ReadinessGate.idleState(null, now, enabled = false))
+        // Once enrolled (metadata exists) the strict gate applies.
+        assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(meta(), now, hasSecret = false))
+        assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(meta(), now, hasSecret = true))
+    }
+
+    @Test
+    fun needsYouExpiresAfterTtl() {
+        val item =
+            NeedsYouItem(
+                memberId = "m1",
+                memberName = "Member",
+                failure = FailureClass.RATE_LIMITED,
+                whatHappened = "limited",
+                afterYouFinish = "queued send",
+                createdAtMillis = 1_000_000L,
+            )
+        assertFalse(isNeedsYouExpired(item, 1_000_000L + NEEDS_YOU_TTL_MILLIS))
+        assertTrue(isNeedsYouExpired(item, 1_000_001L + NEEDS_YOU_TTL_MILLIS))
+        assertTrue(isNeedsYouExpired(item, 999_999L))
+    }
+
+    @Test
+    fun finishYourselfOnlyWhenOwnerCanFinish() {
+        assertTrue(needsYouActionable(FailureClass.SESSION_EXPIRED))
+        assertTrue(needsYouActionable(FailureClass.HUMAN_CHALLENGE))
+        assertFalse(needsYouActionable(FailureClass.RATE_LIMITED))
+        assertFalse(needsYouActionable(FailureClass.BLOCKED))
+        assertFalse(needsYouActionable(FailureClass.NETWORK))
+        assertFalse(needsYouActionable(FailureClass.UNKNOWN))
+    }
+
+    @Test
+    fun workingIsMatchedByMemberIdNotSlug() {
+        // Same slug in two rooms, different members: only the working
+        // member id counts, and only in its room when one is named.
+        val working = listOf("room-a" to "member-1")
+        assertTrue(isMemberWorking(working, "member-1", "room-a"))
+        assertTrue(isMemberWorking(working, "member-1"))
+        assertFalse(isMemberWorking(working, "member-2", "room-a"))
+        assertFalse(isMemberWorking(working, "member-1", "room-b"))
+    }
+
+    @Test
+    fun disabledMemberIsPausedWhateverStaleItemItCarries() {
+        val now = 100_000_000L
+        assertEquals(
+            MemberHealthState.PAUSED,
+            resolveMemberHealth(
+                enabled = false,
+                needsYouFailure = FailureClass.HUMAN_CHALLENGE,
+                working = true,
+                meta = meta(verifiedAt = now),
+                hasSecret = true,
+                vaultUnreadable = false,
+                nowMillis = now,
+            ),
+        )
+    }
+
+    @Test
+    fun corruptOrDegradedVaultIsNotRespondingNeverReady() {
+        val now = 100_000_000L
+        assertEquals(
+            MemberHealthState.NOT_RESPONDING,
+            resolveMemberHealth(
+                enabled = true,
+                needsYouFailure = null,
+                working = false,
+                meta = null,
+                hasSecret = false,
+                vaultUnreadable = true,
+                nowMillis = now,
+            ),
         )
     }
 

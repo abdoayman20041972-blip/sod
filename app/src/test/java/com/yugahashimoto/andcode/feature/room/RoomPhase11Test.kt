@@ -45,7 +45,8 @@ class RoomPhase11Test {
     fun `preset host allowlist rejects lookalikes and other schemes`() {
         val glm = WebPresets.GLM
         assertTrue(glm.allowsUrl("https://chat.z.ai/c/123"))
-        assertTrue(glm.allowsUrl("https://z.ai/login"))
+        // Exact chat host only: the parent domain is not a chat page.
+        assertFalse(glm.allowsUrl("https://z.ai/login"))
         assertFalse(glm.allowsUrl("https://chat.z.ai.evil.example/"))
         assertFalse(glm.allowsUrl("https://evilz.ai/"))
         assertFalse(glm.allowsUrl("https://accounts.google.com/"))
@@ -103,7 +104,9 @@ class RoomPhase11Test {
         )
         assertEquals(
             WebBridgeOutcome.Sent,
-            RoomWebBridge.parseOutcome("\"{\\\"status\\\":\\\"sent\\\"}\""),
+            RoomWebBridge.parseOutcome(
+                "\"{\\\"status\\\":\\\"sent\\\",\\\"confirmed\\\":\\\"composer-cleared\\\"}\"",
+            ),
         )
         assertEquals(
             WebBridgeOutcome.NeedsLogin,

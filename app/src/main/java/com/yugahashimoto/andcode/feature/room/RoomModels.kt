@@ -153,6 +153,15 @@ data class RoomRunOutcome(
  * Separately, [GLM_API_TOOL] is the one API-key exception: GLM's official
  * free key, entered by the owner and kept encrypted, never the foundation
  * for any other member. See RoomWebMember.kt for the full limits.
+ *
+ * PR28 vault exception, dedicated accounts only: bridge members
+ * (DeepSeek/Qwen token+cookies, mused session cookie, Instinct Telegram
+ * session) keep their session material in the encrypted account vault
+ * outside PRoot, bound to one member and provider, wiped when the member,
+ * its account, or its room is deleted. Manual and web members above still
+ * hold no token or cookie outside their own surface. See
+ * docs/UNIFIED_MEMBERS.md for the limits, including that PRoot isolation
+ * is organizational, not a security boundary.
  */
 object RoomTools {
     const val MANUAL_PREFIX = "manual:"
@@ -261,6 +270,8 @@ object RoomTools {
 /** Live task card for a room run: who holds the task now and how it was handed over. */
 data class RoomTaskCard(
     val roomId: String,
+    /** The working member's id; health matching uses this, never the slug. */
+    val memberId: String = "",
     val memberSlug: String,
     val memberName: String,
     val toolId: String,

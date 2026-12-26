@@ -30,6 +30,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -73,7 +74,25 @@ import kotlin.coroutines.resumeWithException
  *
  * One consumer rule: getUpdates must be the only update channel for this bot
  * token (no webhook, no second poller), or Telegram answers 409 Conflict.
- * The token should belong to a bot created only for Sōd.
+ * The token should belong to a bot created only for Sōd. The same rule is
+ * enforced between members by [InstinctTokenRegistry]: two members sharing
+ * one bot token (or one business connection) would race on getUpdates and
+ * swallow each other's replies, so the second claim is refused explicitly
+ * before anything is sent.
+ *
+ * Peer identity gate: a non-zero chat id is never enough to send the room
+ * packet. Before the first send, the bridge resolves the peer with getChat
+ * and requires a private chat whose id matches [InstinctSecretaryConfig.peerChatId]
+ * and whose username matches the expected Instinct bot username (Bot API
+ * Chat objects carry no `is_bot`; the username match plus Telegram's
+ * bot-username suffix rule is the identity check, and replies additionally
+ * require `from.is_bot` with `from.id == peerChatId` in the collector).
+ * The resolved identity is surfaced for the owner to confirm
+ * ([InstinctSecretaryBridge.verifyPeerIdentity] /
+ * [InstinctBridgeResult.Failure.peerIdentity] with
+ * `needsPeerConfirmation`); no packet is sent until the owner confirms
+ * that identity or a previously confirmed identity is supplied at
+ * construction and still matches getChat.
  */
 
 /** Why an Instinct bridge exchange failed, in room-actionable terms. */
@@ -97,6 +116,23 @@ enum class InstinctBridgeFailure {
     UNKNOWN,
 }
 
+/**
+ * The resolved Telegram peer identity, as shown to the owner for
+ * confirmation before the first send. [username] is without `@`.
+ */
+data class InstinctPeerIdentity(
+    val chatId: Long,
+    val username: String,
+    val firstName: String?,
+    val chatType: String,
+) {
+    /** Owner-facing one-liner, e.g. `@instinct_telegram_bot (Instinct, chat 777)`. */
+    fun display(): String {
+        val name = firstName?.takeIf { it.isNotBlank() }
+        return if (name == null) "@$username (chat $chatId)" else "@$username ($name, chat $chatId)"
+    }
+}
+
 /** One bridge exchange: Instinct's actual reply text, or an honest failure. */
 sealed interface InstinctBridgeResult {
     data class Reply(val text: String, val messageCount: Int) : InstinctBridgeResult
@@ -107,6 +143,14 @@ sealed interface InstinctBridgeResult {
         /** True when only a manual message from the dedicated account can reopen the window. */
         val needsManualWake: Boolean = false,
         val retryAfterSeconds: Long? = null,
+        /** Resolved peer identity awaiting owner confirmation; nothing was sent. */
+        val peerIdentity: InstinctPeerIdentity? = null,
+        /** True when the owner must confirm [peerIdentity] before any send. */
+        val needsPeerConfirmation: Boolean = false,
+        /** Chunks already delivered when a multi-chunk send failed partway. */
+        val sentChunks: Int? = null,
+        /** Total chunks the packet was split into, when [sentChunks] is set. */
+        val totalChunks: Int? = null,
     ) : InstinctBridgeResult
 }
 
@@ -121,7 +165,16 @@ class InstinctSecretaryConfig(
     val botToken: String,
     val businessConnectionId: String,
     val peerChatId: Long,
+    /**
+     * Expected username of the Instinct bot peer, without `@`. getChat must
+     * resolve [peerChatId] to exactly this username before any send, so a
+     * mistyped chat id cannot deliver the room packet to a stranger.
+     */
+    val peerUsername: String = DEFAULT_PEER_USERNAME,
 ) {
+    /** Expected peer username normalized for comparison (no `@`, lowercase). */
+    val expectedPeerUsername: String get() = peerUsername.trim().removePrefix("@").lowercase()
+
     /** Why this setup cannot run yet, or null when it can. Guidance, never the token. */
     fun setupError(): String? =
         when {
@@ -133,14 +186,85 @@ class InstinctSecretaryConfig(
                     "settings and save the business connection id on this member. Nothing was sent."
             peerChatId == 0L ->
                 "Set the Instinct bot chat id for the dedicated account on this member. Nothing was sent."
+            !USERNAME_REGEX.matches(expectedPeerUsername) ->
+                "Set the Instinct bot username (e.g. @$DEFAULT_PEER_USERNAME) on this member " +
+                    "so the peer identity can be verified before sending. Nothing was sent."
             else -> null
         }
 
     override fun toString(): String =
-        "InstinctSecretaryConfig(botToken=redacted, businessConnectionId=$businessConnectionId, peerChatId=$peerChatId)"
+        "InstinctSecretaryConfig(botToken=redacted, businessConnectionId=$businessConnectionId, " +
+            "peerChatId=$peerChatId, peerUsername=$expectedPeerUsername)"
 
-    private companion object {
-        val TOKEN_REGEX = Regex("\\d{5,}:[A-Za-z0-9_-]{20,}")
+    companion object {
+        const val DEFAULT_PEER_USERNAME = "instinct_telegram_bot"
+        private val TOKEN_REGEX = Regex("\\d{5,}:[A-Za-z0-9_-]{20,}")
+        private val USERNAME_REGEX = Regex("[a-z0-9_]{5,64}")
+    }
+}
+
+/**
+ * Process-wide claim registry preventing two members from sharing one
+ * Secretary bot token or business connection. Two pollers on one token
+ * race on getUpdates (409 Conflict, swallowed replies, offset loss), so
+ * the second member's claim is refused with an explicit warning before
+ * anything is sent. Only SHA-256 fingerprints of tokens are kept, never
+ * the tokens themselves. Wiring passes the member id to the bridge and
+ * calls [release] when the member is deleted or its setup changes.
+ */
+class InstinctTokenRegistry {
+    private val tokenOwners = mutableMapOf<String, String>()
+    private val connectionOwners = mutableMapOf<String, String>()
+
+    /**
+     * Claim [botToken] + [businessConnectionId] for [memberId]. Returns a
+     * warning naming the conflicting member when another member already
+     * holds either, or null when the claim is this member's (idempotent
+     * re-claim by the same member always succeeds).
+     */
+    @Synchronized
+    fun claim(
+        memberId: String,
+        botToken: String,
+        businessConnectionId: String,
+    ): String? {
+        val fingerprint = fingerprint(botToken)
+        val tokenOwner = tokenOwners[fingerprint]
+        if (tokenOwner != null && tokenOwner != memberId) {
+            return "This Telegram bot token is already used by another Instinct member " +
+                "($tokenOwner). Two members cannot share one Secretary bot token: they would " +
+                "race on updates and swallow each other's replies. Give each member its own " +
+                "Sōd Secretary bot. Nothing was sent."
+        }
+        val connectionOwner = connectionOwners[businessConnectionId]
+        if (connectionOwner != null && connectionOwner != memberId) {
+            return "This Telegram business connection is already used by another Instinct " +
+                "member ($connectionOwner). Each dedicated account needs its own connection. " +
+                "Nothing was sent."
+        }
+        // Re-claiming with a rotated token/connection drops the old claims.
+        tokenOwners.entries.removeIf { it.value == memberId && it.key != fingerprint }
+        connectionOwners.entries.removeIf { it.value == memberId && it.key != businessConnectionId }
+        tokenOwners[fingerprint] = memberId
+        connectionOwners[businessConnectionId] = memberId
+        return null
+    }
+
+    /** Drop every claim held by [memberId] (member deleted / setup changed). */
+    @Synchronized
+    fun release(memberId: String) {
+        tokenOwners.entries.removeIf { it.value == memberId }
+        connectionOwners.entries.removeIf { it.value == memberId }
+    }
+
+    private fun fingerprint(botToken: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(botToken.trim().toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
+
+    companion object {
+        /** Shared registry for the app process; tests use fresh instances. */
+        val shared = InstinctTokenRegistry()
     }
 }
 
@@ -213,14 +337,23 @@ class InstinctReplyCollector(
     private fun isThisTurn(event: BusinessMessageEvent): Boolean =
         event.messageId in textsById || event.messageId > (sentIds.maxOrNull() ?: 0L)
 
-    private fun isPeerMessage(event: BusinessMessageEvent): Boolean {
-        val isOwnChat = event.chatId == peerChatId && isOwnConnection(event)
-        return isOwnChat && event.senderBusinessBotId == null && event.messageId !in sentIds
-    }
-
-    /** Updates may omit the connection id; when present it must be this account's. */
-    private fun isOwnConnection(event: BusinessMessageEvent): Boolean =
-        event.businessConnectionId == null || event.businessConnectionId == businessConnectionId
+    /**
+     * A message counts as the peer's only when every identity field agrees:
+     * this chat, this business connection (exact, never omitted), sent by
+     * the peer bot itself (`from.id == peerChatId` in a private chat and
+     * `from.is_bot`), not by the secretary bot, and not one of our sent
+     * chunks. Anything missing or mismatched is ignored, so another
+     * account's updates, the owner's hand-typed messages, or a different
+     * bot in the same chat can neither become the reply nor refresh the
+     * 24-hour window anchor.
+     */
+    private fun isPeerMessage(event: BusinessMessageEvent): Boolean =
+        event.chatId == peerChatId &&
+            event.businessConnectionId == businessConnectionId &&
+            event.fromId == peerChatId &&
+            event.fromIsBot &&
+            event.senderBusinessBotId == null &&
+            event.messageId !in sentIds
 }
 
 /** Pure failure classification, unit-tested without any network. */
@@ -329,6 +462,18 @@ class InstinctSecretaryBridge(
     initialLastInboundAtMs: Long? = null,
     private val onLastInboundChanged: (Long) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Member this bridge belongs to, for the duplicate-token claim. Null
+     * skips the claim (tests, one-off probes); room wiring must pass it.
+     */
+    private val memberId: String? = null,
+    private val tokenRegistry: InstinctTokenRegistry = InstinctTokenRegistry.shared,
+    /**
+     * Peer identity the owner already confirmed in a previous session
+     * (persisted by wiring). It is still re-checked against getChat before
+     * the first send of this instance; a mismatch needs fresh confirmation.
+     */
+    confirmedPeer: InstinctPeerIdentity? = null,
 ) {
     private val apiBase = baseUrl.trimEnd('/')
     private val client =
@@ -338,6 +483,22 @@ class InstinctSecretaryBridge(
     private val mutex = Mutex()
     private var nextOffset: Long? = null
     private var lastSendAtMs: Long = 0
+    // Volatile: confirmPeerIdentity is called from the UI thread while the
+    // gate runs under the exchange mutex.
+    @Volatile
+    private var confirmedPeerIdentity: InstinctPeerIdentity? = confirmedPeer
+
+    @Volatile
+    private var pendingPeerIdentity: InstinctPeerIdentity? = null
+
+    @Volatile
+    private var peerVerifiedThisInstance: Boolean = false
+
+    /** Identity resolved by getChat and awaiting owner confirmation, if any. */
+    val peerIdentityAwaitingConfirmation: InstinctPeerIdentity? get() = pendingPeerIdentity
+
+    /** Identity the owner has confirmed for this bridge, if any. */
+    val ownerConfirmedPeer: InstinctPeerIdentity? get() = confirmedPeerIdentity
 
     /** Epoch ms of the last peer message seen in the Instinct chat, if known. */
     var lastInboundAtMs: Long? = initialLastInboundAtMs
@@ -371,9 +532,12 @@ class InstinctSecretaryBridge(
         }
 
     /**
-     * Setup check for the member wizard: bot identity plus business
-     * connection state (`is_enabled`, `can_reply`). Reply text is a summary
-     * for display, never an Instinct answer.
+     * Setup check for the member wizard: bot identity, business connection
+     * state (`is_enabled`, `can_reply`), and the resolved peer identity.
+     * When the peer is not yet owner-confirmed the result is a Failure with
+     * `needsPeerConfirmation` and the identity to display; the wizard shows
+     * it and calls [confirmPeerIdentity] on the owner's approval. Reply
+     * text is a summary for display, never an Instinct answer.
      */
     suspend fun verifySetup(): InstinctBridgeResult =
         mutex.withLock {
@@ -391,9 +555,157 @@ class InstinctSecretaryBridge(
             }
         }
 
+    /**
+     * Resolve and validate the peer identity via getChat without sending
+     * anything, for display to the owner before the first send. When the
+     * identity is not yet confirmed the result is a Failure carrying it
+     * (`needsPeerConfirmation`, also [peerIdentityAwaitingConfirmation])
+     * until [confirmPeerIdentity] is called; an already-confirmed identity
+     * returns a summary Reply.
+     */
+    suspend fun verifyPeerIdentity(): InstinctBridgeResult =
+        mutex.withLock {
+            try {
+                config.setupError()?.let { guidance ->
+                    return@withLock InstinctBridgeResult.Failure(
+                        InstinctBridgeFailure.SESSION_EXPIRED,
+                        guidance,
+                    )
+                }
+                duplicateClaimFailure()?.let { return@withLock it }
+                when (val gate = peerGateLocked()) {
+                    is PeerGate.Ready ->
+                        InstinctBridgeResult.Reply(
+                            "Peer verified: ${gate.identity.display()}.",
+                            messageCount = 0,
+                        )
+                    is PeerGate.Blocked -> gate.failure
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: BridgeApiException) {
+                error.toFailure()
+            } catch (error: IOException) {
+                InstinctBridgeResult.Failure(
+                    InstinctBridgeFailure.NETWORK,
+                    "Telegram Bot API unreachable (${error.javaClass.simpleName}). Nothing was sent.",
+                )
+            }
+        }
+
+    /**
+     * Record the owner's confirmation of [identity] (the exact identity
+     * shown from [verifyPeerIdentity] or a `needsPeerConfirmation`
+     * failure). Returns false when [identity] is not the pending resolved
+     * identity, so a stale or edited confirmation cannot unlock sending.
+     * Wiring persists the confirmed identity and passes it back as
+     * `confirmedPeer` next session.
+     */
+    @Synchronized
+    fun confirmPeerIdentity(identity: InstinctPeerIdentity): Boolean {
+        if (pendingPeerIdentity != identity) return false
+        confirmedPeerIdentity = identity
+        pendingPeerIdentity = null
+        peerVerifiedThisInstance = true
+        return true
+    }
+
+    /** Duplicate-token/connection refusal for this member, or null. */
+    private fun duplicateClaimFailure(): InstinctBridgeResult.Failure? {
+        val member = memberId ?: return null
+        val warning = tokenRegistry.claim(member, config.botToken, config.businessConnectionId)
+        return warning?.let {
+            InstinctBridgeResult.Failure(InstinctBridgeFailure.SESSION_EXPIRED, it)
+        }
+    }
+
+    private sealed interface PeerGate {
+        data class Ready(val identity: InstinctPeerIdentity) : PeerGate
+
+        data class Blocked(val failure: InstinctBridgeResult.Failure) : PeerGate
+    }
+
+    /**
+     * Identity gate before any send: getChat must resolve the configured
+     * chat id to a private chat with the expected Instinct bot username,
+     * and that identity must be owner-confirmed (now or in a previous
+     * session, re-checked here). Runs once per bridge instance.
+     */
+    private suspend fun peerGateLocked(): PeerGate {
+        if (peerVerifiedThisInstance) {
+            confirmedPeerIdentity?.let { return PeerGate.Ready(it) }
+        }
+        val identity = fetchPeerIdentity()
+        val mismatch = peerMismatch(identity)
+        if (mismatch != null) {
+            return PeerGate.Blocked(
+                InstinctBridgeResult.Failure(
+                    InstinctBridgeFailure.BLOCKED,
+                    mismatch + " Nothing was sent.",
+                    peerIdentity = identity,
+                ),
+            )
+        }
+        val confirmed = confirmedPeerIdentity
+        return if (confirmed != null && confirmed.chatId == identity.chatId &&
+            confirmed.username.equals(identity.username, ignoreCase = true)
+        ) {
+            confirmedPeerIdentity = identity
+            peerVerifiedThisInstance = true
+            PeerGate.Ready(identity)
+        } else {
+            pendingPeerIdentity = identity
+            PeerGate.Blocked(
+                InstinctBridgeResult.Failure(
+                    InstinctBridgeFailure.UNKNOWN,
+                    "Confirm the Instinct peer before the first send: ${identity.display()}. " +
+                        "The room packet will go to this Telegram bot from the dedicated " +
+                        "account. Nothing was sent yet.",
+                    peerIdentity = identity,
+                    needsPeerConfirmation = true,
+                ),
+            )
+        }
+    }
+
+    /** Why [identity] is not the expected Instinct bot peer, or null when it is. */
+    private fun peerMismatch(identity: InstinctPeerIdentity): String? =
+        when {
+            identity.chatId != config.peerChatId ->
+                "Telegram resolved chat ${config.peerChatId} to a different chat " +
+                    "(${identity.display()}); check the Instinct bot chat id on this member."
+            identity.chatType != "private" ->
+                "The configured Instinct peer ${identity.display()} is a ${identity.chatType} " +
+                    "chat, not a private bot chat."
+            !identity.username.equals(config.expectedPeerUsername, ignoreCase = true) ->
+                "The configured chat resolves to ${identity.display()}, not the expected " +
+                    "Instinct bot @${config.expectedPeerUsername}; check the chat id and " +
+                    "username on this member."
+            !identity.username.lowercase().endsWith("bot") ->
+                "The configured peer ${identity.display()} does not look like a Telegram bot."
+            else -> null
+        }
+
+    private suspend fun fetchPeerIdentity(): InstinctPeerIdentity {
+        val chat =
+            apiCall("getChat", buildJsonObject { put("chat_id", config.peerChatId) })
+                as? JsonObject ?: JsonObject(emptyMap())
+        return InstinctPeerIdentity(
+            chatId = chat["id"]?.jsonPrimitive?.longOrNull ?: 0L,
+            username = chat["username"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            firstName = chat["first_name"]?.jsonPrimitive?.contentOrNull,
+            chatType = chat["type"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+    }
+
     private suspend fun exchangeLocked(packet: String): InstinctBridgeResult {
         config.setupError()?.let { guidance ->
             return InstinctBridgeResult.Failure(InstinctBridgeFailure.SESSION_EXPIRED, guidance)
+        }
+        duplicateClaimFailure()?.let { return it }
+        when (val gate = peerGateLocked()) {
+            is PeerGate.Ready -> Unit
+            is PeerGate.Blocked -> return gate.failure
         }
         drainBacklog()?.let { return it }
         if (needsManualWake()) return manualWakeFailure()
@@ -405,6 +717,7 @@ class InstinctSecretaryBridge(
         config.setupError()?.let { guidance ->
             return InstinctBridgeResult.Failure(InstinctBridgeFailure.SESSION_EXPIRED, guidance)
         }
+        duplicateClaimFailure()?.let { return it }
         val me = apiCall("getMe", buildJsonObject {}) as? JsonObject ?: JsonObject(emptyMap())
         val connection =
             apiCall(
@@ -414,18 +727,24 @@ class InstinctSecretaryBridge(
         val enabled = connection["is_enabled"]?.jsonPrimitive?.booleanOrNull ?: false
         val canReply = (connection["rights"] as? JsonObject)?.get("can_reply")?.jsonPrimitive?.booleanOrNull
         val username = me["username"]?.jsonPrimitive?.contentOrNull ?: "unknown"
-        return if (!enabled) {
-            InstinctBridgeResult.Failure(
+        if (!enabled) {
+            return InstinctBridgeResult.Failure(
                 InstinctBridgeFailure.SESSION_EXPIRED,
                 "The business connection is disabled. Reconnect the Sōd bot in the dedicated " +
                     "account's Telegram Secretary/Business settings.",
             )
-        } else {
-            InstinctBridgeResult.Reply(
-                "Secretary bot @$username connected; business connection enabled" +
-                    (canReply?.let { ", can_reply=$it" } ?: "") + ".",
-                messageCount = 0,
-            )
+        }
+        // Identity is part of setup verification: the wizard shows the
+        // resolved peer to the owner, who confirms it before any send.
+        return when (val gate = peerGateLocked()) {
+            is PeerGate.Ready ->
+                InstinctBridgeResult.Reply(
+                    "Secretary bot @$username connected; business connection enabled" +
+                        (canReply?.let { ", can_reply=$it" } ?: "") +
+                        ". Peer verified: ${gate.identity.display()}.",
+                    messageCount = 0,
+                )
+            is PeerGate.Blocked -> gate.failure
         }
     }
 
@@ -453,23 +772,44 @@ class InstinctSecretaryBridge(
         return failure
     }
 
-    /** Send the packet in ≤[MAX_PROMPT_CHARS] chunks, spaced; returns sent message ids. */
+    /**
+     * Send the packet in ≤[MAX_PROMPT_CHARS] chunks, spaced; returns sent
+     * message ids. A failure partway is rethrown with the partial-send
+     * counts attached and disclosed in the message: chunks already
+     * delivered stay delivered, and the owner must know the packet was
+     * partially sent before deciding to retry.
+     */
     private suspend fun sendPacket(packet: String): Set<Long> {
+        val chunks = chunkPacket(packet)
         val sentIds = linkedSetOf<Long>()
-        for (chunk in chunkPacket(packet)) {
-            val waitMs = sendSpacingMs - (clock() - lastSendAtMs)
-            if (lastSendAtMs > 0 && waitMs > 0) delay(waitMs)
-            val result =
-                apiCall(
-                    "sendMessage",
-                    buildJsonObject {
-                        put("business_connection_id", config.businessConnectionId)
-                        put("chat_id", config.peerChatId)
-                        put("text", chunk)
-                    },
-                )
-            lastSendAtMs = clock()
-            (result as? JsonObject)?.get("message_id")?.jsonPrimitive?.longOrNull?.let { sentIds += it }
+        var sentChunks = 0
+        try {
+            for (chunk in chunks) {
+                val waitMs = sendSpacingMs - (clock() - lastSendAtMs)
+                if (lastSendAtMs > 0 && waitMs > 0) delay(waitMs)
+                val result =
+                    apiCall(
+                        "sendMessage",
+                        buildJsonObject {
+                            put("business_connection_id", config.businessConnectionId)
+                            put("chat_id", config.peerChatId)
+                            put("text", chunk)
+                        },
+                    )
+                lastSendAtMs = clock()
+                sentChunks++
+                (result as? JsonObject)?.get("message_id")?.jsonPrimitive?.longOrNull?.let { sentIds += it }
+            }
+        } catch (error: BridgeApiException) {
+            throw error.withPartialSend(sentChunks, chunks.size)
+        } catch (error: IOException) {
+            if (sentChunks == 0) throw error
+            throw BridgeApiException(
+                kind = InstinctBridgeFailure.NETWORK,
+                detail = "Telegram Bot API unreachable (${error.javaClass.simpleName})",
+                needsManualWake = false,
+                retryAfterSeconds = null,
+            ).withPartialSend(sentChunks, chunks.size)
         }
         return sentIds
     }
@@ -505,11 +845,26 @@ class InstinctSecretaryBridge(
                 }
             if (result == null) {
                 val updates =
-                    pollUpdates(
-                        timeoutSec = nextPollTimeoutSec(now, deadlineMs, lastReplyAtMs, collector.isEmpty()),
-                    )
+                    try {
+                        pollUpdates(
+                            timeoutSec = nextPollTimeoutSec(now, deadlineMs, lastReplyAtMs, collector.isEmpty()),
+                        )
+                    } catch (error: IOException) {
+                        // The packet is already delivered; say so instead of
+                        // letting the generic handler imply nothing happened.
+                        throw BridgeApiException(
+                            kind = InstinctBridgeFailure.NETWORK,
+                            detail =
+                                "Telegram Bot API unreachable (${error.javaClass.simpleName}) " +
+                                    "while awaiting the reply. The packet was already sent; " +
+                                    "check the dedicated account's Instinct chat before " +
+                                    "retrying so the prompt is not duplicated.",
+                            needsManualWake = false,
+                            retryAfterSeconds = null,
+                        )
+                    }
                 val (changed, disabled) = processUpdates(updates, collector)
-                if (disabled) result = connectionDisabledFailure()
+                if (disabled) result = connectionDisabledFailure(packetSent = true)
                 if (changed) lastReplyAtMs = clock()
                 collector.lastInboundAtMs?.let { noteInbound(it) }
                 if (result == null && !changed) {
@@ -592,11 +947,17 @@ class InstinctSecretaryBridge(
             needsManualWake = true,
         )
 
-    private fun connectionDisabledFailure(): InstinctBridgeResult.Failure =
+    private fun connectionDisabledFailure(packetSent: Boolean = false): InstinctBridgeResult.Failure =
         InstinctBridgeResult.Failure(
             InstinctBridgeFailure.SESSION_EXPIRED,
             "The business connection was disabled or disconnected. Reconnect the Sōd bot in the " +
-                "dedicated account's Telegram Secretary/Business settings. Nothing was imported.",
+                "dedicated account's Telegram Secretary/Business settings. " +
+                if (packetSent) {
+                    "The packet was already sent; check the dedicated account's Instinct chat " +
+                        "before retrying so the prompt is not duplicated. Nothing was imported."
+                } else {
+                    "Nothing was sent or imported."
+                },
         )
 
     private fun noteInbound(atMs: Long) {
@@ -749,7 +1110,30 @@ class InstinctSecretaryBridge(
         val detail: String,
         val needsManualWake: Boolean,
         val retryAfterSeconds: Long?,
+        val sentChunks: Int? = null,
+        val totalChunks: Int? = null,
     ) : Exception(detail) {
+        /** Copy disclosing that [sent] of [total] packet chunks were delivered. */
+        fun withPartialSend(
+            sent: Int,
+            total: Int,
+        ): BridgeApiException =
+            if (sent == 0) {
+                this
+            } else {
+                BridgeApiException(
+                    kind = kind,
+                    detail =
+                        "$detail Partial send: $sent of $total packet chunks were already " +
+                            "delivered to the Instinct chat; check it before retrying so the " +
+                            "prompt is not duplicated.",
+                    needsManualWake = needsManualWake,
+                    retryAfterSeconds = retryAfterSeconds,
+                    sentChunks = sent,
+                    totalChunks = total,
+                )
+            }
+
         fun toFailure(): InstinctBridgeResult.Failure =
             InstinctBridgeResult.Failure(
                 kind = kind,
@@ -762,6 +1146,8 @@ class InstinctSecretaryBridge(
                     },
                 needsManualWake = needsManualWake,
                 retryAfterSeconds = retryAfterSeconds,
+                sentChunks = sentChunks,
+                totalChunks = totalChunks,
             )
     }
 

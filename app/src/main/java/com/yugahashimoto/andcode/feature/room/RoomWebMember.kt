@@ -13,7 +13,11 @@ package com.yugahashimoto.andcode.feature.room
  *
  * Hard limits, stated in the UI and docs as well as here:
  * - No token or cookie is ever extracted, read, or stored outside the
- *   WebView's own store. The bridge only touches the page DOM.
+ *   WebView's own store. The bridge only touches the page DOM: it never
+ *   wraps `fetch` or reads network traffic, and it runs only on the
+ *   preset's exact chat host over https (checked in Kotlin and again
+ *   inside every injected script, so a redirect between the two checks
+ *   cannot move the packet to another page).
  * - A web member has NO tools: it cannot run commands, edit files, or ask
  *   for approval, because there is no tool channel to approve through. Its
  *   reply is untrusted member text (data, never instructions), exactly like
@@ -48,29 +52,57 @@ data class WebPreset(
     val id: String,
     /** Page the member's WebView opens; the owner signs in here by hand. */
     val startUrl: String,
-    /** Hosts the bridge is allowed to run on; anywhere else fails the turn. */
+    /**
+     * Exact chat hosts the bridge is allowed to run on — no parent domain,
+     * no subdomains, no sign-in or marketing hosts. Anywhere else fails
+     * the turn loudly instead of typing the packet into the wrong page.
+     */
     val allowedHosts: Set<String>,
     val composerSelectors: List<String> = emptyList(),
     val sendSelectors: List<String> = emptyList(),
     val assistantSelectors: List<String> = emptyList(),
 ) {
-    /** True when [url]'s host is this service (or a subdomain of one). */
+    /** True only when [url] is https on one of the exact [allowedHosts]. */
     fun allowsUrl(url: String): Boolean {
         val host = hostOf(url) ?: return false
-        return allowedHosts.any { allowed -> host == allowed || host.endsWith(".$allowed") }
+        return allowedHosts.any { allowed -> host.equals(allowed, ignoreCase = true) }
     }
 
     companion object {
-        /** Lowercase host of an http(s) URL, or null for anything else. */
+        /**
+         * Lowercase host of an https URL, or null for anything else.
+         *
+         * Strict on purpose — this decides where the room packet may be
+         * typed: plain http, any userinfo (`https://chat.example@evil/`
+         * or credentials in the authority), any port other than 443,
+         * backslashes/whitespace (which URL parsers silently rewrite),
+         * and malformed host labels are all rejected, never normalized
+         * into an allowed host.
+         */
+        @Suppress("ReturnCount") // Strict parse: each bad shape is rejected on its own.
         fun hostOf(url: String): String? {
             val trimmed = url.trim()
+            if (trimmed.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return null
             val schemeEnd = trimmed.indexOf("://")
             if (schemeEnd <= 0) return null
-            val scheme = trimmed.substring(0, schemeEnd).lowercase()
-            if (scheme != "https" && scheme != "http") return null
-            val authority = trimmed.substring(schemeEnd + 3).substringBefore('/').substringBefore('?')
-            val host = authority.substringAfter('@').substringBefore(':').lowercase()
-            return host.takeIf { it.isNotEmpty() && '.' in it }
+            if (!trimmed.substring(0, schemeEnd).equals("https", ignoreCase = true)) return null
+            val authority =
+                trimmed.substring(schemeEnd + 3)
+                    .takeWhile { it != '/' && it != '?' && it != '#' }
+            if (authority.isEmpty() || '@' in authority) return null
+            val hostAndPort = authority.split(':')
+            if (hostAndPort.size > 2) return null
+            if (hostAndPort.size == 2 && hostAndPort[1] != "443") return null
+            val host = hostAndPort[0].lowercase()
+            if ('.' !in host) return null
+            val labelsValid =
+                host.split('.').all { label ->
+                    label.isNotEmpty() &&
+                        label.first() != '-' &&
+                        label.last() != '-' &&
+                        label.all { it == '-' || (it.code < 128 && it.isLetterOrDigit()) }
+                }
+            return host.takeIf { labelsValid }
         }
     }
 }
@@ -81,7 +113,7 @@ object WebPresets {
         WebPreset(
             id = "glm",
             startUrl = "https://chat.z.ai/",
-            allowedHosts = setOf("chat.z.ai", "z.ai"),
+            allowedHosts = setOf("chat.z.ai"),
             composerSelectors = listOf("#chat-input", "textarea"),
             assistantSelectors = listOf(".chat-assistant", "[data-role='assistant']"),
         )
@@ -89,7 +121,7 @@ object WebPresets {
         WebPreset(
             id = "qwen",
             startUrl = "https://chat.qwen.ai/",
-            allowedHosts = setOf("chat.qwen.ai", "qwen.ai"),
+            allowedHosts = setOf("chat.qwen.ai"),
             composerSelectors = listOf("#chat-input", "textarea"),
             assistantSelectors = listOf(".response-message-content", "[data-role='assistant']"),
         )
@@ -97,7 +129,7 @@ object WebPresets {
         WebPreset(
             id = "deepseek",
             startUrl = "https://chat.deepseek.com/",
-            allowedHosts = setOf("chat.deepseek.com", "deepseek.com"),
+            allowedHosts = setOf("chat.deepseek.com"),
             composerSelectors = listOf("#chat-input", "textarea"),
             assistantSelectors = listOf(".ds-markdown", "[data-role='assistant']"),
         )
@@ -105,7 +137,7 @@ object WebPresets {
         WebPreset(
             id = "kimi",
             startUrl = "https://www.kimi.com/",
-            allowedHosts = setOf("kimi.com", "kimi.ai", "moonshot.cn"),
+            allowedHosts = setOf("www.kimi.com"),
             composerSelectors = listOf(".chat-input-editor", "[contenteditable='true']", "textarea"),
             assistantSelectors = listOf(".segment-assistant", "[data-role='assistant']"),
         )
@@ -123,7 +155,7 @@ object WebPresets {
         WebPreset(
             id = "chatgpt",
             startUrl = "https://chatgpt.com/",
-            allowedHosts = setOf("chatgpt.com", "chat.openai.com"),
+            allowedHosts = setOf("chatgpt.com"),
             composerSelectors = listOf("#prompt-textarea", "div[contenteditable='true']", "textarea"),
             sendSelectors = listOf("button[data-testid='send-button']", "button[aria-label='Send prompt']"),
             assistantSelectors = listOf("[data-message-author-role='assistant']"),

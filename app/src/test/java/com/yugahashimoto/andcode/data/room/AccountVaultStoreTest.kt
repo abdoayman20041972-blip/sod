@@ -1,8 +1,10 @@
 package com.yugahashimoto.andcode.data.room
 
+import android.content.SharedPreferences
 import com.yugahashimoto.andcode.data.security.InMemorySharedPreferences
 import com.yugahashimoto.andcode.feature.room.vault.CredentialKind
 import com.yugahashimoto.andcode.feature.room.vault.FailureClass
+import com.yugahashimoto.andcode.feature.room.vault.NEEDS_YOU_TTL_MILLIS
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
 import com.yugahashimoto.andcode.feature.room.vault.VaultEntryMeta
 import org.junit.Assert.assertEquals
@@ -12,22 +14,45 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountVaultStoreTest {
-    private val store = AccountVaultStore(InMemorySharedPreferences())
+    private val preferences = InMemorySharedPreferences()
+    private val store = AccountVaultStore(preferences)
 
-    private fun meta(generation: Long = 1) =
-        VaultEntryMeta(
-            memberId = "m1",
-            providerId = "deepseek",
-            kind = CredentialKind.WEB_COOKIE,
-            capturedAtMillis = 1_000L,
-            generation = generation,
-        )
+    private fun meta(
+        memberId: String = "m1",
+        generation: Long = 1,
+        providerId: String = "deepseek",
+        kind: CredentialKind = CredentialKind.WEB_COOKIE,
+        verifiedAt: Long? = null,
+    ) = VaultEntryMeta(
+        memberId = memberId,
+        providerId = providerId,
+        kind = kind,
+        capturedAtMillis = 1_000L,
+        lastVerifiedAtMillis = verifiedAt,
+        generation = generation,
+    )
+
+    private fun needsYou(
+        memberId: String = "m1",
+        whatHappened: String = "signed out",
+        createdAtMillis: Long = 2_000L,
+    ) = NeedsYouItem(
+        memberId = memberId,
+        memberName = "Member",
+        failure = FailureClass.SESSION_EXPIRED,
+        whatHappened = whatHappened,
+        afterYouFinish = "queued send",
+        createdAtMillis = createdAtMillis,
+        queuedMessages = 2,
+    )
 
     @Test
     fun credentialRoundTripsAtomically() {
         assertTrue(store.saveCredential(meta(), "secret-blob"))
         assertEquals("secret-blob", store.secretFor("m1"))
         assertEquals("deepseek", store.metaFor("m1")?.providerId)
+        val state = store.entryState("m1") as VaultEntryState.Present
+        assertTrue(state.hasSecret)
     }
 
     @Test
@@ -36,6 +61,33 @@ class AccountVaultStoreTest {
         assertFalse(store.saveCredential(meta(generation = 1), "old-secret"))
         assertFalse(store.saveCredential(meta(generation = 2), "same-generation"))
         assertEquals("new-secret", store.secretFor("m1"))
+    }
+
+    @Test
+    fun blankSecretAndBlankProviderAreRefused() {
+        assertFalse(store.saveCredential(meta(), ""))
+        assertFalse(store.saveCredential(meta(), "   "))
+        assertFalse(store.saveCredential(meta(providerId = " "), "secret"))
+        assertFalse(store.saveCredential(meta(memberId = " "), "secret"))
+        assertEquals(VaultEntryState.Absent, store.entryState("m1"))
+    }
+
+    @Test
+    fun savedCredentialStartsUnverified() {
+        // A caller carrying an old verification cannot mint READY for a
+        // freshly captured or rotated credential.
+        assertTrue(store.saveCredential(meta(verifiedAt = 9_000L), "secret"))
+        assertNull(store.metaFor("m1")?.lastVerifiedAtMillis)
+    }
+
+    @Test
+    fun markVerifiedRequiresStoredSecret() {
+        assertTrue(store.enrollMeta(meta()))
+        assertFalse(store.markVerified("m1", 5_000L))
+        assertNull(store.metaFor("m1")?.lastVerifiedAtMillis)
+        assertTrue(store.saveCredential(meta(generation = 2), "secret"))
+        assertTrue(store.markVerified("m1", 5_000L))
+        assertEquals(5_000L, store.metaFor("m1")?.lastVerifiedAtMillis)
     }
 
     @Test
@@ -49,41 +101,353 @@ class AccountVaultStoreTest {
     }
 
     @Test
-    fun removeDeletesSecretMetadataAndInboxItem() {
+    fun enrollMetaOnlyStartsANewEntry() {
+        assertTrue(store.enrollMeta(meta()))
+        assertEquals(false, (store.entryState("m1") as VaultEntryState.Present).hasSecret)
+        assertFalse(store.enrollMeta(meta(generation = 2)))
+        // Enrollment cannot claim a verification that has not happened.
+        assertFalse(store.enrollMeta(meta(memberId = "m2", verifiedAt = 5_000L)))
+        assertEquals(VaultEntryState.Absent, store.entryState("m2"))
+    }
+
+    @Test
+    fun saveMetaCannotRepointIdentityOrMintVerification() {
         assertTrue(store.saveCredential(meta(), "secret"))
-        store.saveNeedsYou(
-            NeedsYouItem(
-                memberId = "m1",
-                memberName = "Member",
-                failure = FailureClass.HUMAN_CHALLENGE,
-                whatHappened = "challenge",
-                afterYouFinish = "queued send",
-                createdAtMillis = 2_000L,
-            ),
-        )
-        store.remove("m1")
+        // Provider, kind, and verification are identity, not editable meta.
+        assertFalse(store.saveMeta(meta(generation = 2, providerId = "qwen")))
+        assertFalse(store.saveMeta(meta(generation = 2, kind = CredentialKind.API_KEY)))
+        assertFalse(store.saveMeta(meta(generation = 2, verifiedAt = 9_000L)))
+        assertEquals("deepseek", store.metaFor("m1")?.providerId)
+        assertNull(store.metaFor("m1")?.lastVerifiedAtMillis)
+        // A mutable field (expiry) under a newer generation still lands.
+        assertTrue(store.saveMeta(meta(generation = 2).copy(expiresAtMillis = 50_000L)))
+        assertEquals(50_000L, store.metaFor("m1")?.expiresAtMillis)
+        assertEquals("secret", store.secretFor("m1"))
+    }
+
+    @Test
+    fun saveMetaCannotCreateAnEntry() {
+        assertFalse(store.saveMeta(meta()))
+        assertEquals(VaultEntryState.Absent, store.entryState("m1"))
+    }
+
+    @Test
+    fun writesCommitSynchronouslyAndReportFailure() {
+        val failing = CommitFailingPreferences()
+        val failingStore = AccountVaultStore(failing)
+        // A rotation whose commit fails is reported as failed, never as
+        // saved: the provider may already have killed the old token.
+        assertFalse(failingStore.saveCredential(meta(), "secret"))
+        assertFalse(failingStore.enrollMeta(meta()))
+        assertTrue(failing.commitAttempts > 0)
+        assertEquals(0, failing.applyAttempts)
+    }
+
+    @Test
+    fun removeCommitsAndReportsFailure() {
+        val failing = CommitFailingPreferences()
+        val failingStore = AccountVaultStore(failing)
+        assertFalse(failingStore.remove("m1"))
+        assertTrue(failing.commitAttempts > 0)
+        assertEquals(0, failing.applyAttempts)
+    }
+
+    @Test
+    fun degradedVaultRefusesSavesInsteadOfFakingSuccess() {
+        val degradedStore = AccountVaultStore(InMemorySharedPreferences(), degraded = true)
+        assertFalse(degradedStore.saveCredential(meta(), "secret"))
+        assertFalse(degradedStore.enrollMeta(meta()))
+        assertFalse(degradedStore.saveMeta(meta()))
+        assertFalse(degradedStore.markVerified("m1", 5_000L))
+        assertFalse(degradedStore.saveNeedsYou(needsYou()))
+        assertNull(degradedStore.secretFor("m1"))
+        assertNull(degradedStore.needsYouFor("m1", nowMillis = 3_000L))
+        assertTrue(degradedStore.entryState("m1") is VaultEntryState.Corrupt)
+    }
+
+    @Test
+    fun orphanSecretWithoutMetaIsCorruptAndNeverHandedOut() {
+        preferences.edit().putString("m1:secret", "retired-token").commit()
+        assertTrue(store.entryState("m1") is VaultEntryState.Corrupt)
         assertNull(store.secretFor("m1"))
         assertNull(store.metaFor("m1"))
-        assertNull(store.needsYouFor("m1"))
+        // A fresh writer cannot resurrect over it at generation 1...
+        assertFalse(store.saveCredential(meta(generation = 1), "new-secret"))
+        assertFalse(store.enrollMeta(meta()))
+        // ...only removal clears the way.
+        assertTrue(store.remove("m1"))
+        assertEquals(VaultEntryState.Absent, store.entryState("m1"))
+        assertTrue(store.saveCredential(meta(), "new-secret"))
+    }
+
+    @Test
+    fun unknownKindIsCorruptNotAbsent() {
+        assertTrue(store.saveCredential(meta(generation = 5), "secret"))
+        preferences.edit().putString("m1:kind", "SOME_FUTURE_KIND").commit()
+        assertTrue(store.entryState("m1") is VaultEntryState.Corrupt)
+        assertNull(store.secretFor("m1"))
+        // The generation-1 writer that used to slip past a null meta is refused.
+        assertFalse(store.saveCredential(meta(generation = 1), "old-secret"))
+    }
+
+    @Test
+    fun wrongTypedFieldsAreCorruptNotACrash() {
+        assertTrue(store.saveCredential(meta(), "secret"))
+        preferences.edit().putString("m1:generation", "five").commit()
+        assertTrue(store.entryState("m1") is VaultEntryState.Corrupt)
+        assertNull(store.metaFor("m1"))
+    }
+
+    @Test
+    fun unreadablePreferencesAreCorruptNotACrash() {
+        val throwingStore = AccountVaultStore(ThrowingPreferences())
+        assertTrue(throwingStore.entryState("m1") is VaultEntryState.Corrupt)
+        assertNull(throwingStore.secretFor("m1"))
+        assertNull(throwingStore.needsYouFor("m1", nowMillis = 3_000L))
+        assertEquals(emptySet<String>(), throwingStore.memberIds())
+    }
+
+    @Test
+    fun schemaVersionIsStampedAndFutureSchemaIsRefused() {
+        assertTrue(store.saveCredential(meta(), "secret"))
+        assertEquals(1, preferences.getInt("__schema__:version", 0))
+        preferences.edit().putInt("__schema__:version", 99).commit()
+        assertTrue(store.entryState("m1") is VaultEntryState.Corrupt)
+        assertFalse(store.saveCredential(meta(generation = 2), "rotated"))
+        // Owner deletion still works against a newer schema.
+        assertTrue(store.remove("m1"))
+    }
+
+    @Test
+    fun removeDeletesSecretMetadataAndInboxItem() {
+        assertTrue(store.saveCredential(meta(), "secret"))
+        assertTrue(
+            store.saveNeedsYou(
+                NeedsYouItem(
+                    memberId = "m1",
+                    memberName = "Member",
+                    failure = FailureClass.HUMAN_CHALLENGE,
+                    whatHappened = "challenge",
+                    afterYouFinish = "queued send",
+                    createdAtMillis = 2_000L,
+                ),
+            ),
+        )
+        assertTrue(store.remove("m1"))
+        assertNull(store.secretFor("m1"))
+        assertNull(store.metaFor("m1"))
+        assertNull(store.needsYouFor("m1", nowMillis = 3_000L))
+        assertEquals(emptySet<String>(), store.memberIds())
+    }
+
+    @Test
+    fun memberIdsEnumeratesEntriesIncludingCorruptOnes() {
+        assertTrue(store.saveCredential(meta(memberId = "m1"), "secret"))
+        assertTrue(store.enrollMeta(meta(memberId = "m2")))
+        preferences.edit().putString("m3:secret", "orphan").commit()
+        assertEquals(setOf("m1", "m2", "m3"), store.memberIds())
+    }
+
+    @Test
+    fun pruneOrphansRemovesOnlyUnknownMembers() {
+        assertTrue(store.saveCredential(meta(memberId = "kept"), "secret"))
+        assertTrue(store.saveCredential(meta(memberId = "orphan"), "secret"))
+        preferences.edit().putString("corrupt:secret", "orphan").commit()
+        assertEquals(setOf("orphan", "corrupt"), store.pruneOrphans(setOf("kept")))
+        assertEquals("secret", store.secretFor("kept"))
+        assertNull(store.secretFor("orphan"))
+        assertEquals(setOf("kept"), store.memberIds())
+        assertEquals(emptySet<String>(), store.pruneOrphans(setOf("kept")))
+    }
+
+    @Test
+    fun removeAllClearsEveryNamedMember() {
+        assertTrue(store.saveCredential(meta(memberId = "m1"), "secret"))
+        assertTrue(store.saveCredential(meta(memberId = "m2"), "secret"))
+        assertTrue(store.saveCredential(meta(memberId = "m3"), "secret"))
+        assertTrue(store.removeAll(listOf("m1", "m2")))
+        assertEquals(setOf("m3"), store.memberIds())
     }
 
     @Test
     fun needsYouRoundTripsAndClears() {
-        store.saveNeedsYou(
-            NeedsYouItem(
-                memberId = "m1",
-                memberName = "Member",
-                failure = FailureClass.SESSION_EXPIRED,
-                whatHappened = "signed out",
-                afterYouFinish = "queued send",
-                createdAtMillis = 2_000L,
-                queuedMessages = 2,
-            ),
-        )
-        val item = store.needsYouFor("m1")
+        assertTrue(store.saveNeedsYou(needsYou()))
+        val item = store.needsYouFor("m1", nowMillis = 3_000L)
         assertEquals(FailureClass.SESSION_EXPIRED, item?.failure)
         assertEquals(2, item?.queuedMessages)
-        store.clearNeedsYou("m1")
-        assertNull(store.needsYouFor("m1"))
+        assertTrue(store.clearNeedsYou("m1"))
+        assertNull(store.needsYouFor("m1", nowMillis = 3_000L))
+    }
+
+    @Test
+    fun needsYouTextIsRedactedBeforeItTouchesDisk() {
+        assertTrue(store.saveCredential(meta(), "tok-live-1234567890abcdef"))
+        assertTrue(
+            store.saveNeedsYou(
+                needsYou(whatHappened = "provider said token tok-live-1234567890abcdef expired"),
+            ),
+        )
+        val stored = preferences.getString("m1:needs-what", null).orEmpty()
+        assertFalse(stored.contains("tok-live-1234567890abcdef"))
+        val item = store.needsYouFor("m1", nowMillis = 3_000L)
+        assertFalse(item!!.whatHappened.contains("tok-live-1234567890abcdef"))
+    }
+
+    @Test
+    fun expiredNeedsYouIsDroppedInsteadOfFreezingTheMember() {
+        assertTrue(store.saveNeedsYou(needsYou(createdAtMillis = 2_000L)))
+        assertNull(store.needsYouFor("m1", nowMillis = 2_001L + NEEDS_YOU_TTL_MILLIS))
+        // And it stays gone: the stale item was cleared, not just hidden.
+        assertNull(store.needsYouFor("m1", nowMillis = 3_000L))
+        assertFalse(preferences.contains("m1:needs-failure"))
+    }
+
+    @Test
+    fun corruptNeedsYouIsClearedNotFrozen() {
+        preferences.edit()
+            .putString("m1:needs-failure", "SOME_FUTURE_FAILURE")
+            .putLong("m1:needs-at", 2_000L)
+            .commit()
+        assertNull(store.needsYouFor("m1", nowMillis = 3_000L))
+        assertFalse(preferences.contains("m1:needs-failure"))
+    }
+
+    /** Preferences whose disk write always fails; counts commit vs apply. */
+    private class CommitFailingPreferences : SharedPreferences {
+        private val delegate = InMemorySharedPreferences()
+        var commitAttempts = 0
+        var applyAttempts = 0
+
+        override fun getAll(): MutableMap<String, *> = delegate.all
+
+        override fun getString(
+            key: String?,
+            defValue: String?,
+        ): String? = delegate.getString(key, defValue)
+
+        override fun getStringSet(
+            key: String?,
+            defValues: MutableSet<String>?,
+        ): MutableSet<String>? = delegate.getStringSet(key, defValues)
+
+        override fun getInt(
+            key: String?,
+            defValue: Int,
+        ): Int = delegate.getInt(key, defValue)
+
+        override fun getLong(
+            key: String?,
+            defValue: Long,
+        ): Long = delegate.getLong(key, defValue)
+
+        override fun getFloat(
+            key: String?,
+            defValue: Float,
+        ): Float = delegate.getFloat(key, defValue)
+
+        override fun getBoolean(
+            key: String?,
+            defValue: Boolean,
+        ): Boolean = delegate.getBoolean(key, defValue)
+
+        override fun contains(key: String?): Boolean = delegate.contains(key)
+
+        override fun edit(): SharedPreferences.Editor = FailingEditor(delegate.edit())
+
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        private inner class FailingEditor(
+            private val editor: SharedPreferences.Editor,
+        ) : SharedPreferences.Editor {
+            override fun putString(
+                key: String?,
+                value: String?,
+            ): SharedPreferences.Editor = apply { editor.putString(key, value) }
+
+            override fun putStringSet(
+                key: String?,
+                values: MutableSet<String>?,
+            ): SharedPreferences.Editor = apply { editor.putStringSet(key, values) }
+
+            override fun putInt(
+                key: String?,
+                value: Int,
+            ): SharedPreferences.Editor = apply { editor.putInt(key, value) }
+
+            override fun putLong(
+                key: String?,
+                value: Long,
+            ): SharedPreferences.Editor = apply { editor.putLong(key, value) }
+
+            override fun putFloat(
+                key: String?,
+                value: Float,
+            ): SharedPreferences.Editor = apply { editor.putFloat(key, value) }
+
+            override fun putBoolean(
+                key: String?,
+                value: Boolean,
+            ): SharedPreferences.Editor = apply { editor.putBoolean(key, value) }
+
+            override fun remove(key: String?): SharedPreferences.Editor = apply { editor.remove(key) }
+
+            override fun clear(): SharedPreferences.Editor = apply { editor.clear() }
+
+            override fun commit(): Boolean {
+                commitAttempts++
+                return false
+            }
+
+            override fun apply() {
+                applyAttempts++
+            }
+        }
+    }
+
+    /** Preferences that throw on every read, like an undecryptable value. */
+    private class ThrowingPreferences : SharedPreferences {
+        private fun fail(): Nothing = throw IllegalStateException("undecryptable")
+
+        override fun getAll(): MutableMap<String, *> = fail()
+
+        override fun getString(
+            key: String?,
+            defValue: String?,
+        ): String? = fail()
+
+        override fun getStringSet(
+            key: String?,
+            defValues: MutableSet<String>?,
+        ): MutableSet<String>? = fail()
+
+        override fun getInt(
+            key: String?,
+            defValue: Int,
+        ): Int = fail()
+
+        override fun getLong(
+            key: String?,
+            defValue: Long,
+        ): Long = fail()
+
+        override fun getFloat(
+            key: String?,
+            defValue: Float,
+        ): Float = fail()
+
+        override fun getBoolean(
+            key: String?,
+            defValue: Boolean,
+        ): Boolean = fail()
+
+        override fun contains(key: String?): Boolean = fail()
+
+        override fun edit(): SharedPreferences.Editor = InMemorySharedPreferences().edit()
+
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
     }
 }

@@ -42,8 +42,12 @@ class InstinctBridgeTest {
         quietWindowMs: Long = 250,
         pollTimeoutSec: Int = 0,
         overallTimeoutMs: Long = 10_000,
+        confirmedPeer: InstinctPeerIdentity? = CONFIRMED_PEER,
+        memberId: String? = null,
+        tokenRegistry: InstinctTokenRegistry = InstinctTokenRegistry(),
+        config: InstinctSecretaryConfig = config(),
     ) = InstinctSecretaryBridge(
-        config = config(),
+        config = config,
         baseUrl = server.url("/").toString(),
         quietWindowMs = quietWindowMs,
         pollTimeoutSec = pollTimeoutSec,
@@ -51,7 +55,21 @@ class InstinctBridgeTest {
         sendSpacingMs = 0,
         initialLastInboundAtMs = initialLastInboundAtMs,
         onLastInboundChanged = onLastInboundChanged,
+        memberId = memberId,
+        tokenRegistry = tokenRegistry,
+        confirmedPeer = confirmedPeer,
     )
+
+    /** getChat response for the genuine Instinct bot peer. */
+    private fun enqueuePeerChat(
+        chatId: Long = PEER_CHAT_ID,
+        username: String = "instinct_telegram_bot",
+        type: String = "private",
+    ) {
+        enqueueJson(
+            """{"ok":true,"result":{"id":$chatId,"type":"$type","username":"$username","first_name":"Instinct"}}""",
+        )
+    }
 
     private fun enqueueJson(
         body: String,
@@ -104,11 +122,12 @@ class InstinctBridgeTest {
         senderBusinessBotId: Long? = null,
         edited: Boolean = false,
         dateEpochSec: Long = 1_700_000_000,
+        fromId: Long? = PEER_CHAT_ID,
     ) = BusinessMessageEvent(
         messageId = messageId,
         chatId = chatId,
         businessConnectionId = connectionId,
-        fromId = chatId,
+        fromId = fromId,
         fromIsBot = fromIsBot,
         senderBusinessBotId = senderBusinessBotId,
         text = text,
@@ -146,7 +165,13 @@ class InstinctBridgeTest {
         assertFalse(collector.accept(event(103, "other chat", chatId = 999)))
         assertFalse(collector.accept(event(104, "other account", connectionId = "conn-2")))
         assertFalse(collector.accept(event(105, "   ")))
+        // Sender/connection identity is exact: wrong sender id, missing
+        // sender, and missing connection id are all ignored.
+        assertFalse(collector.accept(event(106, "other bot", fromId = 888)))
+        assertFalse(collector.accept(event(107, "no sender", fromId = null)))
+        assertFalse(collector.accept(event(108, "no connection", connectionId = null)))
         assertTrue(collector.isEmpty())
+        assertNull(collector.lastInboundAtMs)
     }
 
     @Test
@@ -233,13 +258,15 @@ class InstinctBridgeTest {
     @Test
     fun `lapsed window fails with manual wake and sends nothing`() =
         runBlocking {
+            enqueuePeerChat()
             enqueueJson("""{"ok":true,"result":[]}""") // backlog drain finds no fresh peer message
             val stale = System.currentTimeMillis() - 25 * 3_600_000L
             val result = bridge(initialLastInboundAtMs = stale).exchange("hello instinct")
             val failure = result as InstinctBridgeResult.Failure
             assertEquals(InstinctBridgeFailure.SESSION_EXPIRED, failure.kind)
             assertTrue(failure.needsManualWake)
-            assertEquals(1, server.requestCount) // drain only, no sendMessage
+            assertEquals(2, server.requestCount) // getChat + drain only, no sendMessage
+            assertTrue(server.takeRequest().path.orEmpty().endsWith("/getChat"))
             assertTrue(server.takeRequest().path.orEmpty().endsWith("/getUpdates"))
         }
 
@@ -248,6 +275,8 @@ class InstinctBridgeTest {
     @Test
     fun `exchange sends as the account and collects the multi-message reply`() =
         runBlocking {
+            enqueuePeerChat()
+            enqueuePeerChat()
             enqueueJson("""{"ok":true,"result":[]}""") // drain
             enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
             enqueueJson(
@@ -263,6 +292,8 @@ class InstinctBridgeTest {
             assertEquals(2, reply.messageCount)
             assertTrue(persistedInbound != null)
 
+            val getChat = server.takeRequest()
+            assertTrue(getChat.path.orEmpty().endsWith("/getChat"))
             val drain = server.takeRequest()
             assertTrue(drain.path.orEmpty().endsWith("/getUpdates"))
             assertTrue(drain.body.readUtf8().contains("business_message"))
@@ -279,6 +310,7 @@ class InstinctBridgeTest {
     @Test
     fun `poll timeout is bounded by the remaining quiet window once replying`() =
         runBlocking {
+            enqueuePeerChat()
             enqueueJson("""{"ok":true,"result":[]}""") // drain
             enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
             enqueueJson("""{"ok":true,"result":[${businessMessageUpdate(1, 101, "the answer")}]}""")
@@ -299,6 +331,7 @@ class InstinctBridgeTest {
     @Test
     fun `poll timeout is bounded by the remaining deadline and expiry is honest`() =
         runBlocking {
+            enqueuePeerChat()
             enqueueJson("""{"ok":true,"result":[]}""") // drain
             enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
             repeat(64) { enqueueJson("""{"ok":true,"result":[]}""") } // no reply ever
@@ -333,6 +366,7 @@ class InstinctBridgeTest {
     @Test
     fun `rate limited send reports retry-after`() =
         runBlocking {
+            enqueuePeerChat()
             enqueueJson("""{"ok":true,"result":[]}""")
             enqueueJson(
                 """{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 42",""" +
@@ -349,6 +383,7 @@ class InstinctBridgeTest {
     @Test
     fun `disabled business connection in backlog fails before sending`() =
         runBlocking {
+            enqueuePeerChat()
             enqueueJson(
                 """{"ok":true,"result":[{"update_id":7,"business_connection":""" +
                     """{"id":"conn-1","is_enabled":false,"user":{"id":4242,"is_bot":false}}}]}""",
@@ -356,7 +391,8 @@ class InstinctBridgeTest {
             val result = bridge().exchange("hello")
             val failure = result as InstinctBridgeResult.Failure
             assertEquals(InstinctBridgeFailure.SESSION_EXPIRED, failure.kind)
-            assertEquals(1, server.requestCount)
+            assertEquals(2, server.requestCount) // getChat + drain, no send
+            assertTrue(failure.message.contains("Nothing was sent"))
         }
 
     @Test
@@ -367,10 +403,12 @@ class InstinctBridgeTest {
                 """{"ok":true,"result":{"id":"conn-1","is_enabled":true,""" +
                     """"user":{"id":4242,"is_bot":false},"rights":{"can_reply":true}}}""",
             )
+            enqueuePeerChat()
             val result = bridge().verifySetup()
             val reply = result as InstinctBridgeResult.Reply
             assertTrue(reply.text.contains("@sod_secretary_bot"))
             assertTrue(reply.text.contains("can_reply=true"))
+            assertTrue(reply.text.contains("@instinct_telegram_bot"))
         }
 
     // ---- Telethon script generation -------------------------------------
@@ -457,8 +495,159 @@ class InstinctBridgeTest {
         )
     }
 
+
+    // ---- Peer identity gate, duplicate token, partial send (18, 20) ------
+
+    @Test
+    fun `unconfirmed peer identity blocks the first send until owner confirms`() =
+        runBlocking {
+            enqueuePeerChat()
+            val bridge = bridge(confirmedPeer = null)
+            val first = bridge.exchange("room packet")
+            val failure = first as InstinctBridgeResult.Failure
+            assertTrue(failure.needsPeerConfirmation)
+            val identity = failure.peerIdentity ?: error("identity surfaced")
+            assertEquals(PEER_CHAT_ID, identity.chatId)
+            assertEquals("instinct_telegram_bot", identity.username)
+            assertTrue(failure.message.contains("@instinct_telegram_bot"))
+            assertEquals(1, server.requestCount) // getChat only; nothing sent
+            assertTrue(server.takeRequest().path.orEmpty().endsWith("/getChat"))
+
+            // A stale/edited confirmation does not unlock sending.
+            assertFalse(bridge.confirmPeerIdentity(identity.copy(chatId = 999)))
+            assertTrue(bridge.confirmPeerIdentity(identity))
+            assertEquals(identity, bridge.ownerConfirmedPeer)
+
+            enqueueJson("""{"ok":true,"result":[]}""") // drain
+            enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
+            enqueueJson("""{"ok":true,"result":[${businessMessageUpdate(1, 101, "answer")}]}""")
+            repeat(4) { enqueueJson("""{"ok":true,"result":[]}""") }
+            val reply = bridge.exchange("room packet") as InstinctBridgeResult.Reply
+            assertEquals("answer", reply.text)
+        }
+
+    @Test
+    fun `peer resolving to a stranger is refused before sending`() =
+        runBlocking {
+            enqueuePeerChat(username = "some_random_person")
+            val result = bridge(confirmedPeer = null).exchange("room packet")
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.BLOCKED, failure.kind)
+            assertFalse(failure.needsPeerConfirmation)
+            assertTrue(failure.message.contains("some_random_person"))
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun `peer resolving to a group chat is refused before sending`() =
+        runBlocking {
+            enqueuePeerChat(type = "supergroup")
+            val result = bridge().exchange("room packet")
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.BLOCKED, failure.kind)
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun `confirmed identity that no longer matches getChat needs reconfirmation`() =
+        runBlocking {
+            // Username changed since confirmation (still a bot, wrong name).
+            enqueuePeerChat(username = "instinct_official_bot")
+            val result = bridge().exchange("room packet")
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.BLOCKED, failure.kind)
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun `duplicate bot token between members is refused with explicit warning`() =
+        runBlocking {
+            val registry = InstinctTokenRegistry()
+            assertNull(registry.claim("member-a", FAKE_TOKEN, "conn-1"))
+            // Same member re-claiming is idempotent; another member is refused.
+            assertNull(registry.claim("member-a", FAKE_TOKEN, "conn-1"))
+            val warning = registry.claim("member-b", FAKE_TOKEN, "conn-2")
+            assertTrue(warning!!.contains("already used by another Instinct member"))
+            assertFalse(warning.contains(FAKE_TOKEN))
+            // Same connection under a different token is refused too.
+            val otherToken = "987654321:BBEfakefakefakefakefakefake12"
+            assertTrue(registry.claim("member-c", otherToken, "conn-1") != null)
+            // Release frees the claim for a recreated member.
+            registry.release("member-a")
+            assertNull(registry.claim("member-b", FAKE_TOKEN, "conn-1"))
+
+            // Bridge-level: the second member fails before any network call.
+            val shared = InstinctTokenRegistry()
+            shared.claim("member-a", FAKE_TOKEN, "conn-1")
+            val result =
+                bridge(memberId = "member-b", tokenRegistry = shared).exchange("room packet")
+            val failure = result as InstinctBridgeResult.Failure
+            assertTrue(failure.message.contains("already used by another Instinct member"))
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
+    fun `partial multi-chunk send discloses delivered and total chunks`() =
+        runBlocking {
+            enqueuePeerChat()
+            enqueueJson("""{"ok":true,"result":[]}""") // drain
+            enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
+            enqueueJson(
+                """{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 5",""" +
+                    """"parameters":{"retry_after":5}}""",
+                code = 429,
+            )
+            val packet = "a".repeat(3_000) + "\n\n" + "b".repeat(3_000)
+            val result = bridge().exchange(packet)
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.RATE_LIMITED, failure.kind)
+            assertEquals(1, failure.sentChunks)
+            assertEquals(2, failure.totalChunks)
+            assertTrue(failure.message.contains("Partial send: 1 of 2"))
+        }
+
+    @Test
+    fun `telethon script pins version, peer gate, umask and sanitized errors`() {
+        val script = InstinctTelethonScript.generate()
+        assertTrue(script.contains("TELETHON_PINNED_VERSION = \"1.46.0\""))
+        assertTrue(script.contains("os.umask(0o077)"))
+        assertTrue(script.contains("os.chmod(candidate, 0o600)"))
+        assertTrue(script.contains("os.chmod(parent, 0o700)"))
+        assertTrue(script.contains("verify_peer"))
+        assertTrue(script.contains("confirm_peer"))
+        assertTrue(script.contains("peer_identity"))
+        assertTrue(script.contains("getattr(entity, \"bot\", None) is True"))
+        assertTrue(script.contains("sender_id"))
+        assertTrue(script.contains("Partial send: "))
+        // Raw exception text never leaves the script.
+        assertFalse(script.contains("str(exc)"))
+        assertTrue(script.contains("safe_error_message"))
+        assertFalse(script.contains("__TELETHON_VERSION__"))
+
+        val requirements = InstinctTelethonScript.pinnedRequirements()
+        assertTrue(requirements.contains("telethon==1.46.0 --hash=sha256:"))
+        assertTrue(requirements.contains(InstinctTelethonScript.TELETHON_WHEEL_SHA256))
+        assertTrue(requirements.contains("pyaes==1.6.1 --hash=sha256:"))
+        assertTrue(requirements.contains("rsa==4.9.1 --hash=sha256:"))
+        assertTrue(requirements.contains("pyasn1==0.6.5 --hash=sha256:"))
+        assertEquals(
+            listOf(
+                "python3", "-m", "pip", "install", "--require-hashes", "--no-deps",
+                "-r", "/root/agents/instinct-telegram/member-a/requirements.txt",
+            ),
+            InstinctTelethonScript.installCommand(
+                "/root/agents/instinct-telegram/member-a/requirements.txt",
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            InstinctTelethonScript.installCommand("relative/requirements.txt")
+        }
+    }
+
     private companion object {
         const val PEER_CHAT_ID = 777L
         const val FAKE_TOKEN = "123456789:AAEfakefakefakefakefakefake12"
+        val CONFIRMED_PEER =
+            InstinctPeerIdentity(PEER_CHAT_ID, "instinct_telegram_bot", "Instinct", "private")
     }
 }

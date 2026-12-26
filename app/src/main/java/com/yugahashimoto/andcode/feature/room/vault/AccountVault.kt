@@ -128,25 +128,67 @@ fun healthStateFor(failure: FailureClass): MemberHealthState =
         FailureClass.UNKNOWN -> MemberHealthState.NOT_RESPONDING
     }
 
-/** Whether silent background renewal may be attempted for this failure. */
+/**
+ * Whether silent background renewal may be attempted for this failure.
+ * Renewal is not a retry: it exchanges the stored credential once, and the
+ * member only works again after a real round-trip verifies the new one.
+ */
 fun mayRenewSilently(failure: FailureClass): Boolean = failure == FailureClass.SESSION_EXPIRED
 
-/** Whether any automatic retry is allowed at all after this failure. */
-fun mayAutoRetry(failure: FailureClass): Boolean =
-    when (failure) {
-        FailureClass.NETWORK -> true
-        FailureClass.SESSION_EXPIRED -> true
-        FailureClass.HUMAN_CHALLENGE,
-        FailureClass.RATE_LIMITED,
-        FailureClass.BLOCKED,
-        FailureClass.UNKNOWN,
-        -> false
+/**
+ * Whether the failed request itself may be sent again automatically.
+ * Never after a 401/403-class failure ([FailureClass.SESSION_EXPIRED],
+ * [FailureClass.BLOCKED]), a challenge, or a rate limit: resending the
+ * same request against a dead or blocked session only deepens the block.
+ * Only a network/5xx failure may retry as-is.
+ */
+fun mayAutoRetry(failure: FailureClass): Boolean = failure == FailureClass.NETWORK
+
+/**
+ * How long a "needs you" item may freeze a member's state. After this the
+ * item is stale — the owner may have fixed the account elsewhere, or the
+ * limit may have lifted — so it is dropped and the member's state is
+ * derived fresh instead of showing the old failure forever.
+ */
+const val NEEDS_YOU_TTL_MILLIS: Long = 7 * 24 * 60 * 60 * 1000L
+
+/** True when [item] is older than [NEEDS_YOU_TTL_MILLIS] (or dated in the future). */
+fun isNeedsYouExpired(
+    item: NeedsYouItem,
+    nowMillis: Long,
+): Boolean = item.createdAtMillis > nowMillis || nowMillis - item.createdAtMillis > NEEDS_YOU_TTL_MILLIS
+
+/**
+ * Whether the owner can finish this item themselves in the takeover
+ * window. A rate limit or a block has nothing for the owner to finish —
+ * offering the button there invites exactly the retry those states
+ * forbid — and a network failure heals by itself.
+ */
+fun needsYouActionable(failure: FailureClass): Boolean = failure == FailureClass.SESSION_EXPIRED || failure == FailureClass.HUMAN_CHALLENGE
+
+/**
+ * True when a live turn belongs to [memberId]. Working is matched by
+ * member id, never by mention slug: two rooms may hold members with the
+ * same slug on different accounts, and one room's work must not mark the
+ * other room's member as working. [working] holds (roomId, memberId)
+ * pairs; a null [roomId] matches work in any room.
+ */
+fun isMemberWorking(
+    working: Collection<Pair<String, String>>,
+    memberId: String,
+    roomId: String? = null,
+): Boolean =
+    working.any { (workingRoomId, workingMemberId) ->
+        workingMemberId == memberId && (roomId == null || workingRoomId == roomId)
     }
 
 /**
  * Readiness gate: a member becomes [MemberHealthState.READY] only after a
  * real test message round-trips. Sign-in success or a ping never suffices,
- * and a verification older than [maxAgeMillis] no longer proves readiness.
+ * a verification older than [maxAgeMillis] no longer proves readiness, an
+ * entry without a stored secret (or tool-home reference) is never ready,
+ * and a credential past its provider-stated expiry is signed out, not
+ * ready, however recent the last verification was.
  */
 object ReadinessGate {
     const val DEFAULT_MAX_AGE_MILLIS: Long = 24 * 60 * 60 * 1000L
@@ -154,25 +196,70 @@ object ReadinessGate {
     fun isReady(
         meta: VaultEntryMeta?,
         nowMillis: Long,
+        hasSecret: Boolean = false,
         maxAgeMillis: Long = DEFAULT_MAX_AGE_MILLIS,
     ): Boolean {
-        val verifiedAt = meta?.lastVerifiedAtMillis ?: return false
+        if (meta == null || !hasSecret) return false
+        val verifiedAt = meta.lastVerifiedAtMillis ?: return false
+        if (verifiedAt < meta.capturedAtMillis) return false
+        val expiresAt = meta.expiresAtMillis
+        if (expiresAt != null && expiresAt <= nowMillis) return false
         return nowMillis - verifiedAt in 0..maxAgeMillis
     }
 
-    /** State for a member with no live failure and no current activity. */
+    /**
+     * State for a member with no live failure and no current activity.
+     *
+     * A null [meta] is a member from before the vault (or one whose link
+     * method manages its own sign-in and has not enrolled): it keeps the
+     * state it always had — usable while enabled — instead of showing
+     * "preparing" forever for an enrollment that may never come. The
+     * moment an adapter enrolls it (metadata exists), the strict gate
+     * applies: [MemberHealthState.PREPARING] until a secret is stored and
+     * a real round-trip verifies it, [MemberHealthState.SIGNED_OUT] once
+     * the credential passes its stated expiry.
+     */
     fun idleState(
         meta: VaultEntryMeta?,
         nowMillis: Long,
         enabled: Boolean = true,
+        hasSecret: Boolean = false,
     ): MemberHealthState =
         when {
             !enabled -> MemberHealthState.PAUSED
-            meta == null -> MemberHealthState.PREPARING
-            isReady(meta, nowMillis) -> MemberHealthState.READY
+            meta == null -> MemberHealthState.READY
+            meta.expiresAtMillis != null && meta.expiresAtMillis <= nowMillis ->
+                MemberHealthState.SIGNED_OUT
+            isReady(meta, nowMillis, hasSecret) -> MemberHealthState.READY
             else -> MemberHealthState.PREPARING
         }
 }
+
+/**
+ * The one owner-facing state for a member, resolved in one place so the
+ * precedence is testable without Android: a disabled member is paused
+ * whatever stale item it carries, then a live "needs you" failure, then
+ * live work (matched by member id), then the readiness gate. A corrupt
+ * vault entry or a degraded (unopenable) vault is shown honestly as not
+ * responding — never dressed as ready, preparing, or signed out.
+ */
+@Suppress("LongParameterList") // The full health inputs, resolved in order.
+fun resolveMemberHealth(
+    enabled: Boolean,
+    needsYouFailure: FailureClass?,
+    working: Boolean,
+    meta: VaultEntryMeta?,
+    hasSecret: Boolean,
+    vaultUnreadable: Boolean,
+    nowMillis: Long,
+): MemberHealthState =
+    when {
+        !enabled -> MemberHealthState.PAUSED
+        vaultUnreadable -> MemberHealthState.NOT_RESPONDING
+        needsYouFailure != null -> healthStateFor(needsYouFailure)
+        working -> MemberHealthState.WORKING
+        else -> ReadinessGate.idleState(meta, nowMillis, enabled = true, hasSecret = hasSecret)
+    }
 
 /**
  * Single-flight renewal guard: one renewal per member at a time, because a

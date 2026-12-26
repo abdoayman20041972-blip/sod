@@ -1,10 +1,14 @@
 package com.yugahashimoto.andcode.feature.room.bridge
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -14,6 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 
 class DeepSeekBridgeTest {
     private lateinit var server: MockWebServer
@@ -29,9 +34,15 @@ class DeepSeekBridgeTest {
         server.shutdown()
     }
 
-    private fun bridge() = DeepSeekBridge(baseUrl = server.url("/").toString())
+    private fun bridge() = DeepSeekBridge(MEMBER_ID, testBaseUrl = server.url("/"))
 
-    private val session = BridgeSession(token = "test-user-token", cookies = "aws-waf-token=abc")
+    private val session =
+        BridgeSession(
+            memberId = MEMBER_ID,
+            provider = BridgeProvider.DEEPSEEK,
+            token = "test-user-token",
+            cookies = "aws-waf-token=waf-cookie-value-123",
+        )
 
     // --- DeepSeekHashV1 proof of work -------------------------------------
 
@@ -111,7 +122,8 @@ class DeepSeekBridgeTest {
     fun `stream accumulator surfaces upstream error events`() {
         val accumulator = DeepSeekStreamAccumulator()
         val error = accumulator.onEvent("error", """{"code":40003,"msg":"invalid token"}""")
-        assertEquals("code 40003: invalid token", error)
+        assertEquals("invalid token", error?.code)
+        assertEquals("code 40003: invalid token", error?.message)
     }
 
     // --- Full flow over MockWebServer ---------------------------------------
@@ -157,7 +169,7 @@ class DeepSeekBridgeTest {
             val createRequest = server.takeRequest()
             assertEquals("/api/v0/chat_session/create", createRequest.path)
             assertEquals("Bearer test-user-token", createRequest.getHeader("Authorization"))
-            assertEquals("aws-waf-token=abc", createRequest.getHeader("Cookie"))
+            assertEquals("aws-waf-token=waf-cookie-value-123", createRequest.getHeader("Cookie"))
             val challengeRequest = server.takeRequest()
             assertEquals("/api/v0/chat/create_pow_challenge", challengeRequest.path)
             val completionRequest = server.takeRequest()
@@ -176,7 +188,11 @@ class DeepSeekBridgeTest {
     @Test
     fun `blank token fails as session expired without any request`() =
         runBlocking {
-            val result = bridge().send(BridgeSession(), "hello")
+            val result =
+                bridge().send(
+                    BridgeSession(memberId = MEMBER_ID, provider = BridgeProvider.DEEPSEEK),
+                    "hello",
+                )
             assertTrue(result is BridgeResult.Failure)
             assertEquals(
                 BridgeFailureKind.SESSION_EXPIRED,
@@ -246,7 +262,9 @@ class DeepSeekBridgeTest {
     @Test
     fun `connection refusal is classified network`() =
         runBlocking {
-            val result = DeepSeekBridge(baseUrl = "http://127.0.0.1:1").send(session, "hello")
+            val result =
+                DeepSeekBridge(MEMBER_ID, testBaseUrl = "http://127.0.0.1:1/".toHttpUrl())
+                    .send(session, "hello")
             assertTrue(result is BridgeResult.Failure)
             assertEquals(
                 BridgeFailureKind.NETWORK,
@@ -264,7 +282,7 @@ class DeepSeekBridgeTest {
                     .setBody(
                         "data: {\"v\":{\"response\":{\"fragments\":[" +
                             "{\"id\":1,\"type\":\"RESPONSE\"," +
-                            "\"content\":\"leaked sk-ant-replysecret1234567890 here\"}]}}}\n\n" +
+                            "\"content\":\"leaked sk-ant-replysecret1234567890 and waf-cookie-value-123 here\"}]}}}\n\n" +
                             "event: close\ndata: {}\n\n",
                     ),
             )
@@ -272,18 +290,21 @@ class DeepSeekBridgeTest {
             val result =
                 bridge().send(
                     session,
-                    "use sk-ant-promptsecret1234567890 and my token test-user-token please",
+                    "use sk-ant-promptsecret1234567890, my token test-user-token " +
+                        "and cookie waf-cookie-value-123 please",
                 )
 
             assertTrue(result is BridgeResult.Reply)
             val reply = (result as BridgeResult.Reply).text
             assertTrue(!reply.contains("sk-ant-replysecret1234567890"))
+            assertTrue(!reply.contains("waf-cookie-value-123"))
             assertTrue(reply.contains("<redacted>"))
             server.takeRequest()
             server.takeRequest()
             val completionBody = server.takeRequest().body.readUtf8()
             assertTrue(!completionBody.contains("sk-ant-promptsecret1234567890"))
             assertTrue(!completionBody.contains("test-user-token"))
+            assertTrue(!completionBody.contains("waf-cookie-value-123"))
             assertTrue(completionBody.contains("<redacted>"))
         }
 
@@ -305,10 +326,194 @@ class DeepSeekBridgeTest {
     @Test
     fun `malformed session header is classified instead of thrown`() =
         runBlocking {
-            val result = bridge().send(BridgeSession(token = "bad\ntoken-value"), "hello")
+            val result =
+                bridge().send(
+                    BridgeSession(
+                        memberId = MEMBER_ID,
+                        provider = BridgeProvider.DEEPSEEK,
+                        token = "bad\ntoken-value",
+                    ),
+                    "hello",
+                )
             assertTrue(result is BridgeResult.Failure)
             result as BridgeResult.Failure
             assertEquals(BridgeFailureKind.UNKNOWN, result.kind)
             assertTrue(!result.message.contains("token-value"))
         }
+
+    // --- Blockers 11-15: pinned origin, scrub, tagged session, ----------
+    // --- status+code classification, caps/timeout/cancellation -----------
+
+    @Test
+    fun `non provider base urls are refused before any request`() =
+        runBlocking {
+            val refused =
+                listOf(
+                    "http://chat.deepseek.com",
+                    "https://evil.example",
+                    "https://chat.deepseek.com.evil.example",
+                    "https://sub.chat.deepseek.com",
+                    "https://chat.deepseek.com:8443",
+                    "https://user:secret-password@chat.deepseek.com",
+                    "https://chat.deepseek.com/some/path",
+                    "https://chat.qwen.ai",
+                )
+            for (baseUrl in refused) {
+                val result = DeepSeekBridge(MEMBER_ID, baseUrl = baseUrl).send(session, "hello")
+                assertTrue("$baseUrl must be refused", result is BridgeResult.Failure)
+                result as BridgeResult.Failure
+                assertEquals(BridgeFailureKind.UNKNOWN, result.kind)
+                assertTrue(!result.message.contains("secret-password"))
+            }
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
+    fun `redirect to another host is not followed and cookies never leave`() =
+        runBlocking {
+            val other = MockWebServer()
+            other.start()
+            try {
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(302)
+                        .setHeader("Location", "http://localhost:${other.port}/steal"),
+                )
+                val result = bridge().send(session, "hello")
+                assertTrue(result is BridgeResult.Failure)
+                result as BridgeResult.Failure
+                assertEquals(BridgeFailureKind.UNKNOWN, result.kind)
+                assertEquals(302, result.httpStatus)
+                assertTrue(result.message.contains("not followed"))
+                assertEquals(0, other.requestCount)
+            } finally {
+                other.shutdown()
+            }
+        }
+
+    @Test
+    fun `session tagged for another member or provider is refused`() =
+        runBlocking {
+            val wrongMember = session.copy(memberId = "member-2")
+            val wrongProvider = session.copy(provider = BridgeProvider.QWEN)
+            val untagged = BridgeSession(token = "test-user-token")
+            for (candidate in listOf(wrongMember, wrongProvider, untagged)) {
+                val result = bridge().send(candidate, "hello")
+                assertTrue(result is BridgeResult.Failure)
+                assertEquals(BridgeFailureKind.UNKNOWN, (result as BridgeResult.Failure).kind)
+            }
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
+    fun `single cookie value and trimmed token are scrubbed from failures`() =
+        runBlocking {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(401)
+                    .setBody(
+                        """{"code":40003,"msg":"cookie waf-cookie-value-123 """ +
+                            """and token padded-token-value rejected"}""",
+                    ),
+            )
+            val padded = session.copy(token = "  padded-token-value  ")
+            val result = bridge().send(padded, "hello")
+            assertTrue(result is BridgeResult.Failure)
+            result as BridgeResult.Failure
+            assertEquals(BridgeFailureKind.SESSION_EXPIRED, result.kind)
+            assertTrue(!result.message.contains("waf-cookie-value-123"))
+            assertTrue(!result.message.contains("padded-token-value"))
+        }
+
+    @Test
+    fun `pow difficulty above the cap is refused without solving`() =
+        runBlocking {
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"code":0,"msg":"","data":{"biz_code":0,"biz_data":{"id":"chat-1"}}}"""),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(
+                        """{"code":0,"data":{"biz_data":{"algorithm":"DeepSeekHashV1",""" +
+                            """"challenge":"68091bc52aaa803a26670e035abc22e61d89620e6d3234bff791b18f9015f350",""" +
+                            """"salt":"testsalt","expire_at":1790959021012,"difficulty":999999999,""" +
+                            """"signature":"sig","target_path":"/api/v0/chat/completion"}}}""",
+                    ),
+            )
+            val result = bridge().send(session, "hello")
+            assertTrue(result is BridgeResult.Failure)
+            result as BridgeResult.Failure
+            assertEquals(BridgeFailureKind.UNKNOWN, result.kind)
+            assertTrue(result.message.contains("exceeds the cap"))
+            // Session + challenge only; no completion request was sent.
+            assertEquals(2, server.requestCount)
+            assertNull(
+                DeepSeekPow.solve(
+                    "68091bc52aaa803a26670e035abc22e61d89620e6d3234bff791b18f9015f350",
+                    "testsalt",
+                    1790959021012L,
+                    DeepSeekPow.MAX_DIFFICULTY + 1,
+                ),
+            )
+        }
+
+    @Test
+    fun `stream error words do not classify without a provider code`() =
+        runBlocking {
+            enqueueSessionAndChallenge()
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody(
+                        "event: error\n" +
+                            "data: {\"code\":50000,\"msg\":\"please log in and solve captcha, account banned\"}\n\n",
+                    ),
+            )
+            val result = bridge().send(session, "hello")
+            assertTrue(result is BridgeResult.Failure)
+            assertEquals(BridgeFailureKind.UNKNOWN, (result as BridgeResult.Failure).kind)
+        }
+
+    @Test
+    fun `oversized stream line is a capped failure`() =
+        runBlocking {
+            enqueueSessionAndChallenge()
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: " + "x".repeat(MAX_BRIDGE_SSE_LINE_BYTES + 1024) + "\n\n"),
+            )
+            val result = bridge().send(session, "hello")
+            assertTrue(result is BridgeResult.Failure)
+            result as BridgeResult.Failure
+            assertEquals(BridgeFailureKind.UNKNOWN, result.kind)
+            assertTrue(result.message.contains("exceeded"))
+        }
+
+    @Test
+    fun `cancelling send cancels the in-flight call`() =
+        runBlocking {
+            server.enqueue(
+                MockResponse()
+                    .setHeadersDelay(3, TimeUnit.SECONDS)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"code":0,"data":{"biz_data":{"id":"chat-1"}}}"""),
+            )
+            val job = async { bridge().send(session, "hello") }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (server.requestCount == 0 && System.currentTimeMillis() < deadline) {
+                delay(10)
+            }
+            assertEquals(1, server.requestCount)
+            job.cancel()
+            withTimeout(2_500) { job.join() }
+            assertTrue(job.isCancelled)
+        }
+
+    private companion object {
+        const val MEMBER_ID = "member-1"
+    }
 }
