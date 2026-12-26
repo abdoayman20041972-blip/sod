@@ -67,7 +67,15 @@ class RuntimeRoomAgentGatewayTest {
 
         override fun observeRooms(): Flow<List<RoomEntity>> = flowOf(emptyList())
 
-        override suspend fun room(roomId: String): RoomEntity? = null
+        override suspend fun room(roomId: String): RoomEntity? =
+            RoomEntity(
+                id = roomId,
+                title = "room",
+                workspacePath = "/workspace/room",
+                state = "active",
+                createdAtMillis = 1,
+                updatedAtMillis = 1,
+            )
 
         override suspend fun upsertRoom(room: RoomEntity) = Unit
 
@@ -159,7 +167,17 @@ class RuntimeRoomAgentGatewayTest {
         // Phase 5e member/profile surface (the fake keeps no members).
         override fun observeAllMembers(): Flow<List<MemberEntity>> = flowOf(emptyList())
 
-        override suspend fun member(memberId: String): MemberEntity? = null
+        override suspend fun member(memberId: String): MemberEntity? =
+            MemberEntity(
+                id = memberId,
+                roomId = "room",
+                displayName = memberId,
+                mentionSlug = memberId,
+                role = "member",
+                accountProfileId = "acct-opencode",
+                toolId = "opencode",
+                permission = "WRITE_WITH_APPROVAL",
+            )
 
         override suspend fun deleteMember(memberId: String) = Unit
 
@@ -169,6 +187,22 @@ class RuntimeRoomAgentGatewayTest {
         ) = Unit
 
         override suspend fun deleteMemberSessions(memberId: String) = Unit
+
+        override suspend fun deleteRoom(roomId: String) = Unit
+
+        override suspend fun deleteMembersOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteMemberSessionsOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteMessagesOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteTasksOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteRunsOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteApprovalRecordsOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteAuditEventsOfRoom(roomId: String) = Unit
 
         // Phase 5f audit trail: append-only in the fake too.
         override suspend fun insertAuditEvent(event: RoomAuditEventEntity) {

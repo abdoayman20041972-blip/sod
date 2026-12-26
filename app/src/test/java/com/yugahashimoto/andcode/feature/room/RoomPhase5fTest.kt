@@ -325,7 +325,15 @@ class RoomPhase5fTest {
 
         override fun observeRooms(): Flow<List<RoomEntity>> = flowOf(emptyList())
 
-        override suspend fun room(roomId: String): RoomEntity? = null
+        override suspend fun room(roomId: String): RoomEntity? =
+            RoomEntity(
+                id = roomId,
+                title = "room",
+                workspacePath = "/workspace/room",
+                state = "active",
+                createdAtMillis = 1,
+                updatedAtMillis = 1,
+            )
 
         override suspend fun upsertRoom(room: RoomEntity) = Unit
 
@@ -369,6 +377,22 @@ class RoomPhase5fTest {
         override suspend fun latestMemberSession(memberId: String): MemberSessionEntity? = null
 
         override suspend fun deleteMemberSessions(memberId: String) = Unit
+
+        override suspend fun deleteRoom(roomId: String) = Unit
+
+        override suspend fun deleteMembersOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteMemberSessionsOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteMessagesOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteTasksOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteRunsOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteApprovalRecordsOfRoom(roomId: String) = Unit
+
+        override suspend fun deleteAuditEventsOfRoom(roomId: String) = Unit
 
         override suspend fun insertMessage(message: RoomMessageEntity) {
             messages += message

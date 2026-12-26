@@ -2,6 +2,8 @@ package com.yugahashimoto.andcode.data.room
 
 import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 /**
@@ -25,8 +27,32 @@ class RoomRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     private val knownSecrets: () -> Collection<String> = { emptyList() },
 ) {
+    /**
+     * Serializes room-row writes against whole-room deletion. A write that
+     * lands after its room was deleted (a late audit event, a dismissed
+     * interrupted turn's message, a member edit racing the deletion) is
+     * dropped instead of resurrecting an orphan row for a room that no
+     * longer exists; the existence check and the insert happen under the
+     * same lock the deletion cascade holds.
+     */
+    private val roomWriteMutex = Mutex()
+
     /** Append-only audit trail and approval-record reads (5f). */
-    val audit: RoomAuditStore = RoomAuditStore(dao, clock, knownSecrets)
+    val audit: RoomAuditStore = RoomAuditStore(dao, clock, knownSecrets, roomWriteMutex)
+
+    /** Runs [block] under the room-write lock only while [roomId] still exists. */
+    private suspend fun writeIfRoomExists(
+        roomId: String,
+        block: suspend () -> Unit,
+    ): Boolean =
+        roomWriteMutex.withLock {
+            if (dao.room(roomId) == null) {
+                false
+            } else {
+                block()
+                true
+            }
+        }
 
     private fun report(text: String) = SecretRedaction.redactWithReport(text, knownSecrets())
 
@@ -54,6 +80,16 @@ class RoomRepository(
 
     suspend fun deleteMemberSessions(memberId: String) = dao.deleteMemberSessions(memberId)
 
+    /**
+     * Deletes one room and every local row that belongs to it: member session
+     * bindings, members, messages, tasks, runs, approval records, and audit
+     * events. Account profiles, tool sign-ins, and workspace files are not
+     * room rows and are deliberately left untouched.
+     */
+    suspend fun deleteRoom(roomId: String) {
+        roomWriteMutex.withLock { dao.deleteRoomCascade(roomId) }
+    }
+
     suspend fun clearOtherLeaders(
         roomId: String,
         exceptMemberId: String,
@@ -78,8 +114,13 @@ class RoomRepository(
     suspend fun upsertMember(member: MemberEntity) {
         val name = report(member.displayName)
         val role = report(member.role)
-        dao.upsertMember(member.copy(displayName = name.text, role = role.text))
-        recordRedaction(member.roomId, "SYSTEM", member.id, member.mentionSlug, "member", name, role)
+        val stored =
+            writeIfRoomExists(member.roomId) {
+                dao.upsertMember(member.copy(displayName = name.text, role = role.text))
+            }
+        if (stored) {
+            recordRedaction(member.roomId, "SYSTEM", member.id, member.mentionSlug, "member", name, role)
+        }
     }
 
     suspend fun appendMessage(
@@ -90,20 +131,39 @@ class RoomRepository(
         handoffDepth: Int = 0,
     ): RoomMessageEntity {
         val report = report(text)
-        val message =
-            RoomMessageEntity(
+        var message: RoomMessageEntity? = null
+        val stored =
+            writeIfRoomExists(roomId) {
+                val built =
+                    RoomMessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        roomId = roomId,
+                        seq = dao.maxSeq(roomId) + 1,
+                        authorKind = authorKind,
+                        authorMemberId = authorMemberId,
+                        text = report.text,
+                        handoffDepth = handoffDepth,
+                        createdAtMillis = clock(),
+                    )
+                dao.insertMessage(built)
+                message = built
+            }
+        if (stored) {
+            recordRedaction(roomId, authorKind, authorMemberId, null, "message", report)
+        }
+        // A room deleted under this append stores nothing; the returned
+        // entity is then only the would-be message, never a stored row.
+        return message
+            ?: RoomMessageEntity(
                 id = UUID.randomUUID().toString(),
                 roomId = roomId,
-                seq = dao.maxSeq(roomId) + 1,
+                seq = 0,
                 authorKind = authorKind,
                 authorMemberId = authorMemberId,
                 text = report.text,
                 handoffDepth = handoffDepth,
                 createdAtMillis = clock(),
             )
-        dao.insertMessage(message)
-        recordRedaction(roomId, authorKind, authorMemberId, null, "message", report)
-        return message
     }
 
     suspend fun messagesAfter(
@@ -139,19 +199,24 @@ class RoomRepository(
         createdAtMillis: Long,
     ) {
         val report = report(text)
-        dao.insertMessage(
-            RoomMessageEntity(
-                id = UUID.randomUUID().toString(),
-                roomId = roomId,
-                seq = seq,
-                authorKind = authorKind,
-                authorMemberId = authorMemberId,
-                text = report.text,
-                handoffDepth = handoffDepth,
-                createdAtMillis = createdAtMillis,
-            ),
-        )
-        recordRedaction(roomId, authorKind, authorMemberId, null, "message", report)
+        val stored =
+            writeIfRoomExists(roomId) {
+                dao.insertMessage(
+                    RoomMessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        roomId = roomId,
+                        seq = seq,
+                        authorKind = authorKind,
+                        authorMemberId = authorMemberId,
+                        text = report.text,
+                        handoffDepth = handoffDepth,
+                        createdAtMillis = createdAtMillis,
+                    ),
+                )
+            }
+        if (stored) {
+            recordRedaction(roomId, authorKind, authorMemberId, null, "message", report)
+        }
     }
 
     suspend fun updateLastSeenSeq(
@@ -161,14 +226,24 @@ class RoomRepository(
 
     suspend fun latestMemberSession(memberId: String): MemberSessionEntity? = dao.latestMemberSession(memberId)
 
-    suspend fun upsertMemberSession(session: MemberSessionEntity) = dao.upsertMemberSession(session)
+    suspend fun upsertMemberSession(session: MemberSessionEntity) {
+        roomWriteMutex.withLock {
+            if (dao.member(session.memberId) != null) {
+                dao.upsertMemberSession(session)
+            }
+        }
+    }
 
-    suspend fun upsertRun(run: RunEntity) = dao.upsertRun(run)
+    suspend fun upsertRun(run: RunEntity) {
+        writeIfRoomExists(run.roomId) { dao.upsertRun(run) }
+    }
 
     suspend fun upsertApprovalRecord(record: ApprovalRecordEntity) {
-        dao.upsertApprovalRecord(
-            record.copy(description = scrub(record.description)),
-        )
+        writeIfRoomExists(record.roomId) {
+            dao.upsertApprovalRecord(
+                record.copy(description = scrub(record.description)),
+            )
+        }
     }
 
     // --- Phase 5c: task cards and the honest usage counter ---
@@ -179,10 +254,15 @@ class RoomRepository(
         val title = report(task.title)
         val brief = report(task.brief)
         val result = report(task.resultSummary)
-        dao.upsertTask(
-            task.copy(title = title.text, brief = brief.text, resultSummary = result.text),
-        )
-        recordRedaction(task.roomId, "SYSTEM", task.assigneeMemberId, null, "task", title, brief, result)
+        val stored =
+            writeIfRoomExists(task.roomId) {
+                dao.upsertTask(
+                    task.copy(title = title.text, brief = brief.text, resultSummary = result.text),
+                )
+            }
+        if (stored) {
+            recordRedaction(task.roomId, "SYSTEM", task.assigneeMemberId, null, "task", title, brief, result)
+        }
     }
 
     suspend fun runs(roomId: String): List<RunEntity> = dao.runs(roomId)

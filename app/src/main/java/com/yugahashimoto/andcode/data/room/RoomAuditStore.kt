@@ -2,6 +2,8 @@ package com.yugahashimoto.andcode.data.room
 
 import com.yugahashimoto.andcode.core.security.SecretRedaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 /**
@@ -19,6 +21,8 @@ class RoomAuditStore(
     private val dao: RoomDao,
     private val clock: () -> Long = System::currentTimeMillis,
     private val knownSecrets: () -> Collection<String> = { emptyList() },
+    /** Shared with [RoomRepository] so a late event cannot outlive its room. */
+    private val roomWriteMutex: Mutex = Mutex(),
 ) {
     @Suppress("LongParameterList") // One structured audit event; see class doc.
     suspend fun append(
@@ -49,7 +53,14 @@ class RoomAuditStore(
                 detail = SecretRedaction.redact(detail, knownSecrets()).take(MAX_DETAIL_CHARS),
                 createdAtMillis = clock(),
             )
-        dao.insertAuditEvent(event)
+        // An event that lands after its room was deleted is dropped, never
+        // stored as an orphan: the check and the insert hold the same lock
+        // the deletion cascade holds. The returned event is then unstored.
+        roomWriteMutex.withLock {
+            if (dao.room(roomId) != null) {
+                dao.insertAuditEvent(event)
+            }
+        }
         return event
     }
 
