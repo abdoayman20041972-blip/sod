@@ -20,6 +20,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import java.io.IOException
 import java.util.Base64
 
@@ -128,26 +129,43 @@ internal object DeepSeekPow {
     private const val DIGEST_BYTES = 32
 
     // Keccak-f[1600] round constants (iota), standard values.
-    private val roundConstants = longArrayOf(
-        0x0000000000000001, 0x0000000000008082u.toLong(), 0x800000000000808Au.toLong(),
-        0x8000000080008000u.toLong(), 0x000000000000808B, 0x0000000080000001,
-        0x8000000080008081u.toLong(), 0x8000000000008009, 0x000000000000008A,
-        0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
-        0x000000008000808B, 0x800000000000008Bu.toLong(), 0x8000000000008089,
-        0x8000000000008003u.toLong(), 0x8000000000008002u.toLong(),
-        0x8000000000000080u.toLong(), 0x000000000000800A, 0x800000008000000Au.toLong(),
-        0x8000000080008081u.toLong(), 0x8000000000008080u.toLong(),
-        0x0000000080000001, 0x8000000080008008u.toLong(),
-    )
+    private val roundConstants =
+        longArrayOf(
+            0x0000000000000001,
+            0x0000000000008082u.toLong(),
+            0x800000000000808Au.toLong(),
+            0x8000000080008000u.toLong(),
+            0x000000000000808B,
+            0x0000000080000001,
+            0x8000000080008081u.toLong(),
+            0x8000000000008009,
+            0x000000000000008A,
+            0x0000000000000088,
+            0x0000000080008009,
+            0x000000008000000A,
+            0x000000008000808B,
+            0x800000000000008Bu.toLong(),
+            0x8000000000008089,
+            0x8000000000008003u.toLong(),
+            0x8000000000008002u.toLong(),
+            0x8000000000000080u.toLong(),
+            0x000000000000800A,
+            0x800000008000000Au.toLong(),
+            0x8000000080008081u.toLong(),
+            0x8000000000008080u.toLong(),
+            0x0000000080000001,
+            0x8000000080008008u.toLong(),
+        )
 
     // Rho rotation offsets indexed [x][y], standard Keccak values.
-    private val rotations = arrayOf(
-        intArrayOf(0, 36, 3, 41, 18),
-        intArrayOf(1, 44, 10, 45, 2),
-        intArrayOf(62, 6, 43, 15, 61),
-        intArrayOf(28, 55, 25, 21, 56),
-        intArrayOf(27, 20, 39, 8, 14),
-    )
+    private val rotations =
+        arrayOf(
+            intArrayOf(0, 36, 3, 41, 18),
+            intArrayOf(1, 44, 10, 45, 2),
+            intArrayOf(62, 6, 43, 15, 61),
+            intArrayOf(28, 55, 25, 21, 56),
+            intArrayOf(27, 20, 39, 8, 14),
+        )
 
     fun hash(data: ByteArray): ByteArray {
         val state = LongArray(25)
@@ -192,20 +210,21 @@ internal object DeepSeekPow {
         var nonce = 0L
         while (nonce < difficulty) {
             if (nonce % 8192L == 0L && !shouldContinue()) return null
-            val digest = if (singleBlock) {
-                val block = ByteArray(RATE)
-                prefix.copyInto(block)
-                val digits = nonce.toString().toByteArray(Charsets.US_ASCII)
-                digits.copyInto(block, prefix.size)
-                block[prefix.size + digits.size] = 0x06
-                block[RATE - 1] = (block[RATE - 1].toInt() or 0x80).toByte()
-                val state = LongArray(25)
-                absorbBlock(state, block, 0)
-                permute(state)
-                squeeze(state)
-            } else {
-                hash(prefix + nonce.toString().toByteArray(Charsets.US_ASCII))
-            }
+            val digest =
+                if (singleBlock) {
+                    val block = ByteArray(RATE)
+                    prefix.copyInto(block)
+                    val digits = nonce.toString().toByteArray(Charsets.US_ASCII)
+                    digits.copyInto(block, prefix.size)
+                    block[prefix.size + digits.size] = 0x06
+                    block[RATE - 1] = (block[RATE - 1].toInt() or 0x80).toByte()
+                    val state = LongArray(25)
+                    absorbBlock(state, block, 0)
+                    permute(state)
+                    squeeze(state)
+                } else {
+                    hash(prefix + nonce.toString().toByteArray(Charsets.US_ASCII))
+                }
             if (digest.contentEquals(target)) return nonce
             nonce++
         }
@@ -443,10 +462,11 @@ class DeepSeekBridge(
                 "no DeepSeek session token is saved for this member; sign in again in the member setup",
             )
         }
-        val safePrompt = SecretRedaction.redact(
-            prompt,
-            knownSecrets = listOfNotNull(session.token, session.cookies),
-        )
+        val safePrompt =
+            SecretRedaction.redact(
+                prompt,
+                knownSecrets = listOfNotNull(session.token, session.cookies),
+            )
         return try {
             withContext(Dispatchers.IO) { sendBlocking(session, token, safePrompt) }
         } catch (error: CancellationException) {
@@ -463,24 +483,27 @@ class DeepSeekBridge(
         token: String,
         prompt: String,
     ): BridgeResult {
-        val chatSessionId = when (val created = createChatSession(session, token)) {
-            is Step.Ok -> created.value
-            is Step.Failed -> return created.failure
-        }
-        val challenge = when (val fetched = fetchPowChallenge(session, token)) {
-            is Step.Ok -> fetched.value
-            is Step.Failed -> return fetched.failure
-        }
+        val chatSessionId =
+            when (val created = createChatSession(session, token)) {
+                is Step.Ok -> created.value
+                is Step.Failed -> return created.failure
+            }
+        val challenge =
+            when (val fetched = fetchPowChallenge(session, token)) {
+                is Step.Ok -> fetched.value
+                is Step.Failed -> return fetched.failure
+            }
         val context = currentCoroutineContext()
-        val answer = withContext(Dispatchers.Default) {
-            DeepSeekPow.solve(
-                challengeHex = challenge.challenge,
-                salt = challenge.salt,
-                expireAt = challenge.expireAt,
-                difficulty = challenge.difficulty,
-                shouldContinue = { context.isActive },
-            )
-        }
+        val answer =
+            withContext(Dispatchers.Default) {
+                DeepSeekPow.solve(
+                    challengeHex = challenge.challenge,
+                    salt = challenge.salt,
+                    expireAt = challenge.expireAt,
+                    difficulty = challenge.difficulty,
+                    shouldContinue = { context.isActive },
+                )
+            }
         context.ensureActive()
         if (answer == null) {
             return BridgeResult.Failure(
@@ -513,12 +536,14 @@ class DeepSeekBridge(
         token: String,
     ): Step<String> {
         val body = buildJsonObject { put("agent", "chat") }.toString()
-        val data = when (val result = postEnvelope(session, token, "/api/v0/chat_session/create", body)) {
-            is Step.Ok -> result.value
-            is Step.Failed -> return result
-        }
-        val id = data.stringField("id")
-            ?: (data["chat_session"] as? JsonObject)?.stringField("id")
+        val data =
+            when (val result = postEnvelope(session, token, "/api/v0/chat_session/create", body)) {
+                is Step.Ok -> result.value
+                is Step.Failed -> return result
+            }
+        val id =
+            data.stringField("id")
+                ?: (data["chat_session"] as? JsonObject)?.stringField("id")
         return if (id.isNullOrBlank()) {
             Step.Failed(
                 BridgeResult.Failure(
@@ -536,29 +561,32 @@ class DeepSeekBridge(
         token: String,
     ): Step<PowChallenge> {
         val body = buildJsonObject { put("target_path", COMPLETION_PATH) }.toString()
-        val data = when (val result = postEnvelope(session, token, "/api/v0/chat/create_pow_challenge", body)) {
-            is Step.Ok -> result.value
-            is Step.Failed -> return result
-        }
+        val data =
+            when (val result = postEnvelope(session, token, "/api/v0/chat/create_pow_challenge", body)) {
+                is Step.Ok -> result.value
+                is Step.Failed -> return result
+            }
         // The challenge fields arrive either flat or nested under "challenge".
         val nested = data["challenge"] as? JsonObject
         val fields = nested ?: data
-        val challenge = PowChallenge(
-            algorithm = fields.stringField("algorithm") ?: data.stringField("algorithm") ?: "DeepSeekHashV1",
-            challenge = fields.stringField("challenge") ?: data.stringField("challenge").orEmpty(),
-            salt = fields.stringField("salt") ?: data.stringField("salt").orEmpty(),
-            expireAt = fields.longField("expire_at") ?: data.longField("expire_at") ?: 0L,
-            difficulty = fields.longField("difficulty") ?: data.longField("difficulty") ?: 0L,
-            signature = fields.stringField("signature") ?: data.stringField("signature").orEmpty(),
-            targetPath = fields.stringField("target_path") ?: data.stringField("target_path") ?: COMPLETION_PATH,
-        )
-        return when {
-            challenge.algorithm != "DeepSeekHashV1" -> Step.Failed(
-                BridgeResult.Failure(
-                    BridgeFailureKind.UNKNOWN,
-                    "DeepSeek asked for unsupported proof-of-work algorithm ${challenge.algorithm}",
-                ),
+        val challenge =
+            PowChallenge(
+                algorithm = fields.stringField("algorithm") ?: data.stringField("algorithm") ?: "DeepSeekHashV1",
+                challenge = fields.stringField("challenge") ?: data.stringField("challenge").orEmpty(),
+                salt = fields.stringField("salt") ?: data.stringField("salt").orEmpty(),
+                expireAt = fields.longField("expire_at") ?: data.longField("expire_at") ?: 0L,
+                difficulty = fields.longField("difficulty") ?: data.longField("difficulty") ?: 0L,
+                signature = fields.stringField("signature") ?: data.stringField("signature").orEmpty(),
+                targetPath = fields.stringField("target_path") ?: data.stringField("target_path") ?: COMPLETION_PATH,
             )
+        return when {
+            challenge.algorithm != "DeepSeekHashV1" ->
+                Step.Failed(
+                    BridgeResult.Failure(
+                        BridgeFailureKind.UNKNOWN,
+                        "DeepSeek asked for unsupported proof-of-work algorithm ${challenge.algorithm}",
+                    ),
+                )
             challenge.challenge.isBlank() || challenge.salt.isBlank() || challenge.difficulty <= 0 ->
                 Step.Failed(
                     BridgeResult.Failure(
@@ -574,14 +602,15 @@ class DeepSeekBridge(
         challenge: PowChallenge,
         answer: Long,
     ): String {
-        val payload = buildJsonObject {
-            put("algorithm", challenge.algorithm)
-            put("challenge", challenge.challenge)
-            put("salt", challenge.salt)
-            put("answer", answer)
-            put("signature", challenge.signature)
-            put("target_path", challenge.targetPath)
-        }.toString()
+        val payload =
+            buildJsonObject {
+                put("algorithm", challenge.algorithm)
+                put("challenge", challenge.challenge)
+                put("salt", challenge.salt)
+                put("answer", answer)
+                put("signature", challenge.signature)
+                put("target_path", challenge.targetPath)
+            }.toString()
         return Base64.getEncoder().encodeToString(payload.toByteArray(Charsets.UTF_8))
     }
 
@@ -592,7 +621,48 @@ class DeepSeekBridge(
         prompt: String,
         powHeader: String,
     ): BridgeResult {
-        val body = buildJsonObject {
+        val body = completionBody(chatSessionId, prompt)
+        val request =
+            requestBuilder(session, token, COMPLETION_PATH)
+                .header("x-ds-pow-response", powHeader)
+                .header("Accept", "text/event-stream")
+                .post(body.toRequestBody(bridgeJsonMediaType))
+                .build()
+        return httpClient.newCall(request).execute().use { response ->
+            val wafAction = response.header("x-amzn-waf-action")
+            val responseBody = response.body
+            when {
+                !response.isSuccessful || wafAction != null ->
+                    bridgeHttpFailure(
+                        PROVIDER,
+                        response.code,
+                        responseBody?.string().orEmpty(),
+                        session,
+                        wafAction,
+                    )
+                responseBody == null ->
+                    BridgeResult.Failure(
+                        BridgeFailureKind.UNKNOWN,
+                        "DeepSeek completion returned no body",
+                        response.code,
+                    )
+                // A JSON body here is an envelope error (e.g.
+                // CHALLENGE_REQUIRED with HTTP 200), never a stream.
+                response.header("Content-Type")?.contains("application/json") == true -> {
+                    val errorBody = responseBody.string()
+                    envelopeFailure(errorBody, response.code, session)
+                        ?: bridgeHttpFailure(PROVIDER, response.code, errorBody, session)
+                }
+                else -> readStreamReply(responseBody, response.code, session)
+            }
+        }
+    }
+
+    private fun completionBody(
+        chatSessionId: String,
+        prompt: String,
+    ): String =
+        buildJsonObject {
             put("chat_session_id", chatSessionId)
             put("parent_message_id", JsonNull)
             put("model_type", "default")
@@ -603,60 +673,33 @@ class DeepSeekBridge(
             put("action", JsonNull)
             put("preempt", false)
         }.toString()
-        val request = requestBuilder(session, token, COMPLETION_PATH)
-            .header("x-ds-pow-response", powHeader)
-            .header("Accept", "text/event-stream")
-            .post(body.toRequestBody(bridgeJsonMediaType))
-            .build()
-        return httpClient.newCall(request).execute().use { response ->
-            val wafAction = response.header("x-amzn-waf-action")
-            val responseBody = response.body
-            when {
-                !response.isSuccessful || wafAction != null -> bridgeHttpFailure(
-                    PROVIDER,
-                    response.code,
-                    responseBody?.string().orEmpty(),
-                    session,
-                    wafAction,
+
+    private fun readStreamReply(
+        responseBody: ResponseBody,
+        httpStatus: Int,
+        session: BridgeSession,
+    ): BridgeResult {
+        val accumulator = DeepSeekStreamAccumulator()
+        var streamError: String? = null
+        readBridgeSse(responseBody.source()) { event, data ->
+            streamError = accumulator.onEvent(event, data)
+            streamError == null && event != "close"
+        }
+        val text = accumulator.replyText.trim()
+        return when {
+            streamError != null ->
+                BridgeResult.Failure(
+                    kind = classifyBridgeFailure(httpStatus, streamError!!),
+                    message = scrubBridgeMessage("DeepSeek stream failed: $streamError", session),
+                    httpStatus = httpStatus,
                 )
-                responseBody == null -> BridgeResult.Failure(
+            text.isEmpty() ->
+                BridgeResult.Failure(
                     BridgeFailureKind.UNKNOWN,
-                    "DeepSeek completion returned no body",
-                    response.code,
+                    "DeepSeek returned an empty reply; nothing was imported",
+                    httpStatus,
                 )
-                // A JSON body here is an envelope error (e.g.
-                // CHALLENGE_REQUIRED with HTTP 200), never a stream.
-                response.header("Content-Type")?.contains("application/json") == true -> {
-                    val errorBody = responseBody.string()
-                    envelopeFailure(errorBody, response.code, session)
-                        ?: bridgeHttpFailure(PROVIDER, response.code, errorBody, session)
-                }
-                else -> {
-                    val accumulator = DeepSeekStreamAccumulator()
-                    var streamError: String? = null
-                    readBridgeSse(responseBody.source()) { event, data ->
-                        streamError = accumulator.onEvent(event, data)
-                        streamError == null && event != "close"
-                    }
-                    val text = accumulator.replyText.trim()
-                    when {
-                        streamError != null -> BridgeResult.Failure(
-                            kind = classifyBridgeFailure(response.code, streamError!!),
-                            message = scrubBridgeMessage(
-                                "DeepSeek stream failed: $streamError",
-                                session,
-                            ),
-                            httpStatus = response.code,
-                        )
-                        text.isEmpty() -> BridgeResult.Failure(
-                            BridgeFailureKind.UNKNOWN,
-                            "DeepSeek returned an empty reply; nothing was imported",
-                            response.code,
-                        )
-                        else -> BridgeResult.Reply(ExternalBoundary.sanitizeReply(text))
-                    }
-                }
-            }
+            else -> BridgeResult.Reply(ExternalBoundary.sanitizeReply(text))
         }
     }
 
@@ -667,9 +710,10 @@ class DeepSeekBridge(
         path: String,
         body: String,
     ): Step<JsonObject> {
-        val request = requestBuilder(session, token, path)
-            .post(body.toRequestBody(bridgeJsonMediaType))
-            .build()
+        val request =
+            requestBuilder(session, token, path)
+                .post(body.toRequestBody(bridgeJsonMediaType))
+                .build()
         httpClient.newCall(request).execute().use { response ->
             val responseBody = response.body?.string().orEmpty()
             val wafAction = response.header("x-amzn-waf-action")
@@ -719,10 +763,11 @@ class DeepSeekBridge(
             val bizMsg = data?.stringField("biz_msg")?.takeIf { it.isNotBlank() } ?: body
             return BridgeResult.Failure(
                 kind = classifyBridgeFailure(httpStatus, "$bizCode $bizMsg"),
-                message = scrubBridgeMessage(
-                    "DeepSeek bridge failed (biz_code $bizCode): ${bridgeSnippet(bizMsg)}",
-                    session,
-                ),
+                message =
+                    scrubBridgeMessage(
+                        "DeepSeek bridge failed (biz_code $bizCode): ${bridgeSnippet(bizMsg)}",
+                        session,
+                    ),
                 httpStatus = httpStatus,
             )
         }
@@ -740,15 +785,16 @@ class DeepSeekBridge(
         token: String,
         path: String,
     ): Request.Builder {
-        val builder = Request.Builder()
-            .url(root + path)
-            .header("Authorization", "Bearer $token")
-            .header("Accept", "*/*")
-            .header("x-client-version", CLIENT_VERSION)
-            .header("x-client-platform", "web")
-            .header("x-client-bundle-id", "com.deepseek.chat")
-            .header("Origin", "https://chat.deepseek.com")
-            .header("Referer", "https://chat.deepseek.com/")
+        val builder =
+            Request.Builder()
+                .url(root + path)
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "*/*")
+                .header("x-client-version", CLIENT_VERSION)
+                .header("x-client-platform", "web")
+                .header("x-client-bundle-id", "com.deepseek.chat")
+                .header("Origin", "https://chat.deepseek.com")
+                .header("Referer", "https://chat.deepseek.com/")
         session.cookies?.takeIf { it.isNotBlank() }?.let { builder.header("Cookie", it) }
         return builder
     }

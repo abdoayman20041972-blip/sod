@@ -201,8 +201,10 @@ class InstinctReplyCollector(
     }
 
     /** A peer-bot message with text that belongs to this turn (see [isThisTurn]). */
-    private fun isReplyCandidate(event: BusinessMessageEvent): Boolean =
-        isPeerMessage(event) && event.fromIsBot && event.text.isNotBlank() && isThisTurn(event)
+    private fun isReplyCandidate(event: BusinessMessageEvent): Boolean {
+        val isTextReply = event.fromIsBot && event.text.isNotBlank()
+        return isPeerMessage(event) && isTextReply && isThisTurn(event)
+    }
 
     /**
      * Already collected (an edit/redelivery of reply text) or newer than every
@@ -211,11 +213,10 @@ class InstinctReplyCollector(
     private fun isThisTurn(event: BusinessMessageEvent): Boolean =
         event.messageId in textsById || event.messageId > (sentIds.maxOrNull() ?: 0L)
 
-    private fun isPeerMessage(event: BusinessMessageEvent): Boolean =
-        event.chatId == peerChatId &&
-            isOwnConnection(event) &&
-            event.senderBusinessBotId == null &&
-            event.messageId !in sentIds
+    private fun isPeerMessage(event: BusinessMessageEvent): Boolean {
+        val isOwnChat = event.chatId == peerChatId && isOwnConnection(event)
+        return isOwnChat && event.senderBusinessBotId == null && event.messageId !in sentIds
+    }
 
     /** Updates may omit the connection id; when present it must be this account's. */
     private fun isOwnConnection(event: BusinessMessageEvent): Boolean =
@@ -285,8 +286,7 @@ object InstinctBridgeClassifier {
         text: String,
     ): Boolean = code == 401 || INVALID_TOKEN_PHRASES.any { it in text }
 
-    private fun isBusinessConnectionGone(text: String): Boolean =
-        "business" in text && BUSINESS_GONE_PHRASES.any { it in text }
+    private fun isBusinessConnectionGone(text: String): Boolean = "business" in text && BUSINESS_GONE_PHRASES.any { it in text }
 
     private fun isBlocked(text: String): Boolean = BLOCKED_PHRASES.any { it in text }
 
@@ -473,6 +473,20 @@ class InstinctSecretaryBridge(
         return sentIds
     }
 
+    /** Feeds one poll batch to [collector]; returns (text changed, connection disabled). */
+    private fun processUpdates(
+        updates: List<JsonObject>,
+        collector: InstinctReplyCollector,
+    ): Pair<Boolean, Boolean> {
+        var changed = false
+        var disabled = false
+        for (update in updates) {
+            parseBusinessMessage(update)?.let { if (collector.accept(it)) changed = true }
+            if (isConnectionDisabled(update)) disabled = true
+        }
+        return changed to disabled
+    }
+
     /** Long-poll until the reply goes quiet, the deadline passes, or the connection drops. */
     private suspend fun awaitReply(sentIds: Set<Long>): InstinctBridgeResult {
         val collector = InstinctReplyCollector(config.peerChatId, config.businessConnectionId, sentIds)
@@ -492,11 +506,8 @@ class InstinctSecretaryBridge(
                     pollUpdates(
                         timeoutSec = nextPollTimeoutSec(now, deadlineMs, lastReplyAtMs, collector.isEmpty()),
                     )
-                var changed = false
-                for (update in updates) {
-                    parseBusinessMessage(update)?.let { if (collector.accept(it)) changed = true }
-                    if (isConnectionDisabled(update)) result = connectionDisabledFailure()
-                }
+                val (changed, disabled) = processUpdates(updates, collector)
+                if (disabled) result = connectionDisabledFailure()
                 if (changed) lastReplyAtMs = clock()
                 collector.lastInboundAtMs?.let { noteInbound(it) }
                 if (result == null && !changed) {
@@ -572,9 +583,10 @@ class InstinctSecretaryBridge(
     private fun manualWakeFailure(): InstinctBridgeResult.Failure =
         InstinctBridgeResult.Failure(
             kind = InstinctBridgeFailure.SESSION_EXPIRED,
-            message = "The 24-hour Secretary reply window has lapsed (no Instinct message in the " +
-                "dedicated account's chat for over 24 hours). Send any message to the Instinct bot " +
-                "manually from that account once to wake it, then retry. Nothing was sent.",
+            message =
+                "The 24-hour Secretary reply window has lapsed (no Instinct message in the " +
+                    "dedicated account's chat for over 24 hours). Send any message to the Instinct bot " +
+                    "manually from that account once to wake it, then retry. Nothing was sent.",
             needsManualWake = true,
         )
 
@@ -739,12 +751,13 @@ class InstinctSecretaryBridge(
         fun toFailure(): InstinctBridgeResult.Failure =
             InstinctBridgeResult.Failure(
                 kind = kind,
-                message = if (needsManualWake) {
-                    "$detail Send any message to the Instinct bot manually from the dedicated " +
-                        "account once to wake it, then retry."
-                } else {
-                    detail
-                },
+                message =
+                    if (needsManualWake) {
+                        "$detail Send any message to the Instinct bot manually from the dedicated " +
+                            "account once to wake it, then retry."
+                    } else {
+                        detail
+                    },
                 needsManualWake = needsManualWake,
                 retryAfterSeconds = retryAfterSeconds,
             )
@@ -786,6 +799,7 @@ class InstinctSecretaryBridge(
             require(maxChars > 0) { "maxChars must be positive" }
             val chunks = mutableListOf<String>()
             var current = StringBuilder()
+
             fun flush() {
                 if (current.isNotEmpty()) {
                     chunks += current.toString()

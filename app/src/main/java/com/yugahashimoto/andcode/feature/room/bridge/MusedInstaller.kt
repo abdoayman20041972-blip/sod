@@ -206,11 +206,8 @@ object MusedElf {
 
     fun isAarch64Executable(header: ByteArray): Boolean {
         if (header.size < HEADER_BYTES_NEEDED) return false
-        val magic =
-            header[0] == 0x7F.toByte() &&
-                header[1] == 'E'.code.toByte() &&
-                header[2] == 'L'.code.toByte() &&
-                header[3] == 'F'.code.toByte()
+        val magicPrefix = header[0] == 0x7F.toByte() && header[1] == 'E'.code.toByte()
+        val magic = magicPrefix && header[2] == 'L'.code.toByte() && header[3] == 'F'.code.toByte()
         if (!magic) return false
         if (header[4].toInt() != ELFCLASS64 || header[5].toInt() != ELFDATA2LSB) return false
         val machine = (header[18].toInt() and 0xFF) or ((header[19].toInt() and 0xFF) shl 8)
@@ -486,11 +483,13 @@ class OkHttpMusedArchiveDownloader(
                 throw IOException("mused download failed with HTTP ${response.code}")
             }
             val body = checkNotNull(response.body) { "mused download response had no body" }
-            if (body.contentLength() > maxBytes) {
-                throw IOException("mused download is larger than the $maxBytes byte cap")
-            }
-            return readCapped(body.byteStream(), maxBytes)
-                ?: throw IOException("mused download is larger than the $maxBytes byte cap")
+            val bytes =
+                if (body.contentLength() > maxBytes) {
+                    null
+                } else {
+                    readCapped(body.byteStream(), maxBytes)
+                }
+            return bytes ?: throw IOException("mused download is larger than the $maxBytes byte cap")
         }
     }
 
@@ -521,22 +520,28 @@ class TarGzipMusedArchiveExtractor(
         archive: ByteArray,
         entryName: String,
     ): ByteArray? {
-        var found: ByteArray? = null
-        try {
+        return try {
             GzipCompressorInputStream(BufferedInputStream(ByteArrayInputStream(archive))).use { gzip ->
-                TarArchiveInputStream(gzip).use { tar ->
-                    var entry = tar.nextEntry
-                    while (entry != null) {
-                        if (entry.isFile && entry.name == entryName) {
-                            if (found != null) return null // ambiguous archive: fail closed
-                            found = readCapped(tar, maxBinaryBytes) ?: return null
-                        }
-                        entry = tar.nextEntry
-                    }
-                }
+                TarArchiveInputStream(gzip).use { tar -> scanEntries(tar, entryName) }
             }
         } catch (invalid: IOException) {
-            return null
+            null
+        }
+    }
+
+    /** The single matching entry's bytes; null when absent, oversized, or ambiguous. */
+    private fun scanEntries(
+        tar: TarArchiveInputStream,
+        entryName: String,
+    ): ByteArray? {
+        var found: ByteArray? = null
+        var entry = tar.nextEntry
+        while (entry != null) {
+            if (entry.isFile && entry.name == entryName) {
+                if (found != null) return null // ambiguous archive: fail closed
+                found = readCapped(tar, maxBinaryBytes) ?: return null
+            }
+            entry = tar.nextEntry
         }
         return found
     }

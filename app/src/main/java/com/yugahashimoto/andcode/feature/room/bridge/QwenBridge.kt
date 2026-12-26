@@ -45,9 +45,7 @@ import java.util.concurrent.TimeUnit
  * prompt is secret-redacted before sending, the reply is sanitized
  * before returning, failure messages are scrubbed, and malformed
  * input is a classified failure, never a thrown exception.
- */
-
-/*
+ *
  * Shared bridge plumbing for both free-chat bridges (failure
  * classification, secret scrubbing, SSE reading, JSON field access),
  * defined once here so DeepSeekBridge.kt stays within the project's
@@ -102,22 +100,45 @@ internal fun classifyBridgeFailure(
         // AWS WAF answers an expired aws-waf-token with 202 + challenge.
         httpStatus == 202 -> BridgeFailureKind.HUMAN_CHALLENGE
         listOf(
-            "captcha", "hcaptcha", "turnstile", "challenge_required",
-            "human verification", "verify you are human", "bx-ua", "baxia",
-            "滑块验证", "人机验证",
+            "captcha",
+            "hcaptcha",
+            "turnstile",
+            "challenge_required",
+            "human verification",
+            "verify you are human",
+            "bx-ua",
+            "baxia",
+            "滑块验证",
+            "人机验证",
         ).any { it in text } -> BridgeFailureKind.HUMAN_CHALLENGE
         httpStatus == 401 -> BridgeFailureKind.SESSION_EXPIRED
         listOf(
-            "unauthorized", "token expired", "invalid token", "session expired",
-            "please log in", "login required", "not logged in", "未登录", "登录过期",
+            "unauthorized",
+            "token expired",
+            "invalid token",
+            "session expired",
+            "please log in",
+            "login required",
+            "not logged in",
+            "未登录",
+            "登录过期",
         ).any { it in text } -> BridgeFailureKind.SESSION_EXPIRED
         httpStatus == 429 -> BridgeFailureKind.RATE_LIMITED
         listOf(
-            "rate limit", "too many requests", "too frequent", "请求过于频繁", "访问过于频繁",
+            "rate limit",
+            "too many requests",
+            "too frequent",
+            "请求过于频繁",
+            "访问过于频繁",
         ).any { it in text } -> BridgeFailureKind.RATE_LIMITED
         listOf(
-            "banned", "suspended", "abnormal usage", "account blocked",
-            "账号异常", "已被封禁", "环境异常",
+            "banned",
+            "suspended",
+            "abnormal usage",
+            "account blocked",
+            "账号异常",
+            "已被封禁",
+            "环境异常",
         ).any { it in text } -> BridgeFailureKind.BLOCKED
         // An HTML page where JSON/SSE was expected is a WAF interstitial.
         (httpStatus == 403 || httpStatus == 503) && text.trimStart().startsWith("<") ->
@@ -153,10 +174,11 @@ internal fun bridgeNetworkFailure(
 ): BridgeResult.Failure =
     BridgeResult.Failure(
         kind = BridgeFailureKind.NETWORK,
-        message = scrubBridgeMessage(
-            "$provider bridge request could not be completed: ${error.message ?: error.javaClass.simpleName}",
-            session,
-        ),
+        message =
+            scrubBridgeMessage(
+                "$provider bridge request could not be completed: ${error.message ?: error.javaClass.simpleName}",
+                session,
+            ),
     )
 
 /**
@@ -173,11 +195,12 @@ internal fun bridgeInvalidInputFailure(
 ): BridgeResult.Failure =
     BridgeResult.Failure(
         kind = BridgeFailureKind.UNKNOWN,
-        message = scrubBridgeMessage(
-            "$provider bridge received invalid input or configuration: " +
-                (error.message ?: error.javaClass.simpleName),
-            session,
-        ),
+        message =
+            scrubBridgeMessage(
+                "$provider bridge received invalid input or configuration: " +
+                    (error.message ?: error.javaClass.simpleName),
+                session,
+            ),
     )
 
 /**
@@ -208,15 +231,16 @@ internal fun readBridgeSse(
             line.startsWith(":") -> Unit // SSE comment / keep-alive.
             else -> {
                 val colon = line.indexOf(':')
-                if (colon < 0) continue
-                val field = line.substring(0, colon)
-                var value = line.substring(colon + 1)
-                if (value.startsWith(" ")) value = value.substring(1)
-                when (field) {
-                    "event" -> event = value
-                    "data" -> {
-                        if (data.isNotEmpty()) data.append('\n')
-                        data.append(value)
+                if (colon >= 0) {
+                    val field = line.substring(0, colon)
+                    var value = line.substring(colon + 1)
+                    if (value.startsWith(" ")) value = value.substring(1)
+                    when (field) {
+                        "event" -> event = value
+                        "data" -> {
+                            if (data.isNotEmpty()) data.append('\n')
+                            data.append(value)
+                        }
                     }
                 }
             }
@@ -228,8 +252,7 @@ internal fun readBridgeSse(
 internal fun parseBridgeJsonObject(body: String): JsonObject? =
     runCatching { bridgeJson.parseToJsonElement(body) as? JsonObject }.getOrNull()
 
-internal fun JsonObject.stringField(name: String): String? =
-    (this[name] as? JsonPrimitive)?.contentOrNull
+internal fun JsonObject.stringField(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
 
 internal fun JsonObject.longField(name: String): Long? {
     val primitive = this[name] as? JsonPrimitive ?: return null
@@ -293,10 +316,11 @@ class QwenBridge(
                     "sign in again in the member setup",
             )
         }
-        val safePrompt = SecretRedaction.redact(
-            prompt,
-            knownSecrets = listOfNotNull(session.token, session.cookies),
-        )
+        val safePrompt =
+            SecretRedaction.redact(
+                prompt,
+                knownSecrets = listOfNotNull(session.token, session.cookies),
+            )
         return try {
             withContext(Dispatchers.IO) { sendBlocking(session, safePrompt) }
         } catch (error: CancellationException) {
@@ -312,10 +336,11 @@ class QwenBridge(
         session: BridgeSession,
         prompt: String,
     ): BridgeResult {
-        val chatId = when (val created = createChat(session)) {
-            is Step.Ok -> created.value
-            is Step.Failed -> return created.failure
-        }
+        val chatId =
+            when (val created = createChat(session)) {
+                is Step.Ok -> created.value
+                is Step.Failed -> return created.failure
+            }
         return streamCompletion(session, chatId, prompt)
     }
 
@@ -326,17 +351,19 @@ class QwenBridge(
     }
 
     private fun createChat(session: BridgeSession): Step<String> {
-        val body = buildJsonObject {
-            put("chatId", "")
-            put("models", buildJsonArray { add(JsonPrimitive(model)) })
-            put("project_id", "")
-            put("timestamp", System.currentTimeMillis() / 1000)
-            put("chat_type", "t2t")
-            put("chat_mode", "normal")
-        }.toString()
-        val request = requestBuilder(session, "/api/v2/chats/new")
-            .post(body.toRequestBody(bridgeJsonMediaType))
-            .build()
+        val body =
+            buildJsonObject {
+                put("chatId", "")
+                put("models", buildJsonArray { add(JsonPrimitive(model)) })
+                put("project_id", "")
+                put("timestamp", System.currentTimeMillis() / 1000)
+                put("chat_type", "t2t")
+                put("chat_mode", "normal")
+            }.toString()
+        val request =
+            requestBuilder(session, "/api/v2/chats/new")
+                .post(body.toRequestBody(bridgeJsonMediaType))
+                .build()
         httpClient.newCall(request).execute().use { response ->
             val responseBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
@@ -419,24 +446,27 @@ class QwenBridge(
         chatId: String,
         prompt: String,
     ): BridgeResult {
-        val request = requestBuilder(session, "/api/v2/chat/completions?chat_id=$chatId")
-            .header("Accept", "text/event-stream")
-            .post(completionBody(chatId, prompt).toRequestBody(bridgeJsonMediaType))
-            .build()
+        val request =
+            requestBuilder(session, "/api/v2/chat/completions?chat_id=$chatId")
+                .header("Accept", "text/event-stream")
+                .post(completionBody(chatId, prompt).toRequestBody(bridgeJsonMediaType))
+                .build()
         return httpClient.newCall(request).execute().use { response ->
             val responseBody = response.body
             when {
-                !response.isSuccessful -> bridgeHttpFailure(
-                    PROVIDER,
-                    response.code,
-                    responseBody?.string().orEmpty(),
-                    session,
-                )
-                responseBody == null -> BridgeResult.Failure(
-                    BridgeFailureKind.UNKNOWN,
-                    "Qwen completion returned no body",
-                    response.code,
-                )
+                !response.isSuccessful ->
+                    bridgeHttpFailure(
+                        PROVIDER,
+                        response.code,
+                        responseBody?.string().orEmpty(),
+                        session,
+                    )
+                responseBody == null ->
+                    BridgeResult.Failure(
+                        BridgeFailureKind.UNKNOWN,
+                        "Qwen completion returned no body",
+                        response.code,
+                    )
                 response.header("Content-Type")?.contains("text/html") == true -> {
                     responseBody.string()
                     wafFailure(response.code, session)
@@ -461,20 +491,22 @@ class QwenBridge(
         }
         val text = accumulator.replyText.trim()
         return when {
-            streamError != null -> BridgeResult.Failure(
-                kind = classifyBridgeFailure(httpStatus, streamError!!),
-                message = scrubBridgeMessage("Qwen stream failed: $streamError", session),
-                httpStatus = httpStatus,
-            )
+            streamError != null ->
+                BridgeResult.Failure(
+                    kind = classifyBridgeFailure(httpStatus, streamError!!),
+                    message = scrubBridgeMessage("Qwen stream failed: $streamError", session),
+                    httpStatus = httpStatus,
+                )
             text.isNotEmpty() -> BridgeResult.Reply(ExternalBoundary.sanitizeReply(text))
             // A 200 with no SSE at all is the WAF's silent refusal
             // (stale SPA version / missing bx-ua), not an empty answer.
             !sawEvent -> wafFailure(httpStatus, session)
-            else -> BridgeResult.Failure(
-                BridgeFailureKind.UNKNOWN,
-                "Qwen returned an empty reply; nothing was imported",
-                httpStatus,
-            )
+            else ->
+                BridgeResult.Failure(
+                    BridgeFailureKind.UNKNOWN,
+                    "Qwen returned an empty reply; nothing was imported",
+                    httpStatus,
+                )
         }
     }
 
@@ -484,11 +516,12 @@ class QwenBridge(
     ): BridgeResult.Failure =
         BridgeResult.Failure(
             kind = BridgeFailureKind.HUMAN_CHALLENGE,
-            message = scrubBridgeMessage(
-                "Qwen's WAF refused the plain-HTTP bridge (HTTP $httpStatus); " +
-                    "refresh this member's sign-in in the WebView so fresh cookies are captured",
-                session,
-            ),
+            message =
+                scrubBridgeMessage(
+                    "Qwen's WAF refused the plain-HTTP bridge (HTTP $httpStatus); " +
+                        "refresh this member's sign-in in the WebView so fresh cookies are captured",
+                    session,
+                ),
             httpStatus = httpStatus,
         )
 
@@ -502,9 +535,10 @@ class QwenBridge(
         val data = rootObject?.get("data") as? JsonObject
         val code = data?.stringField("code")
         val details = data?.stringField("details")
-        val detail = listOfNotNull(code, details).joinToString(": ")
-            .ifBlank { bridgeSnippet(body) }
-            .ifBlank { "chat creation returned no chat id" }
+        val detail =
+            listOfNotNull(code, details).joinToString(": ")
+                .ifBlank { bridgeSnippet(body) }
+                .ifBlank { "chat creation returned no chat id" }
         return BridgeResult.Failure(
             kind = classifyBridgeFailure(httpStatus, detail),
             message = scrubBridgeMessage("Qwen bridge failed (HTTP $httpStatus): $detail", session),
@@ -516,17 +550,18 @@ class QwenBridge(
         session: BridgeSession,
         path: String,
     ): Request.Builder {
-        val builder = Request.Builder()
-            .url(root + path)
-            .header("Accept", "*/*")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Origin", "https://chat.qwen.ai")
-            .header("Referer", "https://chat.qwen.ai/")
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("source", "web")
-            .header("version", feVersion)
-            .header("x-request-id", UUID.randomUUID().toString())
-            .header("timezone", timezoneHeader())
+        val builder =
+            Request.Builder()
+                .url(root + path)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .header("Origin", "https://chat.qwen.ai")
+                .header("Referer", "https://chat.qwen.ai/")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("source", "web")
+                .header("version", feVersion)
+                .header("x-request-id", UUID.randomUUID().toString())
+                .header("timezone", timezoneHeader())
         session.token?.takeIf { it.isNotBlank() }?.let {
             builder.header("Authorization", "Bearer ${it.trim()}")
         }
@@ -535,8 +570,7 @@ class QwenBridge(
     }
 
     /** Mirrors the web client's `timezone` header, e.g. `Sat Dec 26 2026 04:47:37 GMT+0200`. */
-    private fun timezoneHeader(): String =
-        SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT'Z", Locale.US).format(Date())
+    private fun timezoneHeader(): String = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT'Z", Locale.US).format(Date())
 
     companion object {
         const val DEFAULT_BASE_URL = "https://chat.qwen.ai"

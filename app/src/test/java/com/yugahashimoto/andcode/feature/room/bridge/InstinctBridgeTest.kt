@@ -231,139 +231,147 @@ class InstinctBridgeTest {
     }
 
     @Test
-    fun `lapsed window fails with manual wake and sends nothing`() = runBlocking {
-        enqueueJson("""{"ok":true,"result":[]}""") // backlog drain finds no fresh peer message
-        val stale = System.currentTimeMillis() - 25 * 3_600_000L
-        val result = bridge(initialLastInboundAtMs = stale).exchange("hello instinct")
-        val failure = result as InstinctBridgeResult.Failure
-        assertEquals(InstinctBridgeFailure.SESSION_EXPIRED, failure.kind)
-        assertTrue(failure.needsManualWake)
-        assertEquals(1, server.requestCount) // drain only, no sendMessage
-        assertTrue(server.takeRequest().path.orEmpty().endsWith("/getUpdates"))
-    }
+    fun `lapsed window fails with manual wake and sends nothing`() =
+        runBlocking {
+            enqueueJson("""{"ok":true,"result":[]}""") // backlog drain finds no fresh peer message
+            val stale = System.currentTimeMillis() - 25 * 3_600_000L
+            val result = bridge(initialLastInboundAtMs = stale).exchange("hello instinct")
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.SESSION_EXPIRED, failure.kind)
+            assertTrue(failure.needsManualWake)
+            assertEquals(1, server.requestCount) // drain only, no sendMessage
+            assertTrue(server.takeRequest().path.orEmpty().endsWith("/getUpdates"))
+        }
 
     // ---- Secretary HTTP exchange ----------------------------------------
 
     @Test
-    fun `exchange sends as the account and collects the multi-message reply`() = runBlocking {
-        enqueueJson("""{"ok":true,"result":[]}""") // drain
-        enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
-        enqueueJson(
-            """{"ok":true,"result":[${businessMessageUpdate(1, 101, "part one")},""" +
-                """${businessMessageUpdate(2, 102, "part two")}]}""",
-        )
-        repeat(4) { enqueueJson("""{"ok":true,"result":[]}""") } // quiet polls
+    fun `exchange sends as the account and collects the multi-message reply`() =
+        runBlocking {
+            enqueueJson("""{"ok":true,"result":[]}""") // drain
+            enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
+            enqueueJson(
+                """{"ok":true,"result":[${businessMessageUpdate(1, 101, "part one")},""" +
+                    """${businessMessageUpdate(2, 102, "part two")}]}""",
+            )
+            repeat(4) { enqueueJson("""{"ok":true,"result":[]}""") } // quiet polls
 
-        var persistedInbound: Long? = null
-        val result = bridge(onLastInboundChanged = { persistedInbound = it }).exchange("do the thing")
-        val reply = result as InstinctBridgeResult.Reply
-        assertEquals("part one\n\npart two", reply.text)
-        assertEquals(2, reply.messageCount)
-        assertTrue(persistedInbound != null)
+            var persistedInbound: Long? = null
+            val result = bridge(onLastInboundChanged = { persistedInbound = it }).exchange("do the thing")
+            val reply = result as InstinctBridgeResult.Reply
+            assertEquals("part one\n\npart two", reply.text)
+            assertEquals(2, reply.messageCount)
+            assertTrue(persistedInbound != null)
 
-        val drain = server.takeRequest()
-        assertTrue(drain.path.orEmpty().endsWith("/getUpdates"))
-        assertTrue(drain.body.readUtf8().contains("business_message"))
-        val send = server.takeRequest()
-        assertTrue(send.path.orEmpty().contains("/bot$FAKE_TOKEN/sendMessage"))
-        val sendBody = send.body.readUtf8()
-        assertTrue(sendBody.contains(""""business_connection_id":"conn-1""""))
-        assertTrue(sendBody.contains(""""chat_id":$PEER_CHAT_ID"""))
-        assertTrue(sendBody.contains("do the thing"))
-        val poll = server.takeRequest()
-        assertTrue(poll.path.orEmpty().endsWith("/getUpdates"))
-    }
-
-    @Test
-    fun `poll timeout is bounded by the remaining quiet window once replying`() = runBlocking {
-        enqueueJson("""{"ok":true,"result":[]}""") // drain
-        enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
-        enqueueJson("""{"ok":true,"result":[${businessMessageUpdate(1, 101, "the answer")}]}""")
-        repeat(16) { enqueueJson("""{"ok":true,"result":[]}""") } // quiet polls
-
-        // A 25 s long poll must not hold a finished reply: once text exists,
-        // polls are bounded by the 900 ms quiet remainder (timeout 0), and
-        // even the first poll is bounded by the 10 s deadline, never 25.
-        val result = bridge(quietWindowMs = 900, pollTimeoutSec = 25).exchange("do the thing")
-        val reply = result as InstinctBridgeResult.Reply
-        assertEquals("the answer", reply.text)
-        val timeouts = pollTimeoutsAfterSend()
-        assertTrue("polls recorded: $timeouts", timeouts.size >= 2)
-        assertTrue("first poll bounded by deadline: $timeouts", timeouts.first() in 1..10)
-        assertTrue("quiet polls bounded by quiet window: $timeouts", timeouts.drop(1).all { it == 0 })
-    }
+            val drain = server.takeRequest()
+            assertTrue(drain.path.orEmpty().endsWith("/getUpdates"))
+            assertTrue(drain.body.readUtf8().contains("business_message"))
+            val send = server.takeRequest()
+            assertTrue(send.path.orEmpty().contains("/bot$FAKE_TOKEN/sendMessage"))
+            val sendBody = send.body.readUtf8()
+            assertTrue(sendBody.contains(""""business_connection_id":"conn-1""""))
+            assertTrue(sendBody.contains(""""chat_id":$PEER_CHAT_ID"""))
+            assertTrue(sendBody.contains("do the thing"))
+            val poll = server.takeRequest()
+            assertTrue(poll.path.orEmpty().endsWith("/getUpdates"))
+        }
 
     @Test
-    fun `poll timeout is bounded by the remaining deadline and expiry is honest`() = runBlocking {
-        enqueueJson("""{"ok":true,"result":[]}""") // drain
-        enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
-        repeat(64) { enqueueJson("""{"ok":true,"result":[]}""") } // no reply ever
+    fun `poll timeout is bounded by the remaining quiet window once replying`() =
+        runBlocking {
+            enqueueJson("""{"ok":true,"result":[]}""") // drain
+            enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
+            enqueueJson("""{"ok":true,"result":[${businessMessageUpdate(1, 101, "the answer")}]}""")
+            repeat(16) { enqueueJson("""{"ok":true,"result":[]}""") } // quiet polls
 
-        val startedAt = System.currentTimeMillis()
-        val result = bridge(pollTimeoutSec = 25, overallTimeoutMs = 1_500).exchange("anyone there")
-        val elapsedMs = System.currentTimeMillis() - startedAt
-        val failure = result as InstinctBridgeResult.Failure
-        assertEquals(InstinctBridgeFailure.UNKNOWN, failure.kind)
-        assertTrue("deadline respected, elapsed=${elapsedMs}ms", elapsedMs in 1_000..4_000)
-        val timeouts = pollTimeoutsAfterSend()
-        assertTrue("polls recorded: $timeouts", timeouts.isNotEmpty())
-        assertTrue("every poll bounded by deadline: $timeouts", timeouts.all { it <= 1 })
-    }
-
-    @Test
-    fun `response body read failure is a network failure, not unknown`() = runBlocking {
-        // Headers arrive, then the connection drops mid-body: the IOException
-        // must surface as NETWORK, not be swallowed into an empty envelope.
-        server.enqueue(
-            MockResponse()
-                .setHeader("Content-Type", "application/json")
-                .setBody("x".repeat(128 * 1_024))
-                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
-        )
-        val result = bridge().exchange("hello")
-        val failure = result as InstinctBridgeResult.Failure
-        assertEquals(InstinctBridgeFailure.NETWORK, failure.kind)
-    }
+            // A 25 s long poll must not hold a finished reply: once text exists,
+            // polls are bounded by the 900 ms quiet remainder (timeout 0), and
+            // even the first poll is bounded by the 10 s deadline, never 25.
+            val result = bridge(quietWindowMs = 900, pollTimeoutSec = 25).exchange("do the thing")
+            val reply = result as InstinctBridgeResult.Reply
+            assertEquals("the answer", reply.text)
+            val timeouts = pollTimeoutsAfterSend()
+            assertTrue("polls recorded: $timeouts", timeouts.size >= 2)
+            assertTrue("first poll bounded by deadline: $timeouts", timeouts.first() in 1..10)
+            assertTrue("quiet polls bounded by quiet window: $timeouts", timeouts.drop(1).all { it == 0 })
+        }
 
     @Test
-    fun `rate limited send reports retry-after`() = runBlocking {
-        enqueueJson("""{"ok":true,"result":[]}""")
-        enqueueJson(
-            """{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 42",""" +
-                """"parameters":{"retry_after":42}}""",
-            code = 429,
-        )
-        val result = bridge().exchange("hello")
-        val failure = result as InstinctBridgeResult.Failure
-        assertEquals(InstinctBridgeFailure.RATE_LIMITED, failure.kind)
-        assertEquals(42L, failure.retryAfterSeconds)
-        assertFalse(failure.message.contains(FAKE_TOKEN))
-    }
+    fun `poll timeout is bounded by the remaining deadline and expiry is honest`() =
+        runBlocking {
+            enqueueJson("""{"ok":true,"result":[]}""") // drain
+            enqueueJson("""{"ok":true,"result":{"message_id":100,"date":1700000000,"chat":{"id":$PEER_CHAT_ID}}}""")
+            repeat(64) { enqueueJson("""{"ok":true,"result":[]}""") } // no reply ever
+
+            val startedAt = System.currentTimeMillis()
+            val result = bridge(pollTimeoutSec = 25, overallTimeoutMs = 1_500).exchange("anyone there")
+            val elapsedMs = System.currentTimeMillis() - startedAt
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.UNKNOWN, failure.kind)
+            assertTrue("deadline respected, elapsed=${elapsedMs}ms", elapsedMs in 1_000..4_000)
+            val timeouts = pollTimeoutsAfterSend()
+            assertTrue("polls recorded: $timeouts", timeouts.isNotEmpty())
+            assertTrue("every poll bounded by deadline: $timeouts", timeouts.all { it <= 1 })
+        }
 
     @Test
-    fun `disabled business connection in backlog fails before sending`() = runBlocking {
-        enqueueJson(
-            """{"ok":true,"result":[{"update_id":7,"business_connection":""" +
-                """{"id":"conn-1","is_enabled":false,"user":{"id":4242,"is_bot":false}}}]}""",
-        )
-        val result = bridge().exchange("hello")
-        val failure = result as InstinctBridgeResult.Failure
-        assertEquals(InstinctBridgeFailure.SESSION_EXPIRED, failure.kind)
-        assertEquals(1, server.requestCount)
-    }
+    fun `response body read failure is a network failure, not unknown`() =
+        runBlocking {
+            // Headers arrive, then the connection drops mid-body: the IOException
+            // must surface as NETWORK, not be swallowed into an empty envelope.
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("x".repeat(128 * 1_024))
+                    .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+            )
+            val result = bridge().exchange("hello")
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.NETWORK, failure.kind)
+        }
 
     @Test
-    fun `verifySetup reports bot and connection state`() = runBlocking {
-        enqueueJson("""{"ok":true,"result":{"id":555,"is_bot":true,"username":"sod_secretary_bot"}}""")
-        enqueueJson(
-            """{"ok":true,"result":{"id":"conn-1","is_enabled":true,""" +
-                """"user":{"id":4242,"is_bot":false},"rights":{"can_reply":true}}}""",
-        )
-        val result = bridge().verifySetup()
-        val reply = result as InstinctBridgeResult.Reply
-        assertTrue(reply.text.contains("@sod_secretary_bot"))
-        assertTrue(reply.text.contains("can_reply=true"))
-    }
+    fun `rate limited send reports retry-after`() =
+        runBlocking {
+            enqueueJson("""{"ok":true,"result":[]}""")
+            enqueueJson(
+                """{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 42",""" +
+                    """"parameters":{"retry_after":42}}""",
+                code = 429,
+            )
+            val result = bridge().exchange("hello")
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.RATE_LIMITED, failure.kind)
+            assertEquals(42L, failure.retryAfterSeconds)
+            assertFalse(failure.message.contains(FAKE_TOKEN))
+        }
+
+    @Test
+    fun `disabled business connection in backlog fails before sending`() =
+        runBlocking {
+            enqueueJson(
+                """{"ok":true,"result":[{"update_id":7,"business_connection":""" +
+                    """{"id":"conn-1","is_enabled":false,"user":{"id":4242,"is_bot":false}}}]}""",
+            )
+            val result = bridge().exchange("hello")
+            val failure = result as InstinctBridgeResult.Failure
+            assertEquals(InstinctBridgeFailure.SESSION_EXPIRED, failure.kind)
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun `verifySetup reports bot and connection state`() =
+        runBlocking {
+            enqueueJson("""{"ok":true,"result":{"id":555,"is_bot":true,"username":"sod_secretary_bot"}}""")
+            enqueueJson(
+                """{"ok":true,"result":{"id":"conn-1","is_enabled":true,""" +
+                    """"user":{"id":4242,"is_bot":false},"rights":{"can_reply":true}}}""",
+            )
+            val result = bridge().verifySetup()
+            val reply = result as InstinctBridgeResult.Reply
+            assertTrue(reply.text.contains("@sod_secretary_bot"))
+            assertTrue(reply.text.contains("can_reply=true"))
+        }
 
     // ---- Telethon script generation -------------------------------------
 
