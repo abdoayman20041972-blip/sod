@@ -17,7 +17,7 @@ import org.junit.Test
 class RoomPhase11Test {
     @Test
     fun `web presets are exactly the five ordinary destinations`() {
-        assertEquals(listOf("glm", "qwen", "deepseek", "kimi", "claude"), RoomTools.WEB_PRESETS)
+        assertEquals(listOf("glm", "qwen", "deepseek", "kimi", "claude", "chatgpt"), RoomTools.WEB_PRESETS)
         assertEquals(RoomTools.WEB_PRESETS, WebPresets.ALL.map { it.id })
         WebPresets.ALL.forEach { preset ->
             assertTrue(preset.startUrl.startsWith("https://"))
@@ -33,8 +33,8 @@ class RoomPhase11Test {
         assertEquals(MemberKind.MANUAL, memberKindOf("manual:glm"))
         assertEquals(MemberKind.OFFICIAL, memberKindOf("opencode"))
         // An unknown web preset is not a web member and never runs as one.
-        assertFalse(RoomTools.isWeb("web:chatgpt"))
-        assertNull(RoomTools.webPreset("web:chatgpt"))
+        assertFalse(RoomTools.isWeb("web:unknown-service"))
+        assertNull(RoomTools.webPreset("web:unknown-service"))
         assertEquals("kimi", RoomTools.webPreset("web:kimi"))
         assertTrue(isExperimentalTool("web:qwen"))
         assertTrue(isExperimentalTool(RoomTools.GLM_API_TOOL))

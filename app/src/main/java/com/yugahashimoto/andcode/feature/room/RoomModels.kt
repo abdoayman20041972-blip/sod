@@ -224,7 +224,7 @@ object RoomTools {
     const val WEB_PREFIX = "web:"
 
     /** Phase 11 web destinations, by preset id after [WEB_PREFIX] (see [WebPresets]). */
-    val WEB_PRESETS = listOf("glm", "qwen", "deepseek", "kimi", "claude")
+    val WEB_PRESETS = listOf("glm", "qwen", "deepseek", "kimi", "claude", "chatgpt")
 
     fun isWeb(toolId: String): Boolean = toolId.startsWith(WEB_PREFIX) && toolId.removePrefix(WEB_PREFIX) in WEB_PRESETS
 

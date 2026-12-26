@@ -1,0 +1,947 @@
+package com.yugahashimoto.andcode.feature.room.bridge
+
+import com.yugahashimoto.andcode.feature.room.MUSED_DISCOVERY_PATHS
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.URI
+import java.net.URISyntaxException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
+/*
+ * In-app install + sign-in layer for the external:muse member (mused).
+ *
+ * Why this exists: mused is the only bridge that gives the owner's personal
+ * Muse an aarch64 native binary, ACP over stdio, and local tools, but it has
+ * no multi-account support of its own (one account per config directory) and
+ * until now Sōd expected the owner to install and sign it in by hand inside
+ * PRoot. This layer removes that manual step as far as code alone can:
+ *
+ *  1. Discovery: an already-installed mused is found in the well-known PRoot
+ *     locations (the same list the launcher uses) and accepted only when its
+ *     ELF header really is aarch64.
+ *  2. Install: otherwise a pinned upstream release archive is downloaded,
+ *     verified against its published SHA-256, and the single `mused` binary
+ *     inside is written into the rootfs through [MusedGuestFileSystem].
+ *  3. Per-member isolation: every member gets its own HOME and its own
+ *     `MUSED_CONFIG_DIR` derived from the member id, so two Muse accounts
+ *     can run as two members without sharing a session.
+ *  4. Sign-in: the session cookie captured from the member's isolated
+ *     WebView login is handed to `mused login --manual` over stdin only.
+ *     The cookie never appears in process arguments, environment, result
+ *     messages, or logs; [MusedSessionSecret] cannot even print itself.
+ *     There is deliberately no default cookie source: Android's global
+ *     CookieManager is process-wide and shared between members, so the
+ *     caller must inject a source bound to the member's own WebView
+ *     profile (see [MusedCookieHeaderSource]).
+ *
+ * Honest limits: nothing here has run on a device or against a dedicated
+ * Muse account yet. The PRoot command wrapping (proot flags, binds) stays
+ * with the runtime layer behind [MusedCommandRunner], WebView profile
+ * isolation stays with the UI that owns the login WebView, and mused itself
+ * is an unofficial bridge using the account's web session cookies, which
+ * upstream warns may violate Muse's terms and risk restriction or ban.
+ * Dedicated accounts only, never the owner's main account.
+ */
+
+/**
+ * The pinned upstream release. Verified 2026-12-26 against GitHub: v0.2.2
+ * (published 2026-12-23) is the latest release of yodeput/mused; the
+ * aarch64 Linux asset below carries this digest both in the release's
+ * SHA256SUMS.txt and in the GitHub API asset record, and a downloaded copy
+ * hashed to the same value. The archive contains exactly one entry, the
+ * `mused` binary (statically linked aarch64 musl ELF). Bump version, asset
+ * name, and digest together, from the published SHA256SUMS.txt of the new
+ * release — never from a locally computed hash alone.
+ */
+object MusedReleasePin {
+    const val VERSION = "0.2.2"
+    const val TAG = "v0.2.2"
+    const val ASSET_NAME = "mused-0.2.2-aarch64-unknown-linux-musl.tar.gz"
+    const val DOWNLOAD_URL =
+        "https://github.com/yodeput/mused/releases/download/v0.2.2/" +
+            "mused-0.2.2-aarch64-unknown-linux-musl.tar.gz"
+    const val SHA256SUMS_URL =
+        "https://github.com/yodeput/mused/releases/download/v0.2.2/SHA256SUMS.txt"
+    const val ARCHIVE_SHA256 = "2879228d7382de3f2673e994bd443e751ac8d1ffec1e4b15a7e3ddb2b91be388"
+
+    /** The only entry inside the release archive. */
+    const val ARCHIVE_BINARY_ENTRY = "mused"
+}
+
+/** Where an installed-by-Sōd mused lives in the guest; first discovery path. */
+const val MUSED_DEFAULT_GUEST_BINARY_PATH = "/usr/local/bin/mused"
+
+/**
+ * Pure path/environment derivation for one mused member. No I/O: every rule
+ * here is unit-tested, including rejection of ids and guest paths that try
+ * to escape their root.
+ */
+object MusedPaths {
+    /**
+     * Guest root of the isolated external-muse homes. This mirrors the
+     * runtime layer's layout (`AgentPaths.guestHome("external-muse", id)`,
+     * used by MusedProotLauncher) so the HOME the launcher already creates
+     * is the HOME this layer derives; keep the two in sync.
+     */
+    const val GUEST_HOME_ROOT = "/root/agents/external-muse"
+
+    private const val MAX_MEMBER_SEGMENT_LENGTH = 64
+    private const val MAX_GUEST_PATH_LENGTH = 512
+    private val MEMBER_SEGMENT = Regex("^[a-z0-9][a-z0-9._-]*$")
+    private val GUEST_PATH = Regex("^/[A-Za-z0-9._\\-/]+$")
+
+    /**
+     * The filesystem-safe segment for [memberId], or null when the id cannot
+     * be used safely. Unlike a sanitizer, this rejects instead of rewriting:
+     * an id containing `/`, `..`, spaces, or a leading dot names no member
+     * home at all, so a crafted id can neither escape [GUEST_HOME_ROOT] nor
+     * silently collide with another member's home. Lowercasing matches the
+     * runtime layer's account-id handling (profile ids are UUIDs).
+     */
+    fun memberSegment(memberId: String): String? {
+        val segment = memberId.trim().lowercase()
+        if (segment.length !in 1..MAX_MEMBER_SEGMENT_LENGTH || !MEMBER_SEGMENT.matches(segment)) {
+            return null
+        }
+        if (".." in segment || segment.endsWith(".")) return null
+        return segment
+    }
+
+    /** Guest HOME of [memberId]'s dedicated Muse account, or null if invalid. */
+    fun guestHome(memberId: String): String? = memberSegment(memberId)?.let { "$GUEST_HOME_ROOT/$it" }
+
+    /**
+     * Guest `MUSED_CONFIG_DIR` of [memberId]: inside that member's own HOME,
+     * so the session mused stores there is per-member by construction.
+     */
+    fun guestConfigDir(memberId: String): String? = guestHome(memberId)?.let(::configDirForHome)
+
+    /** `MUSED_CONFIG_DIR` inside an already-derived [guestHome]. */
+    internal fun configDirForHome(guestHome: String): String = "$guestHome/.config/mused"
+
+    /**
+     * Environment for every mused process of [memberId] (login, doctor, ACP
+     * turn). `MUSED_CONFIG_DIR` is set explicitly rather than relying on the
+     * `~/.config/mused` default, so isolation holds even if HOME handling
+     * changes. No cookie or token ever belongs in this map.
+     */
+    fun environment(memberId: String): Map<String, String>? = guestHome(memberId)?.let(::environmentForHome)
+
+    /** Environment rooted at an already-derived [home]; see [environment]. */
+    internal fun environmentForHome(home: String): Map<String, String> =
+        mapOf(
+            "HOME" to home,
+            "MUSED_CONFIG_DIR" to configDirForHome(home),
+            "XDG_CONFIG_HOME" to "$home/.config",
+            "XDG_CACHE_HOME" to "$home/.cache",
+            "XDG_DATA_HOME" to "$home/.local/share",
+            "XDG_STATE_HOME" to "$home/.local/state",
+        )
+
+    /**
+     * True only for a plain absolute guest path: no traversal, no empty or
+     * dot segments, no backslash, no shell syntax, no trailing slash. The
+     * path is only ever used as an argv element and a rootfs-relative file,
+     * never through a shell, but the strict shape keeps both uses safe.
+     */
+    fun isSafeGuestPath(path: String): Boolean {
+        if (path.length !in 2..MAX_GUEST_PATH_LENGTH) return false
+        if (!GUEST_PATH.matches(path) || path.endsWith("/")) return false
+        return path.split('/').drop(1).none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    /**
+     * Host file for [guestPath] inside [rootfs], or null when the path is
+     * unsafe or resolves outside the rootfs (including through a symlinked
+     * parent). This is the containment check every rootfs write must pass.
+     */
+    fun resolveInsideRootfs(
+        rootfs: File,
+        guestPath: String,
+    ): File? {
+        if (!isSafeGuestPath(guestPath)) return null
+        val root = rootfs.canonicalFile
+        val target = File(root, guestPath.removePrefix("/")).canonicalFile
+        val inside = target.path == root.path || target.path.startsWith(root.path + File.separator)
+        return if (inside) target else null
+    }
+
+    /**
+     * Guest paths discovery checks, in order. A configured path is the only
+     * candidate (mirroring the launcher's rule); otherwise the install
+     * target, the well-known locations, and the member's own `~/.local/bin`.
+     */
+    fun discoveryCandidates(
+        guestHome: String,
+        configuredGuestPath: String = "",
+    ): List<String> =
+        if (configuredGuestPath.isNotBlank()) {
+            listOf(configuredGuestPath.trim())
+        } else {
+            (listOf(MUSED_DEFAULT_GUEST_BINARY_PATH) + MUSED_DISCOVERY_PATHS + "$guestHome/.local/bin/mused")
+                .distinct()
+        }
+}
+
+/** ELF header check: is this really a 64-bit little-endian aarch64 binary? */
+object MusedElf {
+    private const val HEADER_BYTES_NEEDED = 20
+    private const val ELFCLASS64 = 2
+    private const val ELFDATA2LSB = 1
+
+    /** e_machine value for AArch64. */
+    private const val EM_AARCH64 = 0xB7
+
+    fun isAarch64Executable(header: ByteArray): Boolean {
+        if (header.size < HEADER_BYTES_NEEDED) return false
+        val magic =
+            header[0] == 0x7F.toByte() &&
+                header[1] == 'E'.code.toByte() &&
+                header[2] == 'L'.code.toByte() &&
+                header[3] == 'F'.code.toByte()
+        if (!magic) return false
+        if (header[4].toInt() != ELFCLASS64 || header[5].toInt() != ELFDATA2LSB) return false
+        val machine = (header[18].toInt() and 0xFF) or ((header[19].toInt() and 0xFF) shl 8)
+        return machine == EM_AARCH64
+    }
+}
+
+/** SHA-256 helpers for the pinned-archive check. */
+object MusedChecksum {
+    private val HEX_SHA256 = Regex("^[0-9a-f]{64}$")
+
+    fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { byte -> "%02x".format(byte) }
+
+    /**
+     * True only when [bytes] hash to [expectedHex]. A malformed expected
+     * value (wrong length, uppercase, non-hex) never verifies: a broken pin
+     * must fail closed, not be normalized into acceptance.
+     */
+    fun verify(
+        bytes: ByteArray,
+        expectedHex: String,
+    ): Boolean {
+        if (!HEX_SHA256.matches(expectedHex)) return false
+        val actual = MessageDigest.getInstance("SHA-256").digest(bytes)
+        val expected =
+            ByteArray(expectedHex.length / 2) { index ->
+                expectedHex.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+            }
+        return MessageDigest.isEqual(actual, expected)
+    }
+}
+
+/** One guest command for one member: argv, environment, working directory. */
+data class MusedCommandSpec(
+    val command: List<String>,
+    val environment: Map<String, String>,
+    val guestWorkingDirectory: String,
+)
+
+/**
+ * Everything needed to install and run mused for one member, derived purely
+ * from the member id (and an optional configured guest path). Build with
+ * [forMember]; a null result means the id or configured path was rejected.
+ */
+data class MusedInstallPlan(
+    val memberId: String,
+    val guestHome: String,
+    val guestConfigDir: String,
+    val guestBinaryPath: String,
+    val discoveryCandidates: List<String>,
+    val downloadUrl: String,
+    val assetName: String,
+    val expectedArchiveSha256: String,
+    val environment: Map<String, String>,
+) {
+    /**
+     * ACP server for a room turn. Note the `acp` subcommand: bare `mused`
+     * does not speak ACP, so the launcher must pass this argv (and
+     * [environment]) instead of launching the binary with no arguments.
+     */
+    fun acpSpec(): MusedCommandSpec =
+        MusedCommandSpec(
+            command = listOf(guestBinaryPath, "acp"),
+            environment = environment,
+            guestWorkingDirectory = guestHome,
+        )
+
+    /**
+     * Manual cookie import. The cookie itself is never part of this spec;
+     * [MusedLoginImporter] writes it to the process's stdin, which upstream
+     * `login --manual` reads to EOF when stdin is not a terminal.
+     */
+    fun loginSpec(): MusedCommandSpec =
+        MusedCommandSpec(
+            command = listOf(guestBinaryPath, "login", "--manual"),
+            environment = environment,
+            guestWorkingDirectory = guestHome,
+        )
+
+    /** Health/auth check that carries no secret; safe to run after login. */
+    fun doctorSpec(): MusedCommandSpec =
+        MusedCommandSpec(
+            command = listOf(guestBinaryPath, "doctor"),
+            environment = environment,
+            guestWorkingDirectory = guestHome,
+        )
+
+    companion object {
+        fun forMember(
+            memberId: String,
+            configuredGuestPath: String = "",
+            downloadUrl: String = MusedReleasePin.DOWNLOAD_URL,
+            assetName: String = MusedReleasePin.ASSET_NAME,
+            expectedArchiveSha256: String = MusedReleasePin.ARCHIVE_SHA256,
+        ): MusedInstallPlan? {
+            val segment = MusedPaths.memberSegment(memberId) ?: return null
+            val configured = configuredGuestPath.trim()
+            if (configured.isNotEmpty() && !MusedPaths.isSafeGuestPath(configured)) return null
+            // The segment is already validated, so the home derivation is
+            // the last rejection point; config dir and environment derive
+            // from that home directly instead of re-validating the id.
+            val home = MusedPaths.guestHome(segment) ?: return null
+            return MusedInstallPlan(
+                memberId = segment,
+                guestHome = home,
+                guestConfigDir = MusedPaths.configDirForHome(home),
+                guestBinaryPath = configured.ifEmpty { MUSED_DEFAULT_GUEST_BINARY_PATH },
+                discoveryCandidates = MusedPaths.discoveryCandidates(home, configured),
+                downloadUrl = downloadUrl,
+                assetName = assetName,
+                expectedArchiveSha256 = expectedArchiveSha256,
+                environment = MusedPaths.environmentForHome(home),
+            )
+        }
+    }
+}
+
+/** Why an install did not happen; each kind maps to one honest UI message. */
+enum class MusedInstallFailure {
+    INVALID_MEMBER_ID,
+    INVALID_GUEST_PATH,
+    DOWNLOAD_FAILED,
+    CHECKSUM_MISMATCH,
+    ARCHIVE_INVALID,
+    BINARY_NOT_AARCH64,
+    WRITE_FAILED,
+    VERIFY_FAILED,
+}
+
+/** Outcome of [MusedInstaller.install]. Messages never carry secret material. */
+sealed interface MusedInstallResult {
+    data class Installed(val plan: MusedInstallPlan, val guestBinaryPath: String) : MusedInstallResult
+
+    data class AlreadyPresent(val plan: MusedInstallPlan, val guestBinaryPath: String) : MusedInstallResult
+
+    data class Failure(val kind: MusedInstallFailure, val message: String) : MusedInstallResult
+}
+
+/**
+ * The guest filesystem, injected so install logic is testable without a
+ * rootfs. Implementations must refuse paths outside their root. Methods
+ * report failure by returning false/null or throwing [IOException]; the
+ * installer classifies both.
+ */
+interface MusedGuestFileSystem {
+    fun isExecutableFile(guestPath: String): Boolean
+
+    /** First [maxBytes] of the file at [guestPath], or null if unreadable. */
+    fun readHeader(
+        guestPath: String,
+        maxBytes: Int,
+    ): ByteArray?
+
+    fun ensureDirectory(guestPath: String): Boolean
+
+    /**
+     * Write [bytes] to [guestPath] as an executable, atomically: a crash or
+     * cancellation mid-write must not leave a truncated binary that later
+     * discovery would mistake for an installed mused.
+     */
+    fun writeExecutableAtomically(
+        guestPath: String,
+        bytes: ByteArray,
+    ): Boolean
+}
+
+/** [MusedGuestFileSystem] over the PRoot rootfs directory on the host. */
+class RootfsMusedGuestFileSystem(private val rootfs: File) : MusedGuestFileSystem {
+    override fun isExecutableFile(guestPath: String): Boolean {
+        val file = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return false
+        return file.isFile && file.canExecute()
+    }
+
+    override fun readHeader(
+        guestPath: String,
+        maxBytes: Int,
+    ): ByteArray? {
+        val file = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return null
+        if (!file.isFile) return null
+        return file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(maxBytes)
+            var total = 0
+            while (total < maxBytes) {
+                val read = input.read(buffer, total, maxBytes - total)
+                if (read < 0) break
+                total += read
+            }
+            buffer.copyOf(total)
+        }
+    }
+
+    override fun ensureDirectory(guestPath: String): Boolean {
+        val dir = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return false
+        if (!dir.isDirectory) dir.mkdirs()
+        // Re-resolve after creation: a parent swapped for a symlink between
+        // the check and mkdirs must not redirect the directory outside.
+        return dir.isDirectory && MusedPaths.resolveInsideRootfs(rootfs, guestPath) != null
+    }
+
+    override fun writeExecutableAtomically(
+        guestPath: String,
+        bytes: ByteArray,
+    ): Boolean {
+        val destination = MusedPaths.resolveInsideRootfs(rootfs, guestPath) ?: return false
+        val parent = prepareParentDirectory(destination, guestPath) ?: return false
+        val temporary = File.createTempFile(".mused-install-", ".tmp", parent)
+        return try {
+            FileOutputStream(temporary).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            temporary.setReadable(true, true)
+            temporary.setExecutable(true, true)
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    destination.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (atomicUnsupported: IOException) {
+                Files.move(
+                    temporary.toPath(),
+                    destination.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            destination.isFile && destination.canExecute()
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    /**
+     * Creates [destination]'s parent directory and returns it, or null when
+     * it cannot be created or no longer resolves inside the rootfs. The
+     * parent may have been a symlink created after the first containment
+     * check; the destination must still resolve inside before writing.
+     */
+    private fun prepareParentDirectory(
+        destination: File,
+        guestPath: String,
+    ): File? {
+        val parent = destination.parentFile ?: return null
+        if (!parent.isDirectory) parent.mkdirs()
+        if (!parent.isDirectory) return null
+        if (MusedPaths.resolveInsideRootfs(rootfs, guestPath) == null) return null
+        return parent
+    }
+}
+
+/**
+ * Fetches the release archive. Blocking; callers run it off the main thread.
+ * Implementations throw [IOException] on any failure and must cap the size
+ * they are willing to hold in memory.
+ */
+fun interface MusedArchiveDownloader {
+    fun download(url: String): ByteArray
+}
+
+/** HTTPS-only [MusedArchiveDownloader] with a hard size cap. */
+class OkHttpMusedArchiveDownloader(
+    private val httpClient: OkHttpClient = OkHttpClient(),
+    private val maxBytes: Int = MAX_ARCHIVE_BYTES,
+) : MusedArchiveDownloader {
+    override fun download(url: String): ByteArray {
+        require(url.startsWith("https://")) { "mused download URL must be HTTPS" }
+        val request = Request.Builder().url(url).header("User-Agent", "Sod").get().build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("mused download failed with HTTP ${response.code}")
+            }
+            val body = checkNotNull(response.body) { "mused download response had no body" }
+            if (body.contentLength() > maxBytes) {
+                throw IOException("mused download is larger than the $maxBytes byte cap")
+            }
+            return readCapped(body.byteStream(), maxBytes)
+                ?: throw IOException("mused download is larger than the $maxBytes byte cap")
+        }
+    }
+
+    companion object {
+        /** The pinned archive is ~4.5 MB; the cap only guards against abuse. */
+        const val MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+    }
+}
+
+/**
+ * Extracts the single named binary from the release archive, or returns
+ * null when the archive does not contain exactly that entry. Entries are
+ * matched by exact name and never written by name, so a traversal entry
+ * (`../mused`) is simply not the binary and is ignored.
+ */
+fun interface MusedArchiveExtractor {
+    fun extractBinary(
+        archive: ByteArray,
+        entryName: String,
+    ): ByteArray?
+}
+
+/** tar.gz [MusedArchiveExtractor] with a hard cap on the binary size. */
+class TarGzipMusedArchiveExtractor(
+    private val maxBinaryBytes: Int = MAX_BINARY_BYTES,
+) : MusedArchiveExtractor {
+    override fun extractBinary(
+        archive: ByteArray,
+        entryName: String,
+    ): ByteArray? {
+        var found: ByteArray? = null
+        try {
+            GzipCompressorInputStream(BufferedInputStream(ByteArrayInputStream(archive))).use { gzip ->
+                TarArchiveInputStream(gzip).use { tar ->
+                    var entry = tar.nextEntry
+                    while (entry != null) {
+                        if (entry.isFile && entry.name == entryName) {
+                            if (found != null) return null // ambiguous archive: fail closed
+                            found = readCapped(tar, maxBinaryBytes) ?: return null
+                        }
+                        entry = tar.nextEntry
+                    }
+                }
+            }
+        } catch (invalid: IOException) {
+            return null
+        }
+        return found
+    }
+
+    companion object {
+        /** The pinned binary is ~8.9 MB; the cap only guards against abuse. */
+        const val MAX_BINARY_BYTES = 64 * 1024 * 1024
+    }
+}
+
+/** Reads [input] fully, or returns null as soon as it exceeds [maxBytes]. */
+private fun readCapped(
+    input: InputStream,
+    maxBytes: Int,
+): ByteArray? {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) return null
+        output.write(buffer, 0, read)
+    }
+    return output.toByteArray()
+}
+
+/**
+ * Discovers or installs mused for one member. All side effects go through
+ * the injected filesystem, downloader, and extractor. Blocking; callers run
+ * [install] off the main thread. Nothing here touches an account: install
+ * only places the binary and creates the member's empty config directory.
+ */
+class MusedInstaller(
+    private val fileSystem: MusedGuestFileSystem,
+    private val downloader: MusedArchiveDownloader,
+    private val extractor: MusedArchiveExtractor,
+) {
+    /**
+     * First discovery candidate that exists, is executable, and really is an
+     * aarch64 ELF, as a guest path; null when no usable mused is installed.
+     * A wrong-architecture file at a candidate path is skipped, not trusted.
+     */
+    fun discover(plan: MusedInstallPlan): String? =
+        plan.discoveryCandidates.firstOrNull { guestPath ->
+            fileSystem.isExecutableFile(guestPath) &&
+                fileSystem.readHeader(guestPath, ELF_HEADER_BYTES)
+                    ?.let { header -> MusedElf.isAarch64Executable(header) } == true
+        }
+
+    fun install(
+        memberId: String,
+        configuredGuestPath: String = "",
+    ): MusedInstallResult {
+        if (MusedPaths.memberSegment(memberId) == null) {
+            return failure(
+                MusedInstallFailure.INVALID_MEMBER_ID,
+                "The member id cannot be used for an isolated mused home. Nothing was installed.",
+            )
+        }
+        val configured = configuredGuestPath.trim()
+        if (configured.isNotEmpty() && !MusedPaths.isSafeGuestPath(configured)) {
+            return failure(
+                MusedInstallFailure.INVALID_GUEST_PATH,
+                "The configured mused path must be a plain absolute guest path inside PRoot, " +
+                    "e.g. /usr/local/bin/mused. Nothing was installed.",
+            )
+        }
+        val plan =
+            MusedInstallPlan.forMember(memberId, configured)
+                ?: return failure(
+                    MusedInstallFailure.INVALID_MEMBER_ID,
+                    "The member id cannot be used for an isolated mused home. Nothing was installed.",
+                )
+        return install(plan)
+    }
+
+    fun install(plan: MusedInstallPlan): MusedInstallResult {
+        discover(plan)?.let { existing ->
+            return ensureMemberDirectories(plan)
+                ?: MusedInstallResult.AlreadyPresent(plan, existing)
+        }
+        val archive =
+            when (val stage = downloadVerifiedArchive(plan)) {
+                is InstallStage.Failed -> return stage.failure
+                is InstallStage.Ready -> stage.value
+            }
+        val binary =
+            when (val stage = extractVerifiedBinary(archive)) {
+                is InstallStage.Failed -> return stage.failure
+                is InstallStage.Ready -> stage.value
+            }
+        return placeVerifiedBinary(plan, binary)
+    }
+
+    /** One install stage's outcome: the value it produced, or why it stopped. */
+    private sealed interface InstallStage<out T> {
+        data class Ready<T>(val value: T) : InstallStage<T>
+
+        data class Failed(val failure: MusedInstallResult.Failure) : InstallStage<Nothing>
+    }
+
+    /** Downloads the pinned archive and verifies it against the plan's SHA-256. */
+    private fun downloadVerifiedArchive(plan: MusedInstallPlan): InstallStage<ByteArray> {
+        val archive =
+            try {
+                downloader.download(plan.downloadUrl)
+            } catch (error: Exception) {
+                return InstallStage.Failed(
+                    failure(
+                        MusedInstallFailure.DOWNLOAD_FAILED,
+                        "Downloading mused ${MusedReleasePin.VERSION} failed " +
+                            "(${error.javaClass.simpleName}). Nothing was installed.",
+                    ),
+                )
+            }
+        if (!MusedChecksum.verify(archive, plan.expectedArchiveSha256)) {
+            return InstallStage.Failed(
+                failure(
+                    MusedInstallFailure.CHECKSUM_MISMATCH,
+                    "The downloaded mused archive does not match the pinned SHA-256 for " +
+                        "${plan.assetName}; it was discarded. Nothing was installed.",
+                ),
+            )
+        }
+        return InstallStage.Ready(archive)
+    }
+
+    /** Extracts the single binary from [archive] and checks it is aarch64. */
+    private fun extractVerifiedBinary(archive: ByteArray): InstallStage<ByteArray> {
+        val binary =
+            try {
+                extractor.extractBinary(archive, MusedReleasePin.ARCHIVE_BINARY_ENTRY)
+            } catch (error: Exception) {
+                null
+            } ?: return InstallStage.Failed(
+                failure(
+                    MusedInstallFailure.ARCHIVE_INVALID,
+                    "The mused archive does not contain the expected " +
+                        "'${MusedReleasePin.ARCHIVE_BINARY_ENTRY}' binary. Nothing was installed.",
+                ),
+            )
+        if (!MusedElf.isAarch64Executable(binary)) {
+            return InstallStage.Failed(
+                failure(
+                    MusedInstallFailure.BINARY_NOT_AARCH64,
+                    "The mused binary in the archive is not an aarch64 executable. Nothing was installed.",
+                ),
+            )
+        }
+        return InstallStage.Ready(binary)
+    }
+
+    /**
+     * Creates the member directories, writes the verified [binary] to the
+     * plan's target, and re-runs discovery so success means the installed
+     * file is really found as an executable aarch64 binary.
+     */
+    private fun placeVerifiedBinary(
+        plan: MusedInstallPlan,
+        binary: ByteArray,
+    ): MusedInstallResult {
+        ensureMemberDirectories(plan)?.let { return it }
+        val written =
+            try {
+                fileSystem.writeExecutableAtomically(plan.guestBinaryPath, binary)
+            } catch (error: Exception) {
+                false
+            }
+        if (!written) {
+            return failure(
+                MusedInstallFailure.WRITE_FAILED,
+                "Writing mused to ${plan.guestBinaryPath} inside PRoot failed. Nothing was installed.",
+            )
+        }
+        if (discover(plan) != plan.guestBinaryPath) {
+            return failure(
+                MusedInstallFailure.VERIFY_FAILED,
+                "mused was written to ${plan.guestBinaryPath} but discovery cannot verify it " +
+                    "as an executable aarch64 binary.",
+            )
+        }
+        return MusedInstallResult.Installed(plan, plan.guestBinaryPath)
+    }
+
+    /** Creates the member's HOME/config dirs; returns a failure or null. */
+    private fun ensureMemberDirectories(plan: MusedInstallPlan): MusedInstallResult.Failure? {
+        val ok =
+            try {
+                fileSystem.ensureDirectory(plan.guestHome) &&
+                    fileSystem.ensureDirectory(plan.guestConfigDir)
+            } catch (error: Exception) {
+                false
+            }
+        return if (ok) {
+            null
+        } else {
+            failure(
+                MusedInstallFailure.WRITE_FAILED,
+                "Creating the member's isolated mused home inside PRoot failed. Nothing was installed.",
+            )
+        }
+    }
+
+    private fun failure(
+        kind: MusedInstallFailure,
+        message: String,
+    ): MusedInstallResult.Failure = MusedInstallResult.Failure(kind, message)
+
+    private companion object {
+        const val ELF_HEADER_BYTES = 64
+    }
+}
+
+/**
+ * A captured Muse session cookie header. The value is write-only: it can be
+ * written to a process's stdin and nothing else — no getter, redacted
+ * [toString], and it is never part of a command, environment, or message.
+ */
+class MusedSessionSecret private constructor(private val cookieHeader: String) {
+    /** Writes the cookie header plus a newline to [output] (process stdin). */
+    fun writeToStdin(output: OutputStream) {
+        output.write(cookieHeader.toByteArray(Charsets.UTF_8))
+        output.write('\n'.code)
+        output.flush()
+    }
+
+    override fun toString(): String = "MusedSessionSecret(redacted)"
+
+    companion object {
+        /**
+         * The muse.ai web session cookie. A header without exactly one
+         * non-empty cookie of this name is not a signed-in session, however
+         * many other muse.ai cookies it carries (theme, analytics, or
+         * pre-login state must never be imported as a session).
+         */
+        const val SESSION_COOKIE_NAME = "hatch_sess"
+
+        private const val MAX_COOKIE_HEADER_LENGTH = 64 * 1024
+
+        /**
+         * Validates a raw `Cookie` header value (as a WebView profile's
+         * cookie store returns it), or null when it cannot be a session
+         * cookie header: blank, oversized, containing CR/LF or other
+         * control characters (which could smuggle extra stdin lines into
+         * the import), not made of `name=value` pairs, or lacking exactly
+         * one non-empty [SESSION_COOKIE_NAME] cookie. A leading `Cookie:`
+         * prefix is stripped.
+         */
+        fun fromCookieHeader(raw: String?): MusedSessionSecret? {
+            var header = raw?.trim().orEmpty()
+            if (header.startsWith("cookie:", ignoreCase = true)) {
+                header = header.substringAfter(':').trim()
+            }
+            if (header.isEmpty() || header.length > MAX_COOKIE_HEADER_LENGTH) return null
+            if (header.any { char -> char.code < 0x20 || char.code == 0x7F }) return null
+            val pairs = header.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+            if (pairs.isEmpty()) return null
+            val wellFormed =
+                pairs.all { pair ->
+                    val separator = pair.indexOf('=')
+                    separator > 0 && pair.substring(0, separator).none { it.isWhitespace() }
+                }
+            // Cookie names are case-sensitive; a duplicate session cookie is
+            // ambiguous about which account it names, so it fails closed too.
+            val sessionValues =
+                pairs
+                    .filter { pair -> pair.substringBefore('=') == SESSION_COOKIE_NAME }
+                    .map { pair -> pair.substringAfter('=').trim().trim('"') }
+            val hasUsableSession = sessionValues.singleOrNull()?.isNotEmpty() == true
+            return if (wellFormed && hasUsableSession) MusedSessionSecret(header) else null
+        }
+    }
+}
+
+/**
+ * Source of the login WebView's cookie header for a URL, injected by the
+ * caller. There is deliberately no default implementation: Android's
+ * `CookieManager.getInstance()` is a process-wide singleton shared by
+ * every WebView and every member, so reading through it could hand one
+ * member another member's (or the owner's) session. The injected source
+ * must be bound to the member's own isolated WebView profile — explicitly
+ * profile-scoped, never the global cookie store — and a caller that
+ * cannot provide that isolation must not capture a session at all.
+ */
+fun interface MusedCookieHeaderSource {
+    fun cookieHeader(url: String): String?
+}
+
+/** Captures the session cookie after the member signs in in the WebView. */
+object MusedLoginCapture {
+    const val LOGIN_URL = "https://muse.ai/"
+
+    /**
+     * The captured secret, or null when the WebView holds no usable session
+     * cookie yet (not signed in, or cookies were cleared). The caller polls
+     * this after navigation until it succeeds or the owner cancels; the
+     * secret goes straight to [MusedLoginImporter] and is never stored by
+     * this layer. Only HTTPS muse.ai URLs are captured from: any other URL
+     * returns null without consulting [source], so a same-named cookie set
+     * by another site can never be imported as a Muse session.
+     */
+    fun capture(
+        source: MusedCookieHeaderSource,
+        url: String = LOGIN_URL,
+    ): MusedSessionSecret? {
+        if (!isMuseAiUrl(url)) return null
+        return MusedSessionSecret.fromCookieHeader(source.cookieHeader(url))
+    }
+
+    private fun isMuseAiUrl(url: String): Boolean {
+        val uri =
+            try {
+                URI(url)
+            } catch (invalid: URISyntaxException) {
+                return false
+            }
+        val host = uri.host?.lowercase() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            (host == "muse.ai" || host.endsWith(".muse.ai"))
+    }
+}
+
+/**
+ * Runs one guest command inside PRoot and returns its exit code. The
+ * runtime layer owns the PRoot wrapping, binds, and timeout; it must apply
+ * [MusedCommandSpec.environment], feed [writeStdin] to the process's stdin
+ * and close it, and discard stdout/stderr rather than logging them (they
+ * may carry account material). Throws [IOException] when the process
+ * cannot start.
+ */
+fun interface MusedCommandRunner {
+    fun run(
+        spec: MusedCommandSpec,
+        writeStdin: (OutputStream) -> Unit,
+    ): Int
+}
+
+/** Why a cookie import did not complete. Messages never carry the cookie. */
+enum class MusedLoginFailure {
+    CONFIG_DIR_FAILED,
+    PROCESS_FAILED,
+    RUNNER_FAILED,
+}
+
+/** Outcome of [MusedLoginImporter.importSession]. */
+sealed interface MusedLoginResult {
+    object Success : MusedLoginResult
+
+    data class Failure(
+        val kind: MusedLoginFailure,
+        val message: String,
+        val exitCode: Int? = null,
+    ) : MusedLoginResult
+}
+
+/**
+ * Imports a captured session cookie into the member's own
+ * `MUSED_CONFIG_DIR` via `mused login --manual`, cookie on stdin only.
+ * Upstream verifies the session against muse.ai during import by default,
+ * so [MusedLoginResult.Success] means mused accepted and stored the
+ * session for this member; it is not, by itself, proof a room turn works —
+ * that still needs a device trial on a dedicated account.
+ */
+class MusedLoginImporter(
+    private val fileSystem: MusedGuestFileSystem,
+    private val runner: MusedCommandRunner,
+) {
+    fun importSession(
+        plan: MusedInstallPlan,
+        secret: MusedSessionSecret,
+    ): MusedLoginResult {
+        val configReady =
+            try {
+                fileSystem.ensureDirectory(plan.guestHome) &&
+                    fileSystem.ensureDirectory(plan.guestConfigDir)
+            } catch (error: Exception) {
+                false
+            }
+        if (!configReady) {
+            return MusedLoginResult.Failure(
+                MusedLoginFailure.CONFIG_DIR_FAILED,
+                "The member's isolated mused config directory could not be created inside PRoot. " +
+                    "Nothing was imported.",
+            )
+        }
+        val exitCode =
+            try {
+                runner.run(plan.loginSpec()) { stdin -> secret.writeToStdin(stdin) }
+            } catch (error: Exception) {
+                return MusedLoginResult.Failure(
+                    MusedLoginFailure.RUNNER_FAILED,
+                    "mused login could not start (${error.javaClass.simpleName}). Nothing was imported.",
+                )
+            }
+        return if (exitCode == 0) {
+            MusedLoginResult.Success
+        } else {
+            MusedLoginResult.Failure(
+                MusedLoginFailure.PROCESS_FAILED,
+                "mused login rejected the captured session (exit $exitCode). " +
+                    "Sign in again in the member's login window and retry.",
+                exitCode = exitCode,
+            )
+        }
+    }
+}

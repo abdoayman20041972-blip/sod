@@ -266,4 +266,18 @@
     <string name="sod_room_role_ui_designer">مصمم واجهات</string>
     <string name="sod_room_role_devops">تشغيل ونشر</string>
     <string name="sod_room_role_data">محلل بيانات</string>
+    <string name="sod_room_web_chatgpt">ChatGPT المجاني (ويب، تجريبي)</string>
+    <string name="sod_member_state_ready">جاهز</string>
+    <string name="sod_member_state_working">يعمل الآن</string>
+    <string name="sod_member_state_preparing">بيتجهّز…</string>
+    <string name="sod_member_state_needs_you">محتاجك</string>
+    <string name="sod_member_state_signed_out">انتهى تسجيله</string>
+    <string name="sod_member_state_paused">متوقف</string>
+    <string name="sod_member_state_not_responding">مش بيرد</string>
+    <string name="sod_needs_you_title">محتاجك</string>
+    <string name="sod_needs_you_empty">لا شيء يحتاجك الآن.</string>
+    <string name="sod_needs_you_finish">أكمل بنفسك</string>
+    <string name="sod_needs_you_queued">%1$d رسالة منتظرة — هتتبعت لوحدها بعد ما تخلص.</string>
+    <string name="sod_member_last_verified">آخر تأكد: %1$s</string>
+    <string name="sod_needs_you_after">رسائلك المنتظرة هتتبعت لوحدها بعد ما تخلص.</string>
 </resources>

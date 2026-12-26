@@ -121,6 +121,7 @@ private val TOOL_LABELS =
         "web:deepseek" to R.string.sod_room_web_deepseek,
         "web:kimi" to R.string.sod_room_web_kimi,
         "web:claude" to R.string.sod_room_web_claude,
+        "web:chatgpt" to R.string.sod_room_web_chatgpt,
         RoomTools.GLM_API_TOOL to R.string.sod_room_glm_api,
     )
 
