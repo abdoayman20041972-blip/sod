@@ -5,7 +5,7 @@ package com.yugahashimoto.andcode.feature.room
  *
  * Owner-approved exception to the phase 5c "no session automation" rule, for
  * ordinary consumer chat destinations only (GLM on z.ai, Qwen, DeepSeek, Kimi,
- * and free Claude). The member is the owner's own ordinary account, signed in
+ * free Claude, and free ChatGPT). The member is the owner's own ordinary account, signed in
  * by hand once inside a visible in-app WebView (captcha included, solved by
  * the owner, never by the app). The room then types its secret-redacted
  * packet into that page and reads the reply back through an in-page
@@ -119,7 +119,17 @@ object WebPresets {
             assistantSelectors = listOf("[data-testid='assistant-message']", ".font-claude-message"),
         )
 
-    val ALL: List<WebPreset> = listOf(GLM, QWEN, DEEPSEEK, KIMI, CLAUDE)
+    val CHATGPT =
+        WebPreset(
+            id = "chatgpt",
+            startUrl = "https://chatgpt.com/",
+            allowedHosts = setOf("chatgpt.com", "chat.openai.com"),
+            composerSelectors = listOf("#prompt-textarea", "div[contenteditable='true']", "textarea"),
+            sendSelectors = listOf("button[data-testid='send-button']", "button[aria-label='Send prompt']"),
+            assistantSelectors = listOf("[data-message-author-role='assistant']"),
+        )
+
+    val ALL: List<WebPreset> = listOf(GLM, QWEN, DEEPSEEK, KIMI, CLAUDE, CHATGPT)
 
     fun byId(id: String?): WebPreset? = ALL.firstOrNull { it.id == id }
 }

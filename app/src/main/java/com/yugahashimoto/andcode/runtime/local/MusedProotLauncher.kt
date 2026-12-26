@@ -68,6 +68,8 @@ class MusedProotLauncher(
                 add("-w")
                 add(guestHome)
                 add(guestPath)
+                // mused serves ACP only with the explicit subcommand.
+                add("acp")
             }
         return try {
             val process =
@@ -85,6 +87,8 @@ class MusedProotLauncher(
                                 accountId = config.profileId,
                             ),
                         )
+                        // One config dir per member account, inside its HOME.
+                        environment()["MUSED_CONFIG_DIR"] = "$guestHome/.config/mused"
                     }
                     .start()
             MusedLaunch.Started(process, guestHome)

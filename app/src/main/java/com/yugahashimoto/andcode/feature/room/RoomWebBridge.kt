@@ -85,6 +85,9 @@ object RoomWebBridge {
             if (needsLogin()) return out('login');
             var c = findComposer();
             if (!c) return out('error', {reason: 'chat composer not found; the page layout may have changed'});
+            installStreamHook();
+            window.__sodStreamText = '';
+            window.__sodStreamDone = false;
             window.__sodBaseline = assistantBlocks().length;
             window.__sodPacket = ${jsString(packet)};
             if (!typeInto(c, window.__sodPacket)) {
@@ -115,7 +118,11 @@ object RoomWebBridge {
             var fresh = blocks.slice(base);
             var last = fresh.length ? fresh[fresh.length - 1] : null;
             var text = last ? (last.innerText || last.textContent || '').trim() : '';
-            if (isGenerating()) return out('pending', {text: text});
+            var streamed = extractStreamText(window.__sodStreamText || '');
+            if (streamed.length > text.length) text = streamed;
+            if (isGenerating() || (window.__sodStreamText && !window.__sodStreamDone)) {
+              return out('pending', {text: text});
+            }
             if (!text) return out('pending', {text: ''});
             return out('reply', {text: text});
             """.trimIndent(),
@@ -204,6 +211,65 @@ object RoomWebBridge {
                   if (nodes.length) return Array.prototype.slice.call(nodes);
                 }
                 return [];
+              }
+              function installStreamHook() {
+                if (window.__sodHooked) return;
+                window.__sodHooked = true;
+                window.__sodStreamText = '';
+                window.__sodStreamDone = false;
+                var origFetch = window.fetch;
+                if (origFetch) {
+                  window.fetch = function() {
+                    return origFetch.apply(this, arguments).then(function(resp) {
+                      try {
+                        var type = (resp.headers && resp.headers.get('content-type')) || '';
+                        if (resp.body && (type.indexOf('text/event-stream') >= 0 ||
+                            type.indexOf('application/x-ndjson') >= 0)) {
+                          var reader = resp.clone().body.getReader();
+                          var decoder = new TextDecoder();
+                          window.__sodStreamDone = false;
+                          (function pump() {
+                            reader.read().then(function(r) {
+                              if (r.done) { window.__sodStreamDone = true; return; }
+                              window.__sodStreamText += decoder.decode(r.value, {stream: true});
+                              pump();
+                            }).catch(function() { window.__sodStreamDone = true; });
+                          })();
+                        }
+                      } catch (e) { /* DOM fallback remains */ }
+                      return resp;
+                    });
+                  };
+                }
+              }
+              function extractStreamText(raw) {
+                if (!raw) return '';
+                var parts = [];
+                var lines = raw.split('\n');
+                for (var i = 0; i < lines.length; i++) {
+                  var line = lines[i].trim();
+                  if (line.indexOf('data:') !== 0) continue;
+                  var data = line.substring(5).trim();
+                  if (!data || data === '[DONE]') continue;
+                  try {
+                    var obj = JSON.parse(data);
+                    collectText(obj, parts);
+                  } catch (e) { /* partial line while streaming */ }
+                }
+                return parts.join('').trim();
+              }
+              function collectText(node, parts) {
+                if (!node || typeof node !== 'object') return;
+                if (typeof node.text === 'string' && node.text) { parts.push(node.text); return; }
+                if (typeof node.content === 'string' && node.content) { parts.push(node.content); return; }
+                if (node.delta && typeof node.delta === 'object') collectText(node.delta, parts);
+                if (node.message && typeof node.message === 'object') collectText(node.message, parts);
+                if (Array.isArray(node.choices)) {
+                  for (var c = 0; c < node.choices.length; c++) collectText(node.choices[c], parts);
+                }
+                if (Array.isArray(node.parts)) {
+                  for (var q = 0; q < node.parts.length; q++) collectText(node.parts[q], parts);
+                }
               }
               function needsLogin() {
                 var url = location.href.toLowerCase();
