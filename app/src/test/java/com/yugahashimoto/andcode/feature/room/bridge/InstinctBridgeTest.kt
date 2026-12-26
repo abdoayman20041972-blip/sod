@@ -164,7 +164,6 @@ class InstinctBridgeTest {
         assertFalse(collector.accept(event(102, "hand-typed by owner", fromIsBot = false)))
         assertFalse(collector.accept(event(103, "other chat", chatId = 999)))
         assertFalse(collector.accept(event(104, "other account", connectionId = "conn-2")))
-        assertFalse(collector.accept(event(105, "   ")))
         // Sender/connection identity is exact: wrong sender id, missing
         // sender, and missing connection id are all ignored.
         assertFalse(collector.accept(event(106, "other bot", fromId = 888)))
@@ -172,6 +171,11 @@ class InstinctBridgeTest {
         assertFalse(collector.accept(event(108, "no connection", connectionId = null)))
         assertTrue(collector.isEmpty())
         assertNull(collector.lastInboundAtMs)
+        // A blank message from the peer itself is not reply text, but it is
+        // still peer activity, so it refreshes the 24-hour window anchor.
+        assertFalse(collector.accept(event(105, "   ")))
+        assertTrue(collector.isEmpty())
+        assertEquals(1_700_000_000_000L, collector.lastInboundAtMs)
     }
 
     @Test
