@@ -132,6 +132,26 @@ class RoomCoordinator(
 
     fun isRunning(roomId: String): Boolean = roomId in mutableRunningRooms.value
 
+    /**
+     * Claims the room's single-writer slot; false when a run, a resume,
+     * startup reconciliation, or a deletion already holds it. Every writer
+     * that must not race another one claims through here, under the same
+     * lock [submit] uses.
+     */
+    private fun claimRoomSlot(roomId: String): Boolean =
+        synchronized(jobs) {
+            if (roomId in mutableRunningRooms.value) {
+                false
+            } else {
+                mutableRunningRooms.update { it + roomId }
+                true
+            }
+        }
+
+    private fun releaseRoomSlot(roomId: String) {
+        synchronized(jobs) { mutableRunningRooms.update { it - roomId } }
+    }
+
     /** Append-only audit event (5f); audit failure never breaks the action it records. */
     @Suppress("LongParameterList") // One structured audit event; see RoomAuditStore.
     private suspend fun audit(
@@ -398,6 +418,29 @@ class RoomCoordinator(
         )
         return MemberSetupResult.SUCCESS
     }
+
+    /**
+     * Deletes a whole room after the owner's confirmation in the UI: the room
+     * and its local members, messages, tasks, runs, approvals, and audit go
+     * together. Workspace files, account profiles, and tool sign-ins stay.
+     * Refused while the room is running, so a live turn is never orphaned;
+     * the owner stops it first, then deletes.
+     */
+    suspend fun deleteRoom(roomId: String): RoomDeleteResult =
+        // The room slot is claimed for the whole deletion, so a submission,
+        // resume, or startup reconciliation cannot write into the room
+        // while its rows are being removed — or resurrect rows after. A
+        // failure answers FAILED; it never throws into the UI.
+        deleteRoomGuarded(
+            roomExists = { repository.room(roomId) != null },
+            roomRunning = isRunning(roomId),
+            claimSlot = { claimRoomSlot(roomId) },
+            releaseSlot = { releaseRoomSlot(roomId) },
+            delete = {
+                repository.deleteRoom(roomId)
+                runCatching { notifications.cancelRoomInterrupted(roomId) }
+            },
+        )
 
     /** Why [resolveProfile] refused [setup]'s profile choice. */
     private suspend fun profileError(setup: MemberSetup): MemberSetupResult {
@@ -894,14 +937,7 @@ class RoomCoordinator(
         // the import's seq allocation or the follow-up.
         val slotClaimed =
             if (run != null && room != null && run.state == RuntimeRoomAgentGateway.RUN_INTERRUPTED) {
-                synchronized(jobs) {
-                    if (room.id in mutableRunningRooms.value) {
-                        false
-                    } else {
-                        mutableRunningRooms.update { it + room.id }
-                        true
-                    }
-                }
+                claimRoomSlot(room.id)
             } else {
                 false
             }
@@ -914,13 +950,13 @@ class RoomCoordinator(
                 try {
                     resumeClaimed(run, room) {
                         slotHeld = false
-                        synchronized(jobs) { mutableRunningRooms.update { it - room.id } }
+                        releaseRoomSlot(room.id)
                     }
                 } finally {
                     // Once the follow-up submission owns the slot, releasing it here
                     // would mark a running room idle; only release what we still hold.
                     if (slotHeld) {
-                        synchronized(jobs) { mutableRunningRooms.update { it - room.id } }
+                        releaseRoomSlot(room.id)
                     }
                 }
             }
@@ -1118,31 +1154,39 @@ class RoomCoordinator(
     suspend fun reconcileInterruptedRuns() {
         val unfinished = runCatching { repository.unfinishedRuns() }.getOrDefault(emptyList())
         if (unfinished.isEmpty()) return
-        unfinished.forEach { run ->
-            runCatching {
-                repository.upsertRun(
-                    run.copy(
-                        state = RuntimeRoomAgentGateway.RUN_INTERRUPTED,
-                        finishedAtMillis = clock(),
-                    ),
-                )
+        unfinished.groupBy { it.roomId }.forEach { (roomId, runs) ->
+            // Hold the room slot while reconciling, exactly like a run or a
+            // deletion: the owner deleting the room at startup is refused
+            // until this finishes, and a room deleted before this claim is
+            // skipped instead of having orphan rows written back into it.
+            if (!claimRoomSlot(roomId)) return@forEach
+            try {
+                if (repository.room(roomId) == null) return@forEach
+                runs.forEach { run ->
+                    runCatching {
+                        repository.upsertRun(
+                            run.copy(
+                                state = RuntimeRoomAgentGateway.RUN_INTERRUPTED,
+                                finishedAtMillis = clock(),
+                            ),
+                        )
+                    }
+                }
+                if (runs.any { it.state != RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED }) {
+                    runCatching {
+                        repository.appendMessage(
+                            roomId = roomId,
+                            authorKind = RoomAuthorKind.SYSTEM.name,
+                            authorMemberId = null,
+                            text = context.getString(R.string.sod_room_interrupted_announce),
+                        )
+                    }
+                    runCatching { notifications.notifyRoomInterrupted(roomId) }
+                }
+            } finally {
+                releaseRoomSlot(roomId)
             }
         }
-        unfinished
-            .filter { it.state != RuntimeRoomAgentGateway.RUN_RESUME_CLAIMED }
-            .map { it.roomId }
-            .distinct()
-            .forEach { roomId ->
-                runCatching {
-                    repository.appendMessage(
-                        roomId = roomId,
-                        authorKind = RoomAuthorKind.SYSTEM.name,
-                        authorMemberId = null,
-                        text = context.getString(R.string.sod_room_interrupted_announce),
-                    )
-                }
-                runCatching { notifications.notifyRoomInterrupted(roomId) }
-            }
     }
 }
 

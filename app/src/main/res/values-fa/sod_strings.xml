@@ -133,6 +133,11 @@
     <string name="sod_room_delete_member">Delete member</string>
     <string name="sod_room_delete_member_title">Delete @%1$s?</string>
     <string name="sod_room_delete_member_body">The member and its session binding are removed. Its messages stay in the transcript as history, and no new leader is chosen automatically. This cannot be undone.</string>
+    <string name="sod_room_delete_room">حذف اتاق</string>
+    <string name="sod_room_delete_room_title">اتاق «%1$s» حذف شود؟</string>
+    <string name="sod_room_delete_room_body">اتاق و اعضا، پیام‌ها، کارها، اجراها، تأییدها و حسابرسی محلی آن حذف می‌شوند. فایل‌های فضای کاری، حساب‌ها و ورودهای ابزار باقی می‌مانند. این کار برگشت‌پذیر نیست.</string>
+    <string name="sod_room_delete_room_running">این اتاق در حال اجراست. ابتدا آن را متوقف کنید، سپس حذف کنید.</string>
+    <string name="sod_room_delete_room_failed">حذف این اتاق ناموفق بود. چیزی حذف نشد؛ دوباره تلاش کنید.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>

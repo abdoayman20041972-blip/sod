@@ -133,6 +133,11 @@
     <string name="sod_room_delete_member">Delete member</string>
     <string name="sod_room_delete_member_title">Delete @%1$s?</string>
     <string name="sod_room_delete_member_body">The member and its session binding are removed. Its messages stay in the transcript as history, and no new leader is chosen automatically. This cannot be undone.</string>
+    <string name="sod_room_delete_room">Delete room</string>
+    <string name="sod_room_delete_room_title">Delete room “%1$s”?</string>
+    <string name="sod_room_delete_room_body">The room and its local members, messages, tasks, runs, approvals, and audit are deleted. Workspace files, accounts, and tool sign-ins stay. This cannot be undone.</string>
+    <string name="sod_room_delete_room_running">This room is running. Stop it first, then delete it.</string>
+    <string name="sod_room_delete_room_failed">Deleting this room failed. Nothing was deleted; try again.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>

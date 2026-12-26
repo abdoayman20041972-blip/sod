@@ -133,6 +133,11 @@
     <string name="sod_room_delete_member">Delete member</string>
     <string name="sod_room_delete_member_title">Delete @%1$s?</string>
     <string name="sod_room_delete_member_body">The member and its session binding are removed. Its messages stay in the transcript as history, and no new leader is chosen automatically. This cannot be undone.</string>
+    <string name="sod_room_delete_room">Удалить комнату</string>
+    <string name="sod_room_delete_room_title">Удалить комнату «%1$s»?</string>
+    <string name="sod_room_delete_room_body">Комната и её локальные участники, сообщения, задачи, запуски, подтверждения и аудит будут удалены. Файлы рабочей области, аккаунты и входы в инструменты останутся. Это нельзя отменить.</string>
+    <string name="sod_room_delete_room_running">Эта комната работает. Сначала остановите её, затем удалите.</string>
+    <string name="sod_room_delete_room_failed">Не удалось удалить эту комнату. Ничего не удалено; попробуйте ещё раз.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>
