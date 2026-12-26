@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.room.bridge
 
+import com.yugahashimoto.andcode.feature.room.vault.HomeWipeRootfsState
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
@@ -14,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * Mused install/sign-in layer: derivation, checksum, escaping-path
@@ -924,7 +926,7 @@ class MusedInstallerTest {
     }
 
     @Test
-    fun `cleanup without a rootfs still removes config and token claims`() {
+    fun `cleanup with no runtime installed still removes config and token claims`() {
         val removedConfigs = mutableListOf<String>()
         val releasedClaims = mutableListOf<String>()
 
@@ -937,10 +939,98 @@ class MusedInstallerTest {
                     true
                 },
                 releaseTokenClaims = { releasedClaims += it },
+                rootfsState = HomeWipeRootfsState.NO_RUNTIME,
             )
 
         assertTrue(cleaned)
         assertEquals(listOf("profile-1"), removedConfigs)
         assertEquals(listOf("member-1", "profile-1"), releasedClaims)
+    }
+
+    @Test
+    fun `rootfs delete unlinks a symlinked home itself and never its sibling target`() {
+        val rootfs = Files.createTempDirectory("mused-rootfs").toFile()
+        try {
+            val fileSystem = RootfsMusedGuestFileSystem(rootfs)
+            // Sibling member's live session home inside the same rootfs:
+            // canonicalizing the symlinked home would resolve inside the
+            // rootfs and delete the sibling instead of the link.
+            val sibling = File(rootfs, "root/agents/external-muse/member-b/.config/mused")
+            sibling.mkdirs()
+            val siblingSession = File(sibling, "session").apply { writeText("cookie") }
+            val homeLink = File(rootfs, "root/agents/external-muse/member-a")
+            Files.createSymbolicLink(
+                homeLink.toPath(),
+                File(rootfs, "root/agents/external-muse/member-b").toPath(),
+            )
+
+            assertTrue(fileSystem.deleteRecursively("/root/agents/external-muse/member-a"))
+
+            assertFalse(Files.exists(homeLink.toPath(), LinkOption.NOFOLLOW_LINKS))
+            assertTrue("sibling session must survive", siblingSession.exists())
+            assertEquals("cookie", siblingSession.readText())
+        } finally {
+            rootfs.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `rootfs delete refuses a symlinked intermediate and deletes nothing`() {
+        val rootfs = Files.createTempDirectory("mused-rootfs").toFile()
+        val outside = Files.createTempDirectory("mused-outside").toFile()
+        try {
+            val fileSystem = RootfsMusedGuestFileSystem(rootfs)
+            val outsideHome = File(outside, "member-a").apply { mkdirs() }
+            val outsideSession = File(outsideHome, "session").apply { writeText("cookie") }
+            File(rootfs, "root/agents").mkdirs()
+            // The tool directory itself is a symlink out of the rootfs.
+            Files.createSymbolicLink(
+                File(rootfs, "root/agents/external-muse").toPath(),
+                outside.toPath(),
+            )
+
+            assertFalse(fileSystem.deleteRecursively("/root/agents/external-muse/member-a"))
+
+            assertTrue("nothing behind a symlinked intermediate may be deleted", outsideSession.exists())
+            assertTrue(Files.isSymbolicLink(File(rootfs, "root/agents/external-muse").toPath()))
+        } finally {
+            rootfs.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `cleanup with corrupt rootfs state fails instead of false succeeding`() {
+        val removedConfigs = mutableListOf<String>()
+        val releasedClaims = mutableListOf<String>()
+
+        // Null filesystem + corrupt metadata: a session home may still
+        // be live in the rootfs, so the cleanup must answer failure
+        // (setup/claims still go), never a false successful deletion.
+        val corrupt =
+            ExternalMemberCleanup.clean(
+                fileSystem = null,
+                target = ExternalCleanupTarget(memberId = "member-1", profileId = "profile-1"),
+                removeExternalConfig = {
+                    removedConfigs += it
+                    true
+                },
+                releaseTokenClaims = { releasedClaims += it },
+                rootfsState = HomeWipeRootfsState.CORRUPT,
+            )
+        assertFalse(corrupt)
+        assertEquals(listOf("profile-1"), removedConfigs)
+        assertEquals(listOf("member-1", "profile-1"), releasedClaims)
+
+        // The default state is fail-closed too: a caller that cannot
+        // prove no runtime exists does not get a silent skip.
+        val unproven =
+            ExternalMemberCleanup.clean(
+                fileSystem = null,
+                target = ExternalCleanupTarget(memberId = "member-1", profileId = "profile-1"),
+                removeExternalConfig = { true },
+                releaseTokenClaims = {},
+            )
+        assertFalse(unproven)
     }
 }

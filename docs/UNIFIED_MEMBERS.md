@@ -21,6 +21,17 @@ whatever link method runs behind it.
   getting ready / needs you / signed out / paused / not responding, in
   owner language with no link-method vocabulary. READY requires a
   recent real round-trip test message, never a sign-in or ping alone.
+  The inbox has a live producer: gateway failures carry a classified
+  `FailureClass` (401/403/session/sign-in, captcha/challenge/device
+  approval, 429/rate limit, network/timeout/5xx, blocked/banned, else
+  unknown; classified only where the provider status is known), the
+  engine reports each recorded failure — timeouts as network — with
+  the redacted message and the member's remaining queued turns, and
+  the coordinator persists it at failure time. Owner-cancelled and
+  empty-reply outcomes record no item. Derived items (signed out,
+  unreadable saved sign-in) and the vault banner take their owner
+  sentences from `sod_strings.xml` in every locale, Arabic included;
+  no hardcoded English owner sentences remain in the vault/UI layer.
 - **Live vault wiring** (`RoomCoordinator`): a member's real reply
   stamps verification only under that member's own vault identity
   (`vaultIdentityForMember(toolId, providerId)` — provider and kind
@@ -143,7 +154,16 @@ part of the contract and must be honored when the room wiring lands.
   part fails — home wipe, setup removal, or vault removal — the result
   is an explicit failure (`MemberSetupResult.FAILED` /
   `RoomDeleteResult.FAILED`) with the member/room row kept for retry,
-  never a false SUCCESS over a session that may still be live. Member
+  never a false SUCCESS over a session that may still be live. The
+  primary rootfs delete (`RootfsMusedGuestFileSystem.deleteRecursively`)
+  never follows symlinks and never canonicalizes the target: a home
+  that is itself a symlink is unlinked only (its sibling target
+  survives), a symlinked intermediate component refuses outright, and
+  links inside the tree are deleted as links. A null rootfs may skip
+  the home wipe only when the runtime was never installed; corrupt
+  metadata / a missing rootfs fails explicitly (`HomeWipeRootfsState`,
+  fail-closed by default in `ExternalMemberCleanup`, computed from
+  disk in `AndCodeApplication`) instead of false-succeeding. Member
   homes/config dirs are owner-only (700), the Telethon session file 600
   under `umask 077`. Duplicate Secretary bot tokens/business connections
   between members are refused via `InstinctTokenRegistry`. Reply

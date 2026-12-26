@@ -19,7 +19,13 @@ import org.junit.Test
  * `window`, where navigation destroyed it. A bare URL change is not
  * evidence, a navigated page must re-prove our sent message before any
  * reply is imported, and an unconfirmed dispatch fails loudly instead
- * of being retried into a double send.
+ * of being retried into a double send;
+ * (4) the packet snippet is static across turns, so a matched user block
+ * only counts once the matched count exceeds its pre-send count (with
+ * the user-block count also beyond baseline) — a slow-rendering second
+ * turn must not anchor on, confirm from, or import the previous reply —
+ * and all turn state is keyed by member id, so two members sharing one
+ * preset never share or clear each other's tracker.
  *
  * Script assertions are on the generated script text (there is no JS
  * engine in unit tests); the parser, allowlist, and tracker assertions
@@ -28,57 +34,74 @@ import org.junit.Test
 class RoomWebBridgeSecurityTest {
     @Before
     fun clearTurns() {
-        // A probe outcome clears any turn a previous test armed.
-        WebPresets.ALL.forEach { preset ->
-            outcome("""{"status":"ready","preset":"${preset.id}"}""")
+        // A probe outcome clears any turn a previous test armed, per member.
+        listOf(MEMBER, SECOND_MEMBER).forEach { memberId ->
+            outcome("{\"status\":\"ready\",\"preset\":\"glm\",\"member\":\"$memberId\"}", memberId)
         }
     }
 
-    private fun allScripts(preset: WebPreset): List<String> =
+    private fun allScripts(
+        preset: WebPreset,
+        memberId: String = MEMBER,
+    ): List<String> =
         listOf(
-            RoomWebBridge.probeScript(preset),
-            RoomWebBridge.sendScript(preset, "room packet"),
-            RoomWebBridge.pollScript(preset),
+            RoomWebBridge.probeScript(preset, memberId),
+            RoomWebBridge.sendScript(preset, memberId, "room packet"),
+            RoomWebBridge.pollScript(preset, memberId),
         )
 
     /** Wraps [json] the way evaluateJavascript hands a string result back. */
-    private fun outcome(json: String): WebBridgeOutcome =
-        RoomWebBridge.parseOutcome("\"" + json.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
+    private fun outcome(
+        json: String,
+        memberId: String = MEMBER,
+    ): WebBridgeOutcome =
+        RoomWebBridge.parseOutcome(
+            memberId,
+            "\"" + json.replace("\\", "\\\\").replace("\"", "\\\"") + "\"",
+        )
 
-    /** Runs phase one for [preset] and feeds the dispatched answer back. */
+    /** Runs phase one for [memberId]/[preset] and feeds the dispatched answer back. */
     private fun dispatch(
         preset: WebPreset = WebPresets.GLM,
+        memberId: String = MEMBER,
         evidence: String = "",
         baseline: Int = 2,
         userBaseline: Int = 1,
+        matchedCountBefore: Int = 0,
         hrefBefore: String = "https://chat.z.ai/",
         href: String = hrefBefore,
         packet: String = "room packet line one\nmore packet text",
     ): WebBridgeOutcome {
-        RoomWebBridge.sendScript(preset, packet)
+        RoomWebBridge.sendScript(preset, memberId, packet)
         return outcome(
-            """{"status":"dispatched","preset":"${preset.id}","via":"button",""" +
-                """"evidence":"$evidence","baseline":$baseline,"userBaseline":$userBaseline,""" +
-                """"hrefBefore":"$hrefBefore","href":"$href"}""",
+            "{\"status\":\"dispatched\",\"preset\":\"${preset.id}\",\"member\":\"$memberId\"," +
+                "\"via\":\"button\",\"evidence\":\"$evidence\",\"baseline\":$baseline," +
+                "\"userBaseline\":$userBaseline,\"matchedCountBefore\":$matchedCountBefore," +
+                "\"hrefBefore\":\"$hrefBefore\",\"href\":\"$href\"}",
+            memberId,
         )
     }
 
-    /** Feeds one poll observation for [preset] through the tracker. */
+    /** Feeds one poll observation for [memberId]/[preset] through the tracker. */
     private fun poll(
         preset: WebPreset = WebPresets.GLM,
+        memberId: String = MEMBER,
         href: String = "https://chat.z.ai/",
         composerCleared: Boolean = false,
         userCount: Int = 1,
         assistantCount: Int = 2,
-        userMatched: Boolean = false,
+        matchedCount: Int = 0,
+        candidateAnchored: Boolean = false,
         generating: Boolean = false,
         text: String = "",
     ): WebBridgeOutcome =
         outcome(
-            """{"status":"poll","preset":"${preset.id}","href":"$href",""" +
-                """"composerCleared":$composerCleared,"userCount":$userCount,""" +
-                """"assistantCount":$assistantCount,"userMatched":$userMatched,""" +
-                """"generating":$generating,"text":"$text"}""",
+            "{\"status\":\"poll\",\"preset\":\"${preset.id}\",\"member\":\"$memberId\"," +
+                "\"href\":\"$href\",\"composerCleared\":$composerCleared," +
+                "\"userCount\":$userCount,\"assistantCount\":$assistantCount," +
+                "\"matchedCount\":$matchedCount,\"candidateAnchored\":$candidateAnchored," +
+                "\"generating\":$generating,\"text\":\"$text\"}",
+            memberId,
         )
 
     @Test
@@ -186,14 +209,14 @@ class RoomWebBridgeSecurityTest {
     @Test
     fun `baseline lives in kotlin and is passed to the poll script`() {
         // No dispatched send: explicit error, never a fallback baseline.
-        val unarmed = RoomWebBridge.pollScript(WebPresets.GLM)
+        val unarmed = RoomWebBridge.pollScript(WebPresets.GLM, MEMBER)
         assertTrue(unarmed.contains("the send baseline is missing"))
         assertTrue(unarmed.contains("refusing to import an existing reply"))
         assertFalse(unarmed.contains("var baseline ="))
         assertTrue(poll() is WebBridgeOutcome.Failed)
 
         assertEquals(WebBridgeOutcome.Sent, dispatch(evidence = "composer-cleared"))
-        val armed = RoomWebBridge.pollScript(WebPresets.GLM)
+        val armed = RoomWebBridge.pollScript(WebPresets.GLM, MEMBER)
         // The Kotlin-held baseline, pre-send URL, and packet snippet are
         // passed in; nothing is read back from window.
         assertTrue(armed.contains("var baseline = 2;"))
@@ -203,27 +226,37 @@ class RoomWebBridgeSecurityTest {
         // Candidate extraction: beyond the baseline, or anchored after
         // our rendered user message once navigation invalidates counts.
         assertTrue(armed.contains("assistants.slice(baseline)"))
-        assertTrue(armed.contains("matchedUser(snippet)"))
+        assertTrue(armed.contains("matchedUsers(snippet)"))
+        assertTrue(armed.contains("var userBaseline = 1;"))
+        assertTrue(armed.contains("var matchedCountBefore = 0;"))
+        assertTrue(armed.contains("matchedCount > matchedCountBefore"))
         assertTrue(armed.contains("anchoredAssistantText(matched)"))
 
         // A probe outcome clears the armed turn: no stale import path.
-        outcome("""{"status":"ready","preset":"glm"}""")
-        assertTrue(RoomWebBridge.pollScript(WebPresets.GLM).contains("the send baseline is missing"))
+        outcome("""{"status":"ready","preset":"glm","member":"member-1"}""")
+        assertTrue(RoomWebBridge.pollScript(WebPresets.GLM, MEMBER).contains("the send baseline is missing"))
         assertTrue(poll() is WebBridgeOutcome.Failed)
     }
 
     @Test
     fun `send clicks once and dispatches without demanding same-tick evidence`() {
-        val send = RoomWebBridge.sendScript(WebPresets.GLM, "room packet")
+        val send = RoomWebBridge.sendScript(WebPresets.GLM, MEMBER, "room packet")
         // Exactly one click path, evidence sampled after it, then the
         // dispatched answer carries the baselines to Kotlin.
         assertEquals(1, send.split("btn.click()").size - 1)
         val clickAt = send.indexOf("btn.click()")
-        val evidenceAt = send.indexOf("sendEvidence(c, baseline, userBaseline)")
+        val evidenceAt = send.indexOf("sendEvidence(c, baseline, userBaseline, snippet, matchedCountBefore)")
         val dispatchedAt = send.indexOf("out('dispatched'")
         assertTrue(clickAt in 0 until evidenceAt)
         assertTrue(evidenceAt in 0 until dispatchedAt)
         assertTrue(send.contains("baseline: baseline"))
+        assertTrue(send.contains("matchedCountBefore: matchedCountBefore"))
+        // The pre-send matched count is captured before typing, so a
+        // block rendered by this send can never inflate its own baseline.
+        assertTrue(
+            send.indexOf("matchedCountBefore = matchedUsers(snippet).length") <
+                send.indexOf("typeInto(c, packet)"),
+        )
         assertTrue(send.contains("hrefBefore: hrefBefore"))
         // No evidence in the click tick is not a failed send any more,
         // and a bare URL change is not evidence.
@@ -233,9 +266,9 @@ class RoomWebBridgeSecurityTest {
             .forEach { evidence -> assertTrue(send.contains("'$evidence'")) }
         // The old bare "sent" protocol is rejected, evidence or not: a
         // send without baselines cannot be tracked or imported from.
-        assertTrue(outcome("""{"status":"sent","preset":"glm"}""") is WebBridgeOutcome.Failed)
+        assertTrue(outcome("""{"status":"sent","preset":"glm","member":"member-1"}""") is WebBridgeOutcome.Failed)
         assertTrue(
-            outcome("""{"status":"sent","preset":"glm","confirmed":"composer-cleared"}""")
+            outcome("""{"status":"sent","preset":"glm","member":"member-1","confirmed":"composer-cleared"}""")
                 is WebBridgeOutcome.Failed,
         )
     }
@@ -245,7 +278,7 @@ class RoomWebBridgeSecurityTest {
         // No sendScript preceded this: nothing to arm.
         assertTrue(
             outcome(
-                """{"status":"dispatched","preset":"glm","evidence":"","baseline":0,""" +
+                """{"status":"dispatched","preset":"glm","member":"member-1","evidence":"","baseline":0,""" +
                     """"userBaseline":0,"hrefBefore":"https://chat.z.ai/","href":"https://chat.z.ai/"}""",
             ) is WebBridgeOutcome.Failed,
         )
@@ -254,13 +287,16 @@ class RoomWebBridgeSecurityTest {
         assertTrue(dispatch(evidence = "clicked") is WebBridgeOutcome.Failed)
         // Negative or missing baselines refuse.
         assertTrue(dispatch(baseline = -1) is WebBridgeOutcome.Failed)
-        RoomWebBridge.sendScript(WebPresets.GLM, "room packet")
+        RoomWebBridge.sendScript(WebPresets.GLM, MEMBER, "room packet")
         assertTrue(
             outcome(
-                """{"status":"dispatched","preset":"glm","evidence":"",""" +
+                """{"status":"dispatched","preset":"glm","member":"member-1","evidence":"",""" +
                     """"hrefBefore":"https://chat.z.ai/","href":"https://chat.z.ai/"}""",
             ) is WebBridgeOutcome.Failed,
         )
+        // A matched count beyond the user baseline is impossible for a
+        // real page (matched blocks are a subset) and refuses too.
+        assertTrue(dispatch(matchedCountBefore = 2) is WebBridgeOutcome.Failed)
         // A refused dispatch leaves no armed turn behind.
         assertTrue(poll() is WebBridgeOutcome.Failed)
     }
@@ -283,7 +319,12 @@ class RoomWebBridgeSecurityTest {
 
     @Test
     fun `navigation must re-prove our message before any import`() {
-        assertEquals(WebBridgeOutcome.Sent, dispatch(evidence = ""))
+        // First turn from the home page: no blocks yet, navigation to the
+        // new conversation resets the counts to this turn's blocks only.
+        assertEquals(
+            WebBridgeOutcome.Sent,
+            dispatch(evidence = "", baseline = 0, userBaseline = 0),
+        )
         // Navigated to a conversation whose reply is not proven ours:
         // pend, never import the candidate, however settled it looks.
         assertEquals(
@@ -306,7 +347,8 @@ class RoomWebBridgeSecurityTest {
                 href = "https://chat.z.ai/c/123",
                 userCount = 1,
                 assistantCount = 1,
-                userMatched = true,
+                matchedCount = 1,
+                candidateAnchored = true,
                 text = "new reply",
             ),
         )
@@ -319,7 +361,12 @@ class RoomWebBridgeSecurityTest {
         // until our user message renders on the new page.
         assertEquals(
             WebBridgeOutcome.Sent,
-            dispatch(evidence = "composer-cleared", href = "https://chat.z.ai/c/9"),
+            dispatch(
+                evidence = "composer-cleared",
+                baseline = 0,
+                userBaseline = 0,
+                href = "https://chat.z.ai/c/9",
+            ),
         )
         assertEquals(
             WebBridgeOutcome.Pending(""),
@@ -327,7 +374,14 @@ class RoomWebBridgeSecurityTest {
         )
         assertEquals(
             WebBridgeOutcome.Reply("anchored reply"),
-            poll(href = "https://chat.z.ai/c/9", userMatched = true, text = "anchored reply"),
+            poll(
+                href = "https://chat.z.ai/c/9",
+                userCount = 1,
+                assistantCount = 1,
+                matchedCount = 1,
+                candidateAnchored = true,
+                text = "anchored reply",
+            ),
         )
     }
 
@@ -373,7 +427,13 @@ class RoomWebBridgeSecurityTest {
         // But our anchored message overrides the count check: virtualized
         // lists shrink legitimately, and the anchor is the real proof.
         val anchored =
-            observation(assistantCount = 1, userMatched = true, candidateText = "anchored")
+            observation(
+                assistantCount = 1,
+                userCount = 2,
+                matchedCount = 1,
+                candidateAnchored = true,
+                candidateText = "anchored",
+            )
         val anchoredTracker = tracker(dispatchedAt = 0L, initiallyConfirmed = true)
         assertEquals(WebTurnDecision.Reply("anchored"), anchoredTracker.observe(anchored, 4_000L))
     }
@@ -390,11 +450,179 @@ class RoomWebBridgeSecurityTest {
 
     @Test
     fun `send refuses while a previous reply is still generating`() {
-        val send = RoomWebBridge.sendScript(WebPresets.GLM, "room packet")
+        val send = RoomWebBridge.sendScript(WebPresets.GLM, MEMBER, "room packet")
         assertTrue(send.contains("still generating the previous reply; nothing was sent"))
         // The guard runs before typing, so the packet never lands in a
         // composer whose send would queue behind the previous turn.
         assertTrue(send.indexOf("still generating") < send.indexOf("typeInto(c, packet)"))
+    }
+
+
+    @Test
+    fun `second turn with same snippet does not import the previous reply`() {
+        // Turn two repeats turn one's first line, so one matched user
+        // block and its reply already exist before the click.
+        assertEquals(
+            WebBridgeOutcome.Sent,
+            dispatch(
+                evidence = "",
+                baseline = 1,
+                userBaseline = 1,
+                matchedCountBefore = 1,
+                packet = "repeat packet line\nsecond turn body",
+            ),
+        )
+        // Slow render: only the pre-existing matched block is visible and
+        // the script could anchor the previous reply after it. That must
+        // neither confirm nor import.
+        assertEquals(
+            WebBridgeOutcome.Pending(""),
+            poll(
+                userCount = 1,
+                assistantCount = 1,
+                matchedCount = 1,
+                candidateAnchored = true,
+                text = "previous reply",
+            ),
+        )
+        // Even once other evidence confirms the send, the stale anchored
+        // candidate stays suppressed until a new matched block renders.
+        assertEquals(
+            WebBridgeOutcome.Pending(""),
+            poll(
+                composerCleared = true,
+                userCount = 1,
+                assistantCount = 1,
+                matchedCount = 1,
+                candidateAnchored = true,
+                text = "previous reply",
+            ),
+        )
+        // A matched block beyond the pre-send count, with the user count
+        // also beyond baseline, is this turn's message: its reply imports.
+        assertEquals(
+            WebBridgeOutcome.Reply("new reply"),
+            poll(
+                userCount = 2,
+                assistantCount = 2,
+                matchedCount = 2,
+                candidateAnchored = true,
+                text = "new reply",
+            ),
+        )
+    }
+
+    @Test
+    fun `navigated page showing only the pre-existing match does not import`() {
+        assertEquals(
+            WebBridgeOutcome.Sent,
+            dispatch(
+                evidence = "",
+                baseline = 1,
+                userBaseline = 1,
+                matchedCountBefore = 1,
+                hrefBefore = "https://chat.z.ai/c/1",
+                packet = "repeat packet line\nsecond turn body",
+            ),
+        )
+        // URL moved but the DOM still shows only the earlier turn's
+        // matched block and reply: pending, never the previous reply.
+        assertEquals(
+            WebBridgeOutcome.Pending(""),
+            poll(
+                href = "https://chat.z.ai/c/2",
+                userCount = 1,
+                assistantCount = 1,
+                matchedCount = 1,
+                candidateAnchored = true,
+                text = "previous reply",
+            ),
+        )
+        assertEquals(
+            WebBridgeOutcome.Reply("new reply"),
+            poll(
+                href = "https://chat.z.ai/c/2",
+                userCount = 2,
+                assistantCount = 2,
+                matchedCount = 2,
+                candidateAnchored = true,
+                text = "new reply",
+            ),
+        )
+    }
+
+    @Test
+    fun `two members on the same preset keep independent turns`() {
+        // Same preset, different members/accounts, different packets and
+        // baselines: neither send may clobber the other's tracker.
+        assertEquals(
+            WebBridgeOutcome.Sent,
+            dispatch(
+                memberId = MEMBER,
+                baseline = 0,
+                userBaseline = 0,
+                packet = "alpha packet line\nalpha body",
+            ),
+        )
+        assertEquals(
+            WebBridgeOutcome.Sent,
+            dispatch(
+                memberId = SECOND_MEMBER,
+                baseline = 5,
+                userBaseline = 3,
+                packet = "beta packet line\nbeta body",
+            ),
+        )
+        val alphaPoll = RoomWebBridge.pollScript(WebPresets.GLM, MEMBER)
+        val betaPoll = RoomWebBridge.pollScript(WebPresets.GLM, SECOND_MEMBER)
+        assertTrue(alphaPoll.contains("var baseline = 0;"))
+        assertTrue(alphaPoll.contains(RoomWebBridge.jsString("alpha packet line")))
+        assertTrue(betaPoll.contains("var baseline = 5;"))
+        assertTrue(betaPoll.contains(RoomWebBridge.jsString("beta packet line")))
+
+        assertEquals(
+            WebBridgeOutcome.Reply("alpha reply"),
+            poll(
+                memberId = MEMBER,
+                userCount = 1,
+                assistantCount = 1,
+                matchedCount = 1,
+                candidateAnchored = true,
+                text = "alpha reply",
+            ),
+        )
+        // A probe outcome for the first member clears only its own turn.
+        outcome(
+            "{\"status\":\"ready\",\"preset\":\"glm\",\"member\":\"$MEMBER\"}",
+            MEMBER,
+        )
+        assertTrue(
+            RoomWebBridge.pollScript(WebPresets.GLM, MEMBER)
+                .contains("the send baseline is missing"),
+        )
+        // The second member's result parsed as the first member is
+        // refused and leaves the second member's tracker intact.
+        assertTrue(
+            outcome(
+                "{\"status\":\"poll\",\"preset\":\"glm\",\"member\":\"$SECOND_MEMBER\"," +
+                    "\"href\":\"https://chat.z.ai/\",\"composerCleared\":true," +
+                    "\"userCount\":4,\"assistantCount\":6,\"matchedCount\":1," +
+                    "\"candidateAnchored\":true,\"generating\":false," +
+                    "\"text\":\"beta reply\"}",
+                MEMBER,
+            ) is WebBridgeOutcome.Failed,
+        )
+        assertEquals(
+            WebBridgeOutcome.Reply("beta reply"),
+            poll(
+                memberId = SECOND_MEMBER,
+                userCount = 4,
+                assistantCount = 6,
+                matchedCount = 1,
+                candidateAnchored = true,
+                text = "beta reply",
+            ),
+        )
     }
 
     private fun tracker(
@@ -403,8 +631,11 @@ class RoomWebBridgeSecurityTest {
         initiallyNavigated: Boolean = false,
     ): WebTurnTracker =
         WebTurnTracker(
+            memberId = MEMBER,
+            presetId = WebPresets.GLM.id,
             assistantBaseline = 2,
             userBaseline = 1,
+            matchedCountBefore = 0,
             hrefBefore = "https://chat.z.ai/",
             packetSnippet = "room packet line one",
             dispatchedAtMillis = dispatchedAt,
@@ -417,7 +648,8 @@ class RoomWebBridgeSecurityTest {
         composerCleared: Boolean = false,
         userCount: Int = 1,
         assistantCount: Int = 2,
-        userMatched: Boolean = false,
+        matchedCount: Int = 0,
+        candidateAnchored: Boolean = false,
         generating: Boolean = false,
         candidateText: String = "",
     ): WebPollObservation =
@@ -426,8 +658,14 @@ class RoomWebBridgeSecurityTest {
             composerCleared = composerCleared,
             userCount = userCount,
             assistantCount = assistantCount,
-            userMatched = userMatched,
+            matchedCount = matchedCount,
+            candidateAnchored = candidateAnchored,
             generating = generating,
             candidateText = candidateText,
         )
+
+    private companion object {
+        const val MEMBER = "member-1"
+        const val SECOND_MEMBER = "member-2"
+    }
 }

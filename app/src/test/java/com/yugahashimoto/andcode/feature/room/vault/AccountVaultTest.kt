@@ -47,6 +47,33 @@ class AccountVaultTest {
     }
 
     @Test
+    fun failureMessagesClassifyWithoutBlurring() {
+        // Session / sign-in.
+        assertEquals(FailureClass.SESSION_EXPIRED, classifyFailureMessage("HTTP 401 Unauthorized"))
+        assertEquals(FailureClass.SESSION_EXPIRED, classifyFailureMessage("403 Forbidden"))
+        assertEquals(FailureClass.SESSION_EXPIRED, classifyFailureMessage("Your session expired"))
+        assertEquals(FailureClass.SESSION_EXPIRED, classifyFailureMessage("Please sign in again"))
+        // Human challenge wins over the 403 it often arrives with.
+        assertEquals(
+            FailureClass.HUMAN_CHALLENGE,
+            classifyFailureMessage("403: captcha challenge, device approval required"),
+        )
+        // Rate limit.
+        assertEquals(FailureClass.RATE_LIMITED, classifyFailureMessage("429 Too Many Requests"))
+        assertEquals(FailureClass.RATE_LIMITED, classifyFailureMessage("rate limit exceeded"))
+        // Block/ban wins over the 403 it often arrives with.
+        assertEquals(FailureClass.BLOCKED, classifyFailureMessage("403: this account is banned"))
+        assertEquals(FailureClass.BLOCKED, classifyFailureMessage("account suspended"))
+        // Network / 5xx.
+        assertEquals(FailureClass.NETWORK, classifyFailureMessage("503 Service Unavailable"))
+        assertEquals(FailureClass.NETWORK, classifyFailureMessage("connection timed out"))
+        assertEquals(FailureClass.NETWORK, classifyFailureMessage("network unreachable"))
+        // No clear signal stays unknown, never dressed as another class.
+        assertEquals(FailureClass.UNKNOWN, classifyFailureMessage("the tool reported an error"))
+        assertEquals(FailureClass.UNKNOWN, classifyFailureMessage(""))
+    }
+
+    @Test
     fun readinessRequiresRecentRealRoundTrip() {
         val now = 100_000_000L
         assertFalse(ReadinessGate.isReady(null, now, hasSecret = true))
@@ -245,5 +272,177 @@ class AccountVaultTest {
     @Test
     fun noPasswordStoredByDefault() {
         assertFalse(meta().silentResignInOptIn)
+    }
+
+    private fun snapshot(
+        memberId: String = "m1",
+        health: MemberHealthState,
+        enabled: Boolean = true,
+    ) = MemberHealthSnapshot(memberId = memberId, memberName = "Member $memberId", enabled = enabled, health = health)
+
+    private fun storedItem(
+        memberId: String = "m1",
+        failure: FailureClass = FailureClass.HUMAN_CHALLENGE,
+        createdAtMillis: Long = 5_000L,
+    ) = NeedsYouItem(
+        memberId = memberId,
+        memberName = "Member $memberId",
+        failure = failure,
+        whatHappened = "stored",
+        afterYouFinish = "queued send",
+        createdAtMillis = createdAtMillis,
+    )
+
+    // Owner texts are injected from string resources by the Android
+    // layer; the pure derivation must use exactly what it is given.
+    private val derivedTexts =
+        NeedsYouDerivedTexts(
+            signedOutWhatHappened = "signed-out-what",
+            signedOutAfterYouFinish = "signed-out-after",
+            unreadableWhatHappened = "unreadable-what",
+            unreadableAfterYouFinish = "unreadable-after",
+        )
+
+    @Test
+    fun signedOutWithoutStoredItemDerivesActionableNeedsYou() {
+        // An expired credential records no item by itself; the producer
+        // must still fill the inbox, or the member just looks signed
+        // out forever with nothing asking the owner to sign in again.
+        val items =
+            deriveNeedsYouItems(
+                members = listOf(snapshot(health = MemberHealthState.SIGNED_OUT)),
+                storedItems = emptyList(),
+                vaultSignal = VaultOwnerSignal.NONE,
+                nowMillis = 9_000L,
+                texts = derivedTexts,
+            )
+        assertEquals(1, items.size)
+        assertEquals(FailureClass.SESSION_EXPIRED, items.single().failure)
+        assertTrue(needsYouActionable(items.single().failure))
+        assertEquals(9_000L, items.single().createdAtMillis)
+        assertEquals("signed-out-what", items.single().whatHappened)
+        assertEquals("signed-out-after", items.single().afterYouFinish)
+    }
+
+    @Test
+    fun corruptEntryWithoutStoredItemDerivesNeedsYou() {
+        val items =
+            deriveNeedsYouItems(
+                members = listOf(snapshot(health = MemberHealthState.NOT_RESPONDING)),
+                storedItems = emptyList(),
+                vaultSignal = VaultOwnerSignal.NONE,
+                nowMillis = 9_000L,
+                texts = derivedTexts,
+            )
+        assertEquals(1, items.size)
+        assertEquals(FailureClass.UNKNOWN, items.single().failure)
+        assertFalse(needsYouActionable(items.single().failure))
+        assertEquals("unreadable-what", items.single().whatHappened)
+        assertEquals("unreadable-after", items.single().afterYouFinish)
+    }
+
+    @Test
+    fun unavailableVaultSuppressesPerMemberFloodButKeepsStoredItems() {
+        // Degraded vault: every member reads not-responding for the
+        // same one reason. The single vault banner carries it; the
+        // inbox must not fill with one duplicate per member.
+        val members =
+            listOf(
+                snapshot("m1", MemberHealthState.NOT_RESPONDING),
+                snapshot("m2", MemberHealthState.NOT_RESPONDING),
+            )
+        for (signal in listOf(VaultOwnerSignal.UNAVAILABLE, VaultOwnerSignal.QUARANTINED_UNAVAILABLE)) {
+            assertTrue(deriveNeedsYouItems(members, emptyList(), signal, 9_000L, derivedTexts).isEmpty())
+        }
+        // Quarantined but opened: a corrupt entry is still that
+        // member's own signal, distinct from the banner.
+        assertEquals(
+            2,
+            deriveNeedsYouItems(members, emptyList(), VaultOwnerSignal.QUARANTINED, 9_000L, derivedTexts).size,
+        )
+    }
+
+    @Test
+    fun storedItemWinsAndIsNeverDuplicatedByDerivation() {
+        val stored = storedItem(failure = FailureClass.SESSION_EXPIRED)
+        val items =
+            deriveNeedsYouItems(
+                members = listOf(snapshot(health = MemberHealthState.SIGNED_OUT)),
+                storedItems = listOf(stored, stored.copy(createdAtMillis = 4_000L)),
+                vaultSignal = VaultOwnerSignal.NONE,
+                nowMillis = 9_000L,
+                texts = derivedTexts,
+            )
+        assertEquals(listOf(stored), items)
+    }
+
+    @Test
+    fun healthyPreparingAndStoredOnlyStatesDeriveNothing() {
+        // PREPARING covers pre-vault/manual members and a merely stale
+        // verification; NEEDS_YOU/PAUSED exist only via a stored item,
+        // so deriving them from the state word would invent a failure.
+        val states =
+            listOf(
+                MemberHealthState.READY,
+                MemberHealthState.WORKING,
+                MemberHealthState.PREPARING,
+                MemberHealthState.NEEDS_YOU,
+                MemberHealthState.PAUSED,
+            )
+        val members = states.mapIndexed { index, state -> snapshot("m$index", state) }
+        assertTrue(deriveNeedsYouItems(members, emptyList(), VaultOwnerSignal.NONE, 9_000L, derivedTexts).isEmpty())
+    }
+
+    @Test
+    fun disabledMemberDerivesNothingAndStoredItemStaysHidden() {
+        val items =
+            deriveNeedsYouItems(
+                members = listOf(snapshot(health = MemberHealthState.SIGNED_OUT, enabled = false)),
+                storedItems = listOf(storedItem()),
+                vaultSignal = VaultOwnerSignal.NONE,
+                nowMillis = 9_000L,
+                texts = derivedTexts,
+            )
+        assertTrue(items.isEmpty())
+    }
+
+    @Test
+    fun homeWipeRootfsStateDistinguishesNoRuntimeFromCorrupt() {
+        // Never installed: no home can exist, skipping is honest.
+        assertEquals(
+            HomeWipeRootfsState.NO_RUNTIME,
+            homeWipeRootfsState(metadataExists = false, metadataReadable = false, rootfsExists = false),
+        )
+        // Installed and readable: wipe.
+        assertEquals(
+            HomeWipeRootfsState.READY,
+            homeWipeRootfsState(metadataExists = true, metadataReadable = true, rootfsExists = true),
+        )
+        // Corrupt metadata, or exactly one of metadata/rootfs present:
+        // a session home may still exist, so the wipe must fail
+        // explicitly rather than skip and report success.
+        assertEquals(
+            HomeWipeRootfsState.CORRUPT,
+            homeWipeRootfsState(metadataExists = true, metadataReadable = false, rootfsExists = true),
+        )
+        assertEquals(
+            HomeWipeRootfsState.CORRUPT,
+            homeWipeRootfsState(metadataExists = true, metadataReadable = true, rootfsExists = false),
+        )
+        assertEquals(
+            HomeWipeRootfsState.CORRUPT,
+            homeWipeRootfsState(metadataExists = false, metadataReadable = false, rootfsExists = true),
+        )
+    }
+
+    @Test
+    fun vaultQuarantineAndDegradationAlwaysProduceOwnerSignal() {
+        assertEquals(VaultOwnerSignal.NONE, vaultOwnerSignalFor(quarantined = false, degraded = false))
+        assertEquals(VaultOwnerSignal.QUARANTINED, vaultOwnerSignalFor(quarantined = true, degraded = false))
+        assertEquals(VaultOwnerSignal.UNAVAILABLE, vaultOwnerSignalFor(quarantined = false, degraded = true))
+        assertEquals(
+            VaultOwnerSignal.QUARANTINED_UNAVAILABLE,
+            vaultOwnerSignalFor(quarantined = true, degraded = true),
+        )
     }
 }
