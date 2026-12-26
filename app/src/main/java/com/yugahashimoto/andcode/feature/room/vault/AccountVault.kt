@@ -310,8 +310,7 @@ data class VaultIdentity(
 )
 
 /** True when [meta] belongs to [identity] — provider and kind both match. */
-fun VaultEntryMeta.matchesIdentity(identity: VaultIdentity): Boolean =
-    providerId == identity.providerId && kind == identity.kind
+fun VaultEntryMeta.matchesIdentity(identity: VaultIdentity): Boolean = providerId == identity.providerId && kind == identity.kind
 
 /**
  * The vault identity a member with [toolId] (and [providerId] for the

@@ -164,8 +164,7 @@ object InstinctTelethonScript {
     const val REQUIREMENTS_FILE_NAME = "requirements.txt"
 
     /** Guest HOME of [profileId]'s Telethon relay, or null if invalid. */
-    fun guestHome(profileId: String): String? =
-        MusedPaths.homeSegment(profileId)?.let { "$GUEST_HOME_ROOT/$it" }
+    fun guestHome(profileId: String): String? = MusedPaths.homeSegment(profileId)?.let { "$GUEST_HOME_ROOT/$it" }
 
     /** Guest path of the relay script for [profileId], or null if invalid. */
     fun scriptGuestPath(profileId: String): String? = guestHome(profileId)?.let { "$it/$SCRIPT_FILE_NAME" }
@@ -174,8 +173,7 @@ object InstinctTelethonScript {
     fun sessionGuestPath(profileId: String): String? = guestHome(profileId)?.let { "$it/$SESSION_FILE_NAME" }
 
     /** Guest path of the pinned requirements for [profileId], or null. */
-    fun requirementsGuestPath(profileId: String): String? =
-        guestHome(profileId)?.let { "$it/$REQUIREMENTS_FILE_NAME" }
+    fun requirementsGuestPath(profileId: String): String? = guestHome(profileId)?.let { "$it/$REQUIREMENTS_FILE_NAME" }
 
     /**
      * pip requirements content pinning Telethon and its runtime

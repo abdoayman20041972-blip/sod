@@ -845,7 +845,10 @@ class MusedInstallerTest {
             ExternalMemberCleanup.clean(
                 fileSystem = fileSystem,
                 target = ExternalCleanupTarget(memberId = "member-1", profileId = "profile-1"),
-                removeExternalConfig = { removedConfigs += it; true },
+                removeExternalConfig = {
+                    removedConfigs += it
+                    true
+                },
                 releaseTokenClaims = { releasedClaims += it },
             )
 
@@ -905,7 +908,10 @@ class MusedInstallerTest {
                         wipeProfileHomes = false,
                         removeExternalConfig = false,
                     ),
-                removeExternalConfig = { configRemovals++; true },
+                removeExternalConfig = {
+                    configRemovals++
+                    true
+                },
                 releaseTokenClaims = {},
             )
 
@@ -926,7 +932,10 @@ class MusedInstallerTest {
             ExternalMemberCleanup.clean(
                 fileSystem = null,
                 target = ExternalCleanupTarget(memberId = "member-1", profileId = "profile-1"),
-                removeExternalConfig = { removedConfigs += it; true },
+                removeExternalConfig = {
+                    removedConfigs += it
+                    true
+                },
                 releaseTokenClaims = { releasedClaims += it },
             )
 

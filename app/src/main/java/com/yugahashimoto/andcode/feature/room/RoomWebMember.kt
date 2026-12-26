@@ -282,7 +282,7 @@ class WebTurnTracker(
      * After navigation only [WebPollObservation.userMatched] confirms —
      * counts and composer state on a different page prove nothing.
      */
-    @Suppress("ReturnCount") // Each state decides explicitly; no fallthrough import.
+    @Suppress("ReturnCount", "CyclomaticComplexMethod") // Each state decides explicitly; no fallthrough import.
     fun observe(
         observation: WebPollObservation,
         nowMillis: Long,

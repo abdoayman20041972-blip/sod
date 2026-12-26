@@ -320,6 +320,7 @@ class AccountVaultStore(
      * generation, or a legitimate in-flight credential writer would be
      * rejected as stale.
      */
+    @Suppress("ReturnCount") // Each refusal is a distinct false-READY guard.
     @Synchronized
     fun markVerified(
         memberId: String,
@@ -343,6 +344,7 @@ class AccountVaultStore(
      * member stays preparing) instead of minting a false READY until
      * they pass the member's [VaultIdentity] to the overload above.
      */
+    @Suppress("FunctionOnlyReturningConstant", "UnusedParameter") // Deliberate refusal; see KDoc.
     @Deprecated("Pass the member's VaultIdentity; an unmatched stamp is a false READY.")
     fun markVerified(
         memberId: String,
@@ -364,6 +366,7 @@ class AccountVaultStore(
     fun remove(memberId: String): Boolean = removeAll(listOf(memberId))
 
     /** [remove] for several members in one committed edit (room deletion). */
+    @Suppress("ReturnCount") // Each unverified wipe answers false explicitly.
     @Synchronized
     fun removeAll(memberIds: Collection<String>): Boolean {
         if (memberIds.isEmpty()) return true
@@ -542,8 +545,7 @@ class AccountVaultStore(
      * separator, which would make enumeration misread the owner), and
      * never the reserved schema id, whose keys are the file's own.
      */
-    private fun isValidMemberId(memberId: String): Boolean =
-        memberId.isNotBlank() && ':' !in memberId && memberId != SCHEMA_MEMBER_ID
+    private fun isValidMemberId(memberId: String): Boolean = memberId.isNotBlank() && ':' !in memberId && memberId != SCHEMA_MEMBER_ID
 
     private fun isValidMeta(meta: VaultEntryMeta): Boolean =
         isValidMemberId(meta.memberId) &&

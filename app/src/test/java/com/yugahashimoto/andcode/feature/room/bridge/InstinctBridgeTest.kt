@@ -653,7 +653,6 @@ class InstinctBridgeTest {
         }
     }
 
-
     @Test
     fun `telethon home is profile-keyed and releaseAll frees claims under both identities`() {
         // Same unified home key as mused: the dedicated account's profile id.

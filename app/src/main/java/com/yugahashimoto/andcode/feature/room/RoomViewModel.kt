@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Thin UI state over [RoomRepository] and [RoomCoordinator]; runs live in the coordinator. */
+@Suppress("TooManyFunctions") // One thin UI delegate per room surface action.
 class RoomViewModel(
     private val repository: RoomRepository,
     private val coordinator: RoomCoordinator,

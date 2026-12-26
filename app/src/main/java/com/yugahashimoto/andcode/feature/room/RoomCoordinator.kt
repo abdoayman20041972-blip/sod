@@ -307,6 +307,7 @@ class RoomCoordinator(
      * Returns the room id, or null with [onError] naming why the member setup
      * was refused — a refused setup creates no room at all.
      */
+    @Suppress("ReturnCount") // Each refusal names its own setup error.
     suspend fun createRoom(
         title: String,
         setup: MemberSetup,
@@ -429,7 +430,7 @@ class RoomCoordinator(
      * While the room is running only edits that cannot disturb the live turn
      * are accepted — tool/profile changes wait for the run to finish.
      */
-    @Suppress("CyclomaticComplexMethod") // One branch per member field being updated.
+    @Suppress("CyclomaticComplexMethod", "LongMethod") // One branch per member field being updated.
     suspend fun updateMember(
         roomId: String,
         memberId: String,

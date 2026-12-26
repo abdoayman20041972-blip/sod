@@ -290,7 +290,7 @@ object RoomWebBridge {
     }
 
     /** Arms the tracker from a dispatched answer, or fails loudly. */
-    @Suppress("ReturnCount") // Each malformed field refuses the dispatch.
+    @Suppress("ReturnCount", "ComplexCondition") // Each malformed field refuses the dispatch.
     private fun parseDispatched(
         presetId: String,
         obj: JsonObject,
@@ -327,6 +327,7 @@ object RoomWebBridge {
     }
 
     /** Decides one poll observation through the armed tracker. */
+    @Suppress("ComplexCondition") // Every unreadable poll field refuses the import.
     private fun parsePoll(
         presetId: String,
         obj: JsonObject,

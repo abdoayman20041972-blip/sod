@@ -64,7 +64,10 @@ class RoomCoordinatorVaultTest {
                     deleteRoom = { order += "delete-room" },
                     remainingMemberIds = { setOf("other-room-member") },
                     vault = vault,
-                    wipeMemberHome = { order += "wipe-${it.profileId}"; true },
+                    wipeMemberHome = {
+                        order += "wipe-${it.profileId}"
+                        true
+                    },
                 )
 
             assertTrue(cleaned)
@@ -109,7 +112,10 @@ class RoomCoordinatorVaultTest {
                 deleteMemberAndCleanup(
                     vault = vault,
                     target = target,
-                    wipeMemberHome = { order += "wipe-${it.profileId}"; false },
+                    wipeMemberHome = {
+                        order += "wipe-${it.profileId}"
+                        false
+                    },
                     deleteMemberRow = { order += "delete-row" },
                     remainingMemberIds = { emptySet() },
                 )
@@ -120,7 +126,10 @@ class RoomCoordinatorVaultTest {
                 deleteMemberAndCleanup(
                     vault = vault,
                     target = target,
-                    wipeMemberHome = { order += "wipe-${it.profileId}"; true },
+                    wipeMemberHome = {
+                        order += "wipe-${it.profileId}"
+                        true
+                    },
                     deleteMemberRow = { order += "delete-row" },
                     remainingMemberIds = { emptySet() },
                 )
