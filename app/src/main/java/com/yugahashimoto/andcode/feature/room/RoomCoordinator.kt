@@ -426,29 +426,21 @@ class RoomCoordinator(
      * Refused while the room is running, so a live turn is never orphaned;
      * the owner stops it first, then deletes.
      */
-    suspend fun deleteRoom(roomId: String): RoomDeleteResult {
-        val refusal =
-            roomDeleteRefusal(
-                roomExists = repository.room(roomId) != null,
-                roomRunning = isRunning(roomId),
-            )
-        if (refusal != null) return refusal
-        // Claim the room slot for the whole deletion, so a submission,
+    suspend fun deleteRoom(roomId: String): RoomDeleteResult =
+        // The room slot is claimed for the whole deletion, so a submission,
         // resume, or startup reconciliation cannot write into the room
-        // while its rows are being removed — or resurrect rows after.
-        if (!claimRoomSlot(roomId)) return RoomDeleteResult.ROOM_RUNNING
-        return try {
-            if (repository.room(roomId) == null) {
-                RoomDeleteResult.ROOM_NOT_FOUND
-            } else {
+        // while its rows are being removed — or resurrect rows after. A
+        // failure answers FAILED; it never throws into the UI.
+        deleteRoomGuarded(
+            roomExists = { repository.room(roomId) != null },
+            roomRunning = isRunning(roomId),
+            claimSlot = { claimRoomSlot(roomId) },
+            releaseSlot = { releaseRoomSlot(roomId) },
+            delete = {
                 repository.deleteRoom(roomId)
                 runCatching { notifications.cancelRoomInterrupted(roomId) }
-                RoomDeleteResult.SUCCESS
-            }
-        } finally {
-            releaseRoomSlot(roomId)
-        }
-    }
+            },
+        )
 
     /** Why [resolveProfile] refused [setup]'s profile choice. */
     private suspend fun profileError(setup: MemberSetup): MemberSetupResult {

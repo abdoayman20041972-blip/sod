@@ -12,6 +12,7 @@ import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
+import CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -129,7 +130,17 @@ class RoomViewModel(
         roomId: String,
         onResult: (RoomDeleteResult) -> Unit,
     ) {
-        viewModelScope.launch { onResult(coordinator.deleteRoom(roomId)) }
+        viewModelScope.launch {
+            // The dialog only unlocks on an answer, so an answer always
+            // comes: a failure is FAILED, never a crash or a stuck dialog.
+            val result =
+                runCatching { coordinator.deleteRoom(roomId) }
+                    .getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        RoomDeleteResult.FAILED
+                    }
+            onResult(result)
+        }
     }
 
     fun tasks(roomId: String): Flow<List<TaskEntity>> = repository.observeTasks(roomId)

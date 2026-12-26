@@ -133,14 +133,16 @@ class RoomDeleteAndSetupStepsTest {
 
             repository.deleteRoom("r1")
 
+            // Every r2 row of every kind survives: a delete without its
+            // room filter would fail here, not pass green.
             assertEquals(listOf("r2"), dao.rooms.map { it.id })
             assertEquals(listOf("m2"), dao.members.map { it.id })
-            assertTrue(dao.sessions.isEmpty())
-            assertTrue(dao.messages.isEmpty())
-            assertTrue(dao.tasks.isEmpty())
-            assertTrue(dao.runs.isEmpty())
-            assertTrue(dao.approvals.isEmpty())
-            assertTrue(dao.auditEvents.isEmpty())
+            assertEquals(listOf("s2"), dao.sessions.map { it.id })
+            assertEquals(listOf("msg2"), dao.messages.map { it.id })
+            assertEquals(listOf("t2"), dao.tasks.map { it.id })
+            assertEquals(listOf("run2"), dao.runs.map { it.id })
+            assertEquals(listOf("a2"), dao.approvals.map { it.id })
+            assertEquals(listOf("e2"), dao.auditEvents.map { it.id })
             // Accounts and workspace files are not room data.
             assertEquals(listOf("p1"), dao.profiles.map { it.id })
             assertTrue(keptFile.exists())
@@ -152,13 +154,110 @@ class RoomDeleteAndSetupStepsTest {
             repository.appendMessage("r1", "SYSTEM", null, "late")
             repository.upsertMember(member("m3", "omar"))
             repository.upsertRun(
-                RunEntity(id = "run2", roomId = "r1", memberId = "m1", state = "done", startedAtMillis = 2),
+                RunEntity(
+                    id = "run3",
+                    roomId = "r1",
+                    memberId = "m1",
+                    state = "done",
+                    startedAtMillis = 2,
+                ),
             )
-            assertTrue(dao.auditEvents.isEmpty())
-            assertTrue(dao.messages.isEmpty())
+            assertEquals(listOf("e2"), dao.auditEvents.map { it.id })
+            assertEquals(listOf("msg2"), dao.messages.map { it.id })
             assertEquals(listOf("m2"), dao.members.map { it.id })
-            assertTrue(dao.runs.isEmpty())
+            assertEquals(listOf("run2"), dao.runs.map { it.id })
             workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `guarded deletion refuses running and missing and always releases the slot`() {
+        runBlocking {
+            var claimed = false
+            var deleted = false
+            val claim = {
+                if (claimed) {
+                    false
+                } else {
+                    claimed = true
+                    true
+                }
+            }
+            val release = { claimed = false }
+
+            // Running: refused before any claim or delete.
+            assertEquals(
+                RoomDeleteResult.ROOM_RUNNING,
+                deleteRoomGuarded(
+                    roomExists = { true },
+                    roomRunning = true,
+                    claimSlot = claim,
+                    releaseSlot = release,
+                    delete = { deleted = true },
+                ),
+            )
+            assertFalse(claimed)
+            assertFalse(deleted)
+
+            // Missing: refused, nothing claimed.
+            assertEquals(
+                RoomDeleteResult.ROOM_NOT_FOUND,
+                deleteRoomGuarded(
+                    roomExists = { false },
+                    roomRunning = false,
+                    claimSlot = claim,
+                    releaseSlot = release,
+                    delete = { deleted = true },
+                ),
+            )
+            assertFalse(claimed)
+            assertFalse(deleted)
+
+            // Slot already held by a run: refused as running.
+            claimed = true
+            assertEquals(
+                RoomDeleteResult.ROOM_RUNNING,
+                deleteRoomGuarded(
+                    roomExists = { true },
+                    roomRunning = false,
+                    claimSlot = claim,
+                    releaseSlot = release,
+                    delete = { deleted = true },
+                ),
+            )
+            assertFalse(deleted)
+            claimed = false
+
+            // Success: deletes under the slot and releases it after.
+            assertEquals(
+                RoomDeleteResult.SUCCESS,
+                deleteRoomGuarded(
+                    roomExists = { true },
+                    roomRunning = false,
+                    claimSlot = claim,
+                    releaseSlot = release,
+                    delete = {
+                        assertTrue(claimed)
+                        deleted = true
+                    },
+                ),
+            )
+            assertTrue(deleted)
+            assertFalse(claimed)
+
+            // Failure inside the delete: FAILED, never a throw, and the
+            // slot is still released so the room is not wedged.
+            assertEquals(
+                RoomDeleteResult.FAILED,
+                deleteRoomGuarded(
+                    roomExists = { true },
+                    roomRunning = false,
+                    claimSlot = claim,
+                    releaseSlot = release,
+                    delete = { throw IllegalStateException("disk") },
+                ),
+            )
+            assertFalse(claimed)
         }
     }
 
@@ -167,48 +266,107 @@ class RoomDeleteAndSetupStepsTest {
         dao: FakeDao,
         workspacePath: String,
     ) {
-        dao.rooms +=
-            RoomEntity(
-                id = "r1", title = "غرفة", workspacePath = workspacePath,
-                state = "active", createdAtMillis = 1, updatedAtMillis = 1,
-            )
-        dao.rooms +=
-            RoomEntity(
-                id = "r2", title = "أخرى", workspacePath = "/workspace/other",
-                state = "active", createdAtMillis = 1, updatedAtMillis = 1,
-            )
+        dao.rooms += roomEntity("r1", "غرفة", workspacePath)
+        dao.rooms += roomEntity("r2", "أخرى", "/workspace/other")
         dao.profiles +=
             AccountProfileEntity(
-                id = "p1", displayName = "حسابي", toolId = "opencode",
-                configDirRef = "home:opencode:p1", sourceLabel = "label",
+                id = "p1",
+                displayName = "حسابي",
+                toolId = "opencode",
+                configDirRef = "home:opencode:p1",
+                sourceLabel = "label",
             )
         dao.members += member("m1", "ali")
         dao.members += member("m2", "sara", roomId = "r2")
         dao.sessions +=
             MemberSessionEntity(
-                id = "s1", memberId = "m1", runtimeId = "opencode",
-                sessionId = "session-1", state = "active", updatedAtMillis = 1,
+                id = "s1",
+                memberId = "m1",
+                runtimeId = "opencode",
+                sessionId = "session-1",
+                state = "active",
+                updatedAtMillis = 1,
             )
         dao.messages +=
             RoomMessageEntity(
-                id = "msg1", roomId = "r1", seq = 1, authorKind = "USER",
-                text = "hello", createdAtMillis = 1,
+                id = "msg1",
+                roomId = "r1",
+                seq = 1,
+                authorKind = "USER",
+                text = "hello",
+                createdAtMillis = 1,
             )
-        dao.tasks +=
-            TaskEntity(id = "t1", roomId = "r1", title = "task", brief = "brief", state = "open")
-        dao.runs +=
-            RunEntity(id = "run1", roomId = "r1", memberId = "m1", state = "done", startedAtMillis = 1)
+        dao.tasks += TaskEntity(id = "t1", roomId = "r1", title = "task", brief = "brief", state = "open")
+        dao.runs += RunEntity(id = "run1", roomId = "r1", memberId = "m1", state = "done", startedAtMillis = 1)
         dao.approvals +=
             ApprovalRecordEntity(
-                id = "a1", roomId = "r1", memberId = "m1",
-                description = "action", decision = "approved",
+                id = "a1",
+                roomId = "r1",
+                memberId = "m1",
+                description = "action",
+                decision = "approved",
             )
         dao.auditEvents +=
             RoomAuditEventEntity(
-                id = "e1", roomId = "r1", type = "ROOM_CREATED",
-                actorKind = "USER", createdAtMillis = 1,
+                id = "e1",
+                roomId = "r1",
+                type = "ROOM_CREATED",
+                actorKind = "USER",
+                createdAtMillis = 1,
+            )
+        // The second room carries one row of every kind too, so the
+        // deletion scope is proven per table, not assumed.
+        dao.sessions +=
+            MemberSessionEntity(
+                id = "s2",
+                memberId = "m2",
+                runtimeId = "opencode",
+                sessionId = "session-2",
+                state = "active",
+                updatedAtMillis = 1,
+            )
+        dao.messages +=
+            RoomMessageEntity(
+                id = "msg2",
+                roomId = "r2",
+                seq = 1,
+                authorKind = "USER",
+                text = "keep",
+                createdAtMillis = 1,
+            )
+        dao.tasks += TaskEntity(id = "t2", roomId = "r2", title = "task", brief = "brief", state = "open")
+        dao.runs += RunEntity(id = "run2", roomId = "r2", memberId = "m2", state = "done", startedAtMillis = 1)
+        dao.approvals +=
+            ApprovalRecordEntity(
+                id = "a2",
+                roomId = "r2",
+                memberId = "m2",
+                description = "action",
+                decision = "approved",
+            )
+        dao.auditEvents +=
+            RoomAuditEventEntity(
+                id = "e2",
+                roomId = "r2",
+                type = "ROOM_CREATED",
+                actorKind = "USER",
+                createdAtMillis = 1,
             )
     }
+
+    private fun roomEntity(
+        id: String,
+        title: String,
+        workspacePath: String,
+    ): RoomEntity =
+        RoomEntity(
+            id = id,
+            title = title,
+            workspacePath = workspacePath,
+            state = "active",
+            createdAtMillis = 1,
+            updatedAtMillis = 1,
+        )
 
     /** In-memory DAO keeping every row deletion touches. */
     @Suppress("TooManyFunctions") // The whole RoomDao surface, in memory.

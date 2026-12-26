@@ -137,6 +137,7 @@
     <string name="sod_room_delete_room_title">“%1$s” রুমটি মুছবেন?</string>
     <string name="sod_room_delete_room_body">রুম এবং এর স্থানীয় সদস্য, বার্তা, কাজ, রান, অনুমোদন ও অডিট মুছে যাবে। ওয়ার্কস্পেসের ফাইল, অ্যাকাউন্ট ও টুল সাইন-ইন থাকবে। এটি ফেরানো যাবে না।</string>
     <string name="sod_room_delete_room_running">এই রুমটি চলছে। আগে থামান, তারপর মুছুন।</string>
+    <string name="sod_room_delete_room_failed">এই রুমটি মুছতে ব্যর্থ হয়েছে। কিছুই মোছা হয়নি; আবার চেষ্টা করুন।</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>

@@ -245,8 +245,8 @@ fun RoomListScreen(
 /**
  * Delete-room confirmation and its refusal dialog. Confirming disables
  * both buttons until the deletion answers, so a double tap cannot launch
- * a second deletion; a room that is already gone counts as deleted, and
- * only a running room is reported back as an error.
+ * a second deletion; a room that is already gone counts as deleted, and a
+ * running room or a failed deletion is reported back as an error.
  */
 @Composable
 private fun RoomDeleteDialogs(
@@ -273,7 +273,9 @@ private fun RoomDeleteDialogs(
                         onDelete(target.id) { result ->
                             deleting = false
                             onDismissRoom()
-                            if (result == RoomDeleteResult.ROOM_RUNNING) {
+                            if (result == RoomDeleteResult.ROOM_RUNNING ||
+                                result == RoomDeleteResult.FAILED
+                            ) {
                                 onError(result)
                             }
                         }
@@ -293,7 +295,17 @@ private fun RoomDeleteDialogs(
         AlertDialog(
             onDismissRequest = onDismissError,
             title = { Text(stringResource(R.string.sod_room_delete_room)) },
-            text = { Text(stringResource(R.string.sod_room_delete_room_running)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (error == RoomDeleteResult.FAILED) {
+                            R.string.sod_room_delete_room_failed
+                        } else {
+                            R.string.sod_room_delete_room_running
+                        },
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = onDismissError) {
                     Text(stringResource(R.string.project_actions_close))
@@ -554,7 +566,9 @@ private fun MemberSetupDialog(
     LaunchedEffect(step) { scrollState.scrollTo(0) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        // Back press or outside tap on step two returns to step one with
+        // every choice kept; only step one dismisses the dialog.
+        onDismissRequest = { if (step == 2) step = 1 else onDismiss() },
         title = { Text("$title · $step/2") },
         text = {
             Column(

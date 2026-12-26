@@ -137,6 +137,7 @@
     <string name="sod_room_delete_room_title">ルーム「%1$s」を削除しますか？</string>
     <string name="sod_room_delete_room_body">ルームと、そのローカルのメンバー、メッセージ、タスク、実行、承認、監査が削除されます。ワークスペースのファイル、アカウント、ツールのサインインは残ります。元に戻せません。</string>
     <string name="sod_room_delete_room_running">このルームは実行中です。先に停止してから削除してください。</string>
+    <string name="sod_room_delete_room_failed">このルームの削除に失敗しました。何も削除されていません。もう一度お試しください。</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>

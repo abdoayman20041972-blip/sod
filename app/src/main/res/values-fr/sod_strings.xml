@@ -137,6 +137,7 @@
     <string name="sod_room_delete_room_title">Supprimer la salle « %1$s » ?</string>
     <string name="sod_room_delete_room_body">La salle et ses membres, messages, tâches, exécutions, approbations et audit locaux seront supprimés. Les fichiers de l’espace de travail, les comptes et les connexions aux outils sont conservés. Cette action est irréversible.</string>
     <string name="sod_room_delete_room_running">Cette salle est en cours d’exécution. Arrêtez-la d’abord, puis supprimez-la.</string>
+    <string name="sod_room_delete_room_failed">La suppression de cette salle a échoué. Rien n’a été supprimé ; réessayez.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>

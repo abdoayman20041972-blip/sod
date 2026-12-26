@@ -137,6 +137,7 @@
     <string name="sod_room_delete_room_title">“%1$s” odası silinsin mi?</string>
     <string name="sod_room_delete_room_body">Oda ve yerel üyeleri, mesajları, görevleri, çalıştırmaları, onayları ve denetimi silinir. Çalışma alanı dosyaları, hesaplar ve araç oturumları kalır. Bu geri alınamaz.</string>
     <string name="sod_room_delete_room_running">Bu oda çalışıyor. Önce durdurun, sonra silin.</string>
+    <string name="sod_room_delete_room_failed">Bu oda silinemedi. Hiçbir şey silinmedi; tekrar deneyin.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>

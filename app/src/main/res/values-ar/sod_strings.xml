@@ -134,6 +134,7 @@
     <string name="sod_room_delete_room_title">حذف غرفة «%1$s»؟</string>
     <string name="sod_room_delete_room_body">ستُحذف الغرفة وأعضاؤها ورسائلها ومهامها وتشغيلاتها وموافقاتها وتدقيقها محليًا. وتبقى ملفات مساحة العمل والحسابات وتسجيلات الأدوات. لا يمكن التراجع عن هذا.</string>
     <string name="sod_room_delete_room_running">هذه الغرفة تعمل الآن. أوقفها أولًا ثم احذفها.</string>
+    <string name="sod_room_delete_room_failed">فشل حذف هذه الغرفة. لم يُحذف شيء؛ حاول مرة أخرى.</string>
     <string name="sod_room_profile">ملف الحساب (وصف محفوظ، بلا أسرار)</string>
     <string name="sod_room_profile_new">ملف حساب جديد…</string>
     <string name="sod_room_profile_name">اسم ملف الحساب (أنت من يكتبه)</string>

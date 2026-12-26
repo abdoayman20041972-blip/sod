@@ -4,6 +4,7 @@ import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.data.room.AccountProfileEntity
 import com.yugahashimoto.andcode.data.room.MemberEntity
 import com.yugahashimoto.andcode.runtime.local.AgentPaths
+import CancellationException
 
 /*
  * Phase 5e member setup: the pure decisions behind the member setup screen,
@@ -159,6 +160,40 @@ enum class RoomDeleteResult {
     SUCCESS,
     ROOM_NOT_FOUND,
     ROOM_RUNNING,
+    FAILED,
+}
+
+/**
+ * Guarded whole-room deletion, extracted so the coordinator's exact logic
+ * is unit-testable without Android: refusal first, then the room slot is
+ * claimed for the whole deletion and always released, and any failure in
+ * the delete itself answers [RoomDeleteResult.FAILED] instead of throwing
+ * into the UI. Cancellation still propagates.
+ */
+suspend fun deleteRoomGuarded(
+    roomExists: suspend () -> Boolean,
+    roomRunning: Boolean,
+    claimSlot: () -> Boolean,
+    releaseSlot: () -> Unit,
+    delete: suspend () -> Unit,
+): RoomDeleteResult {
+    val refusal = roomDeleteRefusal(roomExists = roomExists(), roomRunning = roomRunning)
+    if (refusal != null) return refusal
+    if (!claimSlot()) return RoomDeleteResult.ROOM_RUNNING
+    return try {
+        if (!roomExists()) {
+            RoomDeleteResult.ROOM_NOT_FOUND
+        } else {
+            delete()
+            RoomDeleteResult.SUCCESS
+        }
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        RoomDeleteResult.FAILED
+    } finally {
+        releaseSlot()
+    }
 }
 
 /** Pure delete-room gate: a running room is never deleted under its live turn. */

@@ -137,6 +137,7 @@
     <string name="sod_room_delete_room_title">删除房间“%1$s”？</string>
     <string name="sod_room_delete_room_body">房间及其本地成员、消息、任务、运行、审批和审计将被删除。工作区文件、账号和工具登录会保留。此操作无法撤销。</string>
     <string name="sod_room_delete_room_running">此房间正在运行。请先停止它，然后再删除。</string>
+    <string name="sod_room_delete_room_failed">删除此房间失败。未删除任何内容；请重试。</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
     <string name="sod_room_profile_new">New account profile…</string>
     <string name="sod_room_profile_name">Account profile name (you write it)</string>
