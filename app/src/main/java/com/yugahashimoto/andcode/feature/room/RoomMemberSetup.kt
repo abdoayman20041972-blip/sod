@@ -463,8 +463,9 @@ fun joinMemberRoles(
  */
 fun splitMemberRoles(role: String): Pair<Set<String>, String> {
     val parts = role.split(Regex("[,،;؛\n]")).map { it.trim() }.filter { it.isNotEmpty() }
-    val selected = parts.mapNotNull { RoomRoles.roleForSegment(it)?.id }.toSet()
-    val custom = parts.filter { RoomRoles.roleForSegment(it) == null }.joinToString(", ")
+    val matched = parts.map { it to RoomRoles.roleForSegment(it) }
+    val selected = matched.mapNotNull { it.second?.id }.toSet()
+    val custom = matched.filter { it.second == null }.joinToString(", ") { it.first }
     return selected to custom
 }
 

@@ -565,10 +565,10 @@ class RoomEngine(
             item.depth,
         )
         if (state.limitReason == null) state.limitReason = RoomStopReason.DUPLICATE
-        when {
-            coordinator != null && item.member.id != coordinator.id ->
-                routeReplyToCoordinator(item, coordinator, replyText, queue, state)
-            item.resume != null -> queue.addFirst(item.resume)
+        if (coordinator != null && item.member.id != coordinator.id) {
+            routeReplyToCoordinator(item, coordinator, replyText, queue, state)
+        } else if (item.resume != null) {
+            queue.addFirst(item.resume)
         }
     }
 

@@ -137,7 +137,7 @@ private fun localizedRoleText(role: String): String {
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .joinToString(", ") { segment ->
-            RoomRoles.roleForSegment(segment)?.let { labels[it.id] } ?: segment
+            RoomRoles.roleForSegment(segment)?.id?.let(labels::get) ?: segment
         }
 }
 

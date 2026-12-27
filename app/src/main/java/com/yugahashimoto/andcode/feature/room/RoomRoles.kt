@@ -451,13 +451,15 @@ object RoomRoles {
      * prompt even if its stored role names one.
      */
     fun promptFor(member: RoomMember): String? {
-        val external = RoomTools.isExternal(member.toolId)
-        var roles = rolesFor(member.role)
-        if (external) {
-            roles = roles.filter { it.id != COORDINATOR_ID && it.id != PLANNER_ID }
-        } else if (isCoordinator(member) && roles.none { it.id == COORDINATOR_ID || it.id == PLANNER_ID }) {
-            roles = listOfNotNull(byId(COORDINATOR_ID)) + roles
-        }
+        val stored = rolesFor(member.role)
+        val roles =
+            when {
+                RoomTools.isExternal(member.toolId) ->
+                    stored.filter { it.id != COORDINATOR_ID && it.id != PLANNER_ID }
+                isCoordinator(member) && stored.none { it.id == COORDINATOR_ID || it.id == PLANNER_ID } ->
+                    listOfNotNull(byId(COORDINATOR_ID)) + stored
+                else -> stored
+            }
         return formatPrompt(roles)
     }
 
