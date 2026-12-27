@@ -474,21 +474,7 @@ class RoomEngine(
         val coordinator = coordinatorMember
         return when {
             RoomTools.isExternal(item.member.toolId) -> {
-                // Phase 12 boundary: external speech is data, never a
-                // command. Its mentions route nothing, its [FINAL] ends
-                // nothing, it cannot continue a delegation, and
-                // approval-sounding text grants no approval. Control
-                // simply returns to whoever asked — behind the other
-                // coordinator-directed turns when the coordinator sent
-                // this member, so a waiting directed member still runs
-                // before the coordinator can end the cycle.
-                item.resume?.let { resume ->
-                    if (item.coordinatorDirected) {
-                        queue += resume
-                    } else {
-                        queue.addFirst(resume)
-                    }
-                }
+                handleExternalReply(item, queue)
                 null
             }
             // Narrow loop guard: the same member repeating its own
@@ -534,6 +520,28 @@ class RoomEngine(
                     }
                 }
                 null
+            }
+        }
+    }
+
+    /**
+     * Phase 12 boundary: external speech is data, never a command. Its
+     * mentions route nothing, its [FINAL] ends nothing, it cannot
+     * continue a delegation, and approval-sounding text grants no
+     * approval. Control simply returns to whoever asked — behind the
+     * other coordinator-directed turns when the coordinator sent this
+     * member, so a waiting directed member still runs before the
+     * coordinator can end the cycle.
+     */
+    private fun handleExternalReply(
+        item: WorkItem,
+        queue: ArrayDeque<WorkItem>,
+    ) {
+        item.resume?.let { resume ->
+            if (item.coordinatorDirected) {
+                queue += resume
+            } else {
+                queue.addFirst(resume)
             }
         }
     }
@@ -831,18 +839,6 @@ class RoomEngine(
         onMessage(message)
         return message
     }
-
-    private fun outcome(
-        reason: RoomStopReason,
-        turns: Int,
-        hops: Int,
-        summary: String,
-    ) = RoomRunOutcome(reason, turns, hops, SecretRedaction.redact(summary))
-
-    private fun fingerprint(text: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(text.trim().toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
 }
 
 /** Reply normal form for the duplicate loop guard. */
@@ -851,3 +847,15 @@ private fun normalizeReply(text: String): String =
         .replace(Regex("[\u064B-\u065F\u0670\u0640]"), "")
         .replace(Regex("\\s+"), " ")
         .trim()
+
+private fun outcome(
+    reason: RoomStopReason,
+    turns: Int,
+    hops: Int,
+    summary: String,
+) = RoomRunOutcome(reason, turns, hops, SecretRedaction.redact(summary))
+
+private fun fingerprint(text: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(text.trim().toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
