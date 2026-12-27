@@ -266,7 +266,14 @@ class RoomViewModel(
         memberId: String,
         onResult: (MemberSetupResult) -> Unit,
     ) {
-        viewModelScope.launch { onResult(coordinator.deleteMember(roomId, memberId)) }
+        viewModelScope.launch {
+            onResult(
+                deleteThenRefreshVaultSignal(
+                    delete = { coordinator.deleteMember(roomId, memberId) },
+                    refreshVaultSignal = ::refreshVaultSignal,
+                ),
+            )
+        }
     }
 
     fun deleteRoom(
@@ -277,11 +284,16 @@ class RoomViewModel(
             // The dialog only unlocks on an answer, so an answer always
             // comes: a failure is FAILED, never a crash or a stuck dialog.
             val result =
-                runCatching { coordinator.deleteRoom(roomId) }
-                    .getOrElse { error ->
-                        if (error is CancellationException) throw error
-                        RoomDeleteResult.FAILED
-                    }
+                deleteThenRefreshVaultSignal(
+                    delete = {
+                        runCatching { coordinator.deleteRoom(roomId) }
+                            .getOrElse { error ->
+                                if (error is CancellationException) throw error
+                                RoomDeleteResult.FAILED
+                            }
+                    },
+                    refreshVaultSignal = ::refreshVaultSignal,
+                )
             onResult(result)
         }
     }
@@ -390,3 +402,25 @@ class RoomViewModel(
         decision: RoomApprovalDecision,
     ) = coordinator.approvals.decide(approvalId, decision)
 }
+
+/**
+ * One deletion (member or room) with the owner-signal refresh the
+ * deletion owes the banner, extracted so the exact sequence is
+ * unit-testable without Android. Deleting prunes orphaned vault
+ * entries as its backstop; a failed prune persists
+ * [com.yugahashimoto.andcode.data.room.AccountVaultStore.pruneFailedPending],
+ * but the banner reads [RoomViewModel.vaultOwnerSignalFlow], so
+ * without a refresh after the deletion the failure would only
+ * surface on the next process start. The refresh runs before the
+ * result reaches the caller — and even when the deletion throws —
+ * so the owner sees the cleanup failure in the same session.
+ */
+internal suspend fun <T> deleteThenRefreshVaultSignal(
+    delete: suspend () -> T,
+    refreshVaultSignal: () -> Unit,
+): T =
+    try {
+        delete()
+    } finally {
+        refreshVaultSignal()
+    }
