@@ -899,6 +899,7 @@ class MusedInstallerTest {
         fileSystem.files["/root/agents/external-muse/member-1/.config/mused/session"] =
             "legacy".toByteArray()
         var configRemovals = 0
+        val releasedClaims = mutableListOf<String>()
 
         val cleaned =
             ExternalMemberCleanup.clean(
@@ -909,12 +910,16 @@ class MusedInstallerTest {
                         profileId = "profile-1",
                         wipeProfileHomes = false,
                         removeExternalConfig = false,
+                        // Profile-user count said a sibling remains: the
+                        // profile-keyed token claims are the sibling's
+                        // now and must not be released under it.
+                        releaseProfileClaims = false,
                     ),
                 removeExternalConfig = {
                     configRemovals++
                     true
                 },
-                releaseTokenClaims = {},
+                releaseTokenClaims = { releasedClaims += it },
             )
 
         assertTrue(cleaned)
@@ -923,6 +928,7 @@ class MusedInstallerTest {
             fileSystem.files.keys.toList(),
         )
         assertEquals(0, configRemovals)
+        assertEquals(listOf("member-1"), releasedClaims)
     }
 
     @Test

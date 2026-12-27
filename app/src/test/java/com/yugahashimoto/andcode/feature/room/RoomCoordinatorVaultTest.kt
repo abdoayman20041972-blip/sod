@@ -9,6 +9,7 @@ import com.yugahashimoto.andcode.feature.room.vault.FailureClass
 import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
 import com.yugahashimoto.andcode.feature.room.vault.VaultEntryMeta
 import com.yugahashimoto.andcode.feature.room.vault.VaultIdentity
+import com.yugahashimoto.andcode.feature.room.vault.vaultIdentityForMember
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -393,6 +394,7 @@ class RoomCoordinatorVaultTest {
 
             // Only the tool that created a store wipes it.
             val calls = mutableListOf<String>()
+
             suspend fun route(toolId: String): Boolean =
                 wipeProfileSecretsFor(
                     toolId = toolId,
@@ -422,6 +424,7 @@ class RoomCoordinatorVaultTest {
                 telegramApiId = "123",
                 telegramApiHash = "hash-1",
             )
+
         fun changed(
             endpoint: String = "",
             apiId: String = "",
@@ -602,5 +605,59 @@ class RoomCoordinatorVaultTest {
         }
         // Once creation ends without a row, it is a true orphan again.
         assertEquals(setOf("glm-new"), vault.pruneOrphans(emptySet()))
+    }
+
+    @Test
+    fun enrollmentProducerCoversEveryLinkMethodNotOnlyGlm() {
+        // Web, external, and official members enroll a profile
+        // reference under their own identity at setup, so health can
+        // leave NOT_ENROLLED and a verified reply can stamp READY.
+        val cases =
+            listOf(
+                Triple("web-member", "web:chatgpt", null),
+                Triple("muse-member", "external:muse", null),
+                Triple("instinct-member", "external:instinct", null),
+                Triple("codex-member", "codex", null),
+                Triple("opencode-member", "opencode", "openrouter"),
+            )
+        for ((memberId, toolId, providerId) in cases) {
+            assertTrue(
+                enrollMemberCredential(vault, memberId, toolId, providerId, "profile-1", 1_000L),
+            )
+            val entry = vault.entryState(memberId)
+            assertTrue("$toolId must enroll", entry is VaultEntryState.Present)
+            assertTrue((entry as VaultEntryState.Present).hasSecret)
+            // Idempotent: a second setup edit never overwrites.
+            assertTrue(
+                enrollMemberCredential(vault, memberId, toolId, providerId, "profile-2", 2_000L),
+            )
+            assertEquals(
+                "profile:profile-1",
+                vault.secretFor(memberId, vaultIdentityForMember(toolId, providerId)!!),
+            )
+        }
+        // Manual members have no identity and enroll nothing; GLM-API
+        // members enroll only through the captured key itself, never a
+        // reference that would be handed back as the key.
+        assertTrue(
+            enrollMemberCredential(vault, "manual-member", "manual:chatgpt", null, "profile-1", 1_000L),
+        )
+        assertTrue(vault.entryState("manual-member") is VaultEntryState.Absent)
+        assertTrue(
+            enrollMemberCredential(
+                vault,
+                "glm-member",
+                RoomTools.GLM_API_TOOL,
+                null,
+                "profile-1",
+                1_000L,
+            ),
+        )
+        assertTrue(vault.entryState("glm-member") is VaultEntryState.Absent)
+        // A mismatched existing entry is refused, never overwritten:
+        // the account-change wipe must clear it first.
+        assertFalse(
+            enrollMemberCredential(vault, "web-member", "web:claude", null, "profile-1", 3_000L),
+        )
     }
 }

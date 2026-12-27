@@ -431,6 +431,29 @@ class AccountVaultStoreTest {
     }
 
     @Test
+    fun failedPrunePersistsOwnerSignalUntilSuccessfulPruneClearsIt() {
+        val flaky = FlakyEnumerationPreferences()
+        val flakyStore = AccountVaultStore(flaky)
+        assertTrue(flakyStore.saveCredential(meta(memberId = "orphan"), "secret"))
+        // Enumeration fails: the prune cannot prove anything was
+        // removed, and that failure must reach the owner signal
+        // instead of being swallowed by the deletion/startup caller.
+        flaky.failEnumeration = true
+        val failed = flakyStore.pruneOrphansChecked(emptySet())
+        assertFalse(failed.succeeded)
+        assertTrue(flakyStore.pruneFailedPending)
+        // The flag is persisted in the vault file, so a fresh store
+        // over the same preferences still reports it.
+        flaky.failEnumeration = false
+        assertTrue(AccountVaultStore(flaky).pruneFailedPending)
+        // The next successful prune removes the orphan and clears it.
+        val retried = flakyStore.pruneOrphansChecked(emptySet())
+        assertTrue(retried.succeeded)
+        assertEquals(setOf("orphan"), retried.removed)
+        assertFalse(flakyStore.pruneFailedPending)
+    }
+
+    @Test
     fun schemaStampNeverRegressesOnWipeOrClear() {
         assertTrue(store.saveCredential(meta(), "secret"))
         assertTrue(store.saveNeedsYou(needsYou()))
@@ -557,6 +580,52 @@ class AccountVaultStoreTest {
                 applyAttempts++
             }
         }
+    }
+
+    /** Delegates to memory, but enumeration throws while [failEnumeration]. */
+    private class FlakyEnumerationPreferences : SharedPreferences {
+        private val delegate = InMemorySharedPreferences()
+        var failEnumeration = false
+
+        override fun getAll(): MutableMap<String, *> = if (failEnumeration) error("enumeration failed") else delegate.all
+
+        override fun getString(
+            key: String?,
+            defValue: String?,
+        ): String? = delegate.getString(key, defValue)
+
+        override fun getStringSet(
+            key: String?,
+            defValues: MutableSet<String>?,
+        ): MutableSet<String>? = delegate.getStringSet(key, defValues)
+
+        override fun getInt(
+            key: String?,
+            defValue: Int,
+        ): Int = delegate.getInt(key, defValue)
+
+        override fun getLong(
+            key: String?,
+            defValue: Long,
+        ): Long = delegate.getLong(key, defValue)
+
+        override fun getFloat(
+            key: String?,
+            defValue: Float,
+        ): Float = delegate.getFloat(key, defValue)
+
+        override fun getBoolean(
+            key: String?,
+            defValue: Boolean,
+        ): Boolean = delegate.getBoolean(key, defValue)
+
+        override fun contains(key: String?): Boolean = delegate.contains(key)
+
+        override fun edit(): SharedPreferences.Editor = delegate.edit()
+
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
     }
 
     /** Preferences that throw on every read, like an undecryptable value. */

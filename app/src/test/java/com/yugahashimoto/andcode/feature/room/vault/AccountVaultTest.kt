@@ -124,16 +124,17 @@ class AccountVaultTest {
     fun noMetaIsNeverReady() {
         val now = 100_000_000L
         // No vault entry means no captured credential and no round-trip
-        // behind the word: preparing, never a false READY — even with a
-        // stray secret flag, readiness needs metadata AND secret.
-        assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(null, now))
-        assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(null, now, hasSecret = true))
+        // behind the word: the neutral NOT_ENROLLED, never a false READY
+        // and never PREPARING forever — even with a stray secret flag,
+        // readiness needs metadata AND secret.
+        assertEquals(MemberHealthState.NOT_ENROLLED, ReadinessGate.idleState(null, now))
+        assertEquals(MemberHealthState.NOT_ENROLLED, ReadinessGate.idleState(null, now, hasSecret = true))
         assertEquals(MemberHealthState.PAUSED, ReadinessGate.idleState(null, now, enabled = false))
         assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(meta(), now, hasSecret = false))
         assertEquals(MemberHealthState.PREPARING, ReadinessGate.idleState(meta(), now, hasSecret = true))
         // The full health resolution agrees: no meta, no secret, not ready.
         assertEquals(
-            MemberHealthState.PREPARING,
+            MemberHealthState.NOT_ENROLLED,
             resolveMemberHealth(
                 enabled = true,
                 needsYouFailure = null,
@@ -443,6 +444,16 @@ class AccountVaultTest {
         assertEquals(
             VaultOwnerSignal.QUARANTINED_UNAVAILABLE,
             vaultOwnerSignalFor(quarantined = true, degraded = true),
+        )
+        // A failed orphan prune is its own owner signal, never silent;
+        // quarantine/unavailable dominate it (same owner action).
+        assertEquals(
+            VaultOwnerSignal.CLEANUP_FAILED,
+            vaultOwnerSignalFor(quarantined = false, degraded = false, cleanupFailed = true),
+        )
+        assertEquals(
+            VaultOwnerSignal.QUARANTINED,
+            vaultOwnerSignalFor(quarantined = true, degraded = false, cleanupFailed = true),
         )
     }
 }

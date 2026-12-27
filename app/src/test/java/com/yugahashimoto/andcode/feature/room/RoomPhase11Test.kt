@@ -15,6 +15,14 @@ import org.junit.Test
  * key is involved; selectors stay unverified until a real-device trial.
  */
 class RoomPhase11Test {
+    /**
+     * Wraps [innerJson] the way evaluateJavascript hands a string result
+     * back: a JSON string whose content is the script's JSON object.
+     * Built programmatically so no test hand-escapes a double-encoded
+     * literal (the hand-escaped form broke compilation once already).
+     */
+    private fun evaluateJavascriptResult(innerJson: String): String = "\"" + innerJson.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
     @Test
     fun `web presets are exactly the five ordinary destinations`() {
         assertEquals(listOf("glm", "qwen", "deepseek", "kimi", "claude", "chatgpt"), RoomTools.WEB_PRESETS)
@@ -90,20 +98,34 @@ class RoomPhase11Test {
         assertFalse(script.contains("</script>"))
         assertFalse(script.contains("document.cookie"))
         assertFalse(script.contains("localStorage"))
-        // Probe never carries the packet; an armed poll carries only its
-        // first-line snippet (to recognize our user block), never the rest.
+        // The unique turn marker is appended to the typed packet (and is
+        // visible in the service conversation); a fresh send mints a
+        // different one.
+        val marker =
+            Regex("""\[sod-turn:[0-9a-fA-F-]{36}\]""").find(script)?.value
+        assertTrue(marker != null)
+        assertTrue(script.contains(RoomWebBridge.jsString(marker!!)))
+        assertTrue(script.contains("var typedPacket = packet + '\\n\\n' + marker;"))
+        val secondScript = RoomWebBridge.sendScript(WebPresets.GLM, "member-1", packet)
+        assertFalse(secondScript.contains(marker))
+        // Probe never carries the packet or the marker; an unarmed poll
+        // carries neither either.
         assertFalse(RoomWebBridge.probeScript(WebPresets.GLM, "member-1").contains("alert(1)"))
+        assertFalse(RoomWebBridge.probeScript(WebPresets.GLM, "member-1").contains(marker))
         assertFalse(RoomWebBridge.pollScript(WebPresets.GLM, "member-1").contains("alert(1)"))
     }
 
     @Test
     fun `bridge results parse strictly and fail loudly`() {
-        // evaluateJavascript hands back a JSON encoding of the returned string.
+        // evaluateJavascript hands back a JSON encoding of the returned
+        // string; the helper builds that double encoding programmatically.
         assertEquals(
             WebBridgeOutcome.Ready,
             RoomWebBridge.parseOutcome(
                 "member-1",
-                "\"{\\\"status\\\":\\\"ready\\\",\\\"preset\\\":\\\"glm\\\",\\\"member\\\":\\\"member-1\\\"}\"",
+                evaluateJavascriptResult(
+                    """{"status":"ready","preset":"glm","member":"member-1"}""",
+                ),
             ),
         )
         // Phase one only dispatches (one click, baselines to Kotlin);
@@ -113,47 +135,60 @@ class RoomPhase11Test {
             WebBridgeOutcome.Sent,
             RoomWebBridge.parseOutcome(
                 "member-1",
-                "\"{\\\"status\\\":\\\"dispatched\\\",\\\"preset\\\":\\\"glm\\\",\\\"member\\\":\\\"member-1\\\"," +
-                    "\\\"evidence\\\":\\\"composer-cleared\\\",\\\"baseline\\\":0," +
-                    "\\\"userBaseline\\\":0,\\\"matchedCountBefore\\\":0,\\\"hrefBefore\\\":\\\"https://chat.z.ai/\\\"," +
-                    "\\\"href\\\":\\\"https://chat.z.ai/\\\"}\"",
+                evaluateJavascriptResult(
+                    """{"status":"dispatched","preset":"glm","member":"member-1",""" +
+                        """"evidence":"user-message","baseline":0,"userBaseline":0,""" +
+                        """"matchedCountBefore":0,"hrefBefore":"https://chat.z.ai/",""" +
+                        """"href":"https://chat.z.ai/"}""",
+                ),
             ),
         )
         assertEquals(
             WebBridgeOutcome.Reply("hello"),
             RoomWebBridge.parseOutcome(
                 "member-1",
-                "\"{\\\"status\\\":\\\"poll\\\",\\\"preset\\\":\\\"glm\\\",\\\"member\\\":\\\"member-1\\\"," +
-                    "\\\"href\\\":\\\"https://chat.z.ai/\\\",\\\"composerCleared\\\":true," +
-                    "\\\"userCount\\\":1,\\\"assistantCount\\\":1,\\\"matchedCount\\\":0,\\\"candidateAnchored\\\":false," +
-                    "\\\"generating\\\":false,\\\"text\\\":\\\" hello \\\"}\"",
+                evaluateJavascriptResult(
+                    """{"status":"poll","preset":"glm","member":"member-1",""" +
+                        """"href":"https://chat.z.ai/","composerCleared":true,""" +
+                        """"userCount":1,"assistantCount":1,"matchedCount":0,""" +
+                        """"candidateAnchored":false,"generating":false,""" +
+                        """"text":" hello "}""",
+                ),
             ),
         )
         assertEquals(
             WebBridgeOutcome.NeedsLogin,
             RoomWebBridge.parseOutcome(
                 "member-1",
-                "\"{\\\"status\\\":\\\"login\\\",\\\"preset\\\":\\\"glm\\\",\\\"member\\\":\\\"member-1\\\"}\"",
+                evaluateJavascriptResult(
+                    """{"status":"login","preset":"glm","member":"member-1"}""",
+                ),
             ),
         )
         val error =
             RoomWebBridge.parseOutcome(
                 "member-1",
-                "\"{\\\"status\\\":\\\"error\\\",\\\"preset\\\":\\\"glm\\\",\\\"member\\\":\\\"member-1\\\",\" +
-                    "\\\"reason\\\":\\\"composer not found\\\"}\"",
+                evaluateJavascriptResult(
+                    """{"status":"error","preset":"glm","member":"member-1",""" +
+                        """"reason":"composer not found"}""",
+                ),
             )
         assertEquals(WebBridgeOutcome.Failed("composer not found"), error)
         // Legacy/unknown statuses, garbage, and null are failures, never replies.
         assertTrue(
-            RoomWebBridge.parseOutcome("member-1", "\"{\\\"status\\\":\\\"reply\\\",\\\"text\\\":\\\"  \\\"}\"")
-                is WebBridgeOutcome.Failed,
+            RoomWebBridge.parseOutcome(
+                "member-1",
+                evaluateJavascriptResult("""{"status":"reply","text":"  "}"""),
+            ) is WebBridgeOutcome.Failed,
         )
         assertTrue(RoomWebBridge.parseOutcome("member-1", "not json") is WebBridgeOutcome.Failed)
         assertTrue(RoomWebBridge.parseOutcome("member-1", "null") is WebBridgeOutcome.Failed)
         assertTrue(RoomWebBridge.parseOutcome("member-1", null) is WebBridgeOutcome.Failed)
         assertTrue(
-            RoomWebBridge.parseOutcome("member-1", "\"{\\\"status\\\":\\\"surprise\\\"}\"")
-                is WebBridgeOutcome.Failed,
+            RoomWebBridge.parseOutcome(
+                "member-1",
+                evaluateJavascriptResult("""{"status":"surprise"}"""),
+            ) is WebBridgeOutcome.Failed,
         )
     }
 
