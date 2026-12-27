@@ -585,9 +585,7 @@ class RoomEngine(
         queue: ArrayDeque<WorkItem>,
         state: RunState,
     ) {
-        val directed =
-            !MentionParser.isFinalReply(replyText) &&
-                routeMentions(item, replyText, queue, state, forceResume = true)
+        val directed = !MentionParser.isFinalReply(replyText) && routeMentions(item, replyText, queue, state, forceResume = true)
         if (!directed) queue.removeAll { it.memberInitiated }
     }
 
@@ -645,15 +643,10 @@ class RoomEngine(
         state: RunState,
     ): Boolean {
         val normalized = normalizeReply(replyText)
-        val repeated =
-            normalized.isNotEmpty() &&
-                state.lastReplyByMember.put(item.member.id, normalized) == normalized
+        val repeated = normalized.isNotEmpty() && state.lastReplyByMember.put(item.member.id, normalized) == normalized
         if (!repeated) return false
         val mentions = MentionParser.parse(replyText, membersBySlug.keys).mentions
-        val delegateContinuation =
-            !hasCoordinator &&
-                item.kind == HandoffKind.DELEGATE &&
-                !MentionParser.isFinalReply(replyText)
+        val delegateContinuation = !hasCoordinator && item.kind == HandoffKind.DELEGATE && !MentionParser.isFinalReply(replyText)
         return mentions.isNotEmpty() || delegateContinuation
     }
 

@@ -431,8 +431,7 @@ object RoomRoles {
         // ("ومراجع واجهات") still names that preset, and only that.
         val candidates = listOf(normalized, normalized.removePrefix("و"))
         return all.firstOrNull { role ->
-            val names = listOf(role.id, role.englishLabel, role.arabicLabel) +
-                role.aliases + role.localizedLabels
+            val names = listOf(role.id, role.englishLabel, role.arabicLabel) + role.aliases + role.localizedLabels
             names.any { normalize(it) in candidates }
         }
     }
