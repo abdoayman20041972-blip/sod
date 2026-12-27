@@ -38,7 +38,7 @@ import java.security.MessageDigest
  * The engine knows nothing about Android, runtimes, or accounts. A
  * [RoomAgentGateway] runs one member turn; Phase 5a tests drive it with fakes.
  */
-@Suppress("LongParameterList") // Engine wiring: members, policy, gateway, and callbacks.
+@Suppress("LongParameterList", "LargeClass") // Engine wiring plus coordinator routing in one sequential owner.
 class RoomEngine(
     members: List<RoomMember>,
     private val policy: RoomPolicy = RoomPolicy(),
