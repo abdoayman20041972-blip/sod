@@ -366,9 +366,6 @@ object RoomRoles {
                 id = "devops",
                 englishLabel = "DevOps",
                 arabicLabel = "تشغيل ونشر",
-                localizedLabels =
-                    listOf(
-                    ),
                 prompt =
                     "You handle build, release, and deployment: verify the artifact and its " +
                         "signing before promising an install, keep CI honest, and report exactly " +
