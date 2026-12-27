@@ -234,21 +234,7 @@ object RoomRoles {
             for (name in names) {
                 val alias = normalize(name)
                 if (alias.isEmpty()) continue
-                // Also catch the Arabic conjunction glued to the label
-                // ("ومراجع واجهات"), common in free-text role descriptions.
-                for (needle in listOf(" $alias ", " و$alias ")) {
-                    var from = 0
-                    while (true) {
-                        val at = padded.indexOf(needle, from)
-                        if (at < 0) break
-                        // Span the label itself, not its separator spaces:
-                        // adjacent labels share one space, and counting it
-                        // would make the second label look overlapping.
-                        val labelStart = at + (needle.length - alias.length - 1)
-                        matches += Match(role, labelStart, labelStart + alias.length)
-                        from = at + 1
-                    }
-                }
+                matches += findMatches(role, alias, padded)
             }
         }
         val accepted = mutableListOf<Match>()
@@ -258,6 +244,31 @@ object RoomRoles {
             }
         }
         return accepted.sortedBy { it.start }.map { it.role }.distinctBy { it.id }
+    }
+
+    /** Every occurrence of [alias] naming [role] in the padded text. */
+    private fun findMatches(
+        role: RoomRole,
+        alias: String,
+        padded: String,
+    ): List<Match> {
+        val found = mutableListOf<Match>()
+        // Also catch the Arabic conjunction glued to the label
+        // ("ومراجع واجهات"), common in free-text role descriptions.
+        for (needle in listOf(" $alias ", " و$alias ")) {
+            var from = 0
+            while (true) {
+                val at = padded.indexOf(needle, from)
+                if (at < 0) break
+                // Span the label itself, not its separator spaces:
+                // adjacent labels share one space, and counting it
+                // would make the second label look overlapping.
+                val labelStart = at + (needle.length - alias.length - 1)
+                found += Match(role, labelStart, labelStart + alias.length)
+                from = at + 1
+            }
+        }
+        return found
     }
 
     /**
