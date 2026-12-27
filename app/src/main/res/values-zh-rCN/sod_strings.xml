@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">清理未完成，因此未删除任何内容。成员及其会话文件可能仍在；请重试。</string>
+    <string name="sod_room_setup_error_credential_save_failed">账户密钥无法安全保存，因此更改未应用。请重新输入密钥并重试。</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
@@ -274,4 +276,27 @@
     <string name="sod_room_role_ui_designer">UI 设计师</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">数据分析师</string>
+    <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
+    <string name="sod_member_state_ready">Ready</string>
+    <string name="sod_member_state_working">Working now</string>
+    <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">尚未设置</string>
+    <string name="sod_member_state_needs_you">Needs you</string>
+    <string name="sod_member_state_signed_out">Signed out</string>
+    <string name="sod_member_state_paused">Paused</string>
+    <string name="sod_member_state_not_responding">Not responding</string>
+    <string name="sod_needs_you_title">Needs you</string>
+    <string name="sod_needs_you_empty">Nothing needs you right now.</string>
+    <string name="sod_needs_you_finish">Finish it yourself</string>
+    <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
+    <string name="sod_member_last_verified">Last verified: %1$s</string>
+    <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">此成员已退出登录。请重新登录以重新连接它。</string>
+    <string name="sod_needs_you_derived_signed_out_after">重新登录后发送一条消息，确认此成员能够回复。</string>
+    <string name="sod_needs_you_derived_unreadable_what">无法读取此成员保存的登录信息，因此它无法回复。</string>
+    <string name="sod_needs_you_derived_unreadable_after">请编辑此成员，或将其删除后重新添加，以重新设置其登录。</string>
+    <string name="sod_vault_banner_quarantined">无法打开您保存的登录信息，因此已将其安全地单独存放，而不是删除。成员可能看起来已退出登录——请为您使用的每个成员重新登录。单独存放的副本保留在此设备上。</string>
+    <string name="sod_vault_banner_unavailable">无法打开您保存的登录信息。成员无法使用它们，目前也无法保存新的登录。没有删除任何内容。</string>
+    <string name="sod_vault_banner_quarantined_unavailable">无法打开您保存的登录信息，因此已将其安全地单独存放，而不是删除，目前也无法保存新的登录。成员可能看起来已退出登录。单独存放的副本保留在此设备上。</string>
+    <string name="sod_vault_banner_cleanup_failed">无法清理已移除成员保存的登录信息，因此它可能仍在此设备上。系统会自动重试；其他内容没有更改。</string>
 </resources>

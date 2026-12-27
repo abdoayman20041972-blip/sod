@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">Le nettoyage ne s\'est pas terminé, rien n\'a donc été supprimé. Le membre et ses fichiers de session peuvent encore être là ; réessayez.</string>
+    <string name="sod_room_setup_error_credential_save_failed">La clé du compte n\'a pas pu être enregistrée en sécurité, le changement n\'a donc pas été appliqué. Saisissez à nouveau la clé et réessayez.</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
@@ -274,4 +276,27 @@
     <string name="sod_room_role_ui_designer">Designer UI</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">Analyste de données</string>
+    <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
+    <string name="sod_member_state_ready">Ready</string>
+    <string name="sod_member_state_working">Working now</string>
+    <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Pas encore configuré</string>
+    <string name="sod_member_state_needs_you">Needs you</string>
+    <string name="sod_member_state_signed_out">Signed out</string>
+    <string name="sod_member_state_paused">Paused</string>
+    <string name="sod_member_state_not_responding">Not responding</string>
+    <string name="sod_needs_you_title">Needs you</string>
+    <string name="sod_needs_you_empty">Nothing needs you right now.</string>
+    <string name="sod_needs_you_finish">Finish it yourself</string>
+    <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
+    <string name="sod_member_last_verified">Last verified: %1$s</string>
+    <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">Ce membre est déconnecté. Connectez-vous à nouveau pour le reconnecter.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Envoyez un message après vous être reconnecté pour vérifier que ce membre répond.</string>
+    <string name="sod_needs_you_derived_unreadable_what">La connexion enregistrée de ce membre n\'a pas pu être lue, il ne peut donc pas répondre.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Modifiez ce membre, ou supprimez-le et ajoutez-le à nouveau, pour reconfigurer sa connexion.</string>
+    <string name="sod_vault_banner_quarantined">Vos connexions enregistrées n\'ont pas pu être ouvertes, elles ont donc été mises de côté en sécurité au lieu d\'être supprimées. Les membres peuvent sembler déconnectés — reconnectez-vous pour chaque membre que vous utilisez. La copie mise de côté est conservée sur cet appareil.</string>
+    <string name="sod_vault_banner_unavailable">Vos connexions enregistrées n\'ont pas pu être ouvertes. Les membres ne peuvent pas les utiliser et de nouvelles connexions ne peuvent pas être enregistrées pour le moment. Rien n\'a été supprimé.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Vos connexions enregistrées n\'ont pas pu être ouvertes, elles ont donc été mises de côté en sécurité au lieu d\'être supprimées, et de nouvelles connexions ne peuvent pas être enregistrées pour le moment. Les membres peuvent sembler déconnectés. La copie mise de côté est conservée sur cet appareil.</string>
+    <string name="sod_vault_banner_cleanup_failed">Une connexion enregistrée d\'un membre supprimé n\'a pas pu être nettoyée ; elle peut donc encore se trouver sur cet appareil. Un nouvel essai aura lieu automatiquement ; rien d\'autre n\'a été modifié.</string>
 </resources>

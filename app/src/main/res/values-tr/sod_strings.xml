@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">Temizlik tamamlanmadı, bu yüzden hiçbir şey silinmedi. Üye ve oturum dosyaları hâlâ orada olabilir; tekrar deneyin.</string>
+    <string name="sod_room_setup_error_credential_save_failed">Hesap anahtarı güvenli şekilde kaydedilemedi, bu yüzden değişiklik uygulanmadı. Anahtarı tekrar girip yeniden deneyin.</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
@@ -274,4 +276,27 @@
     <string name="sod_room_role_ui_designer">UI tasarımcısı</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">Veri analisti</string>
+    <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
+    <string name="sod_member_state_ready">Ready</string>
+    <string name="sod_member_state_working">Working now</string>
+    <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Henüz kurulmadı</string>
+    <string name="sod_member_state_needs_you">Needs you</string>
+    <string name="sod_member_state_signed_out">Signed out</string>
+    <string name="sod_member_state_paused">Paused</string>
+    <string name="sod_member_state_not_responding">Not responding</string>
+    <string name="sod_needs_you_title">Needs you</string>
+    <string name="sod_needs_you_empty">Nothing needs you right now.</string>
+    <string name="sod_needs_you_finish">Finish it yourself</string>
+    <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
+    <string name="sod_member_last_verified">Last verified: %1$s</string>
+    <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">Bu üyenin oturumu kapandı. Yeniden bağlamak için tekrar giriş yapın.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Tekrar giriş yaptıktan sonra bu üyenin yanıt verip vermediğini kontrol etmek için bir mesaj gönderin.</string>
+    <string name="sod_needs_you_derived_unreadable_what">Bu üyenin kayıtlı girişi okunamadığı için yanıt veremiyor.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Girişini yeniden ayarlamak için bu üyeyi düzenleyin veya kaldırıp yeniden ekleyin.</string>
+    <string name="sod_vault_banner_quarantined">Kayıtlı girişleriniz açılamadığı için silinmek yerine güvenli bir şekilde kenara ayrıldı. Üyeler oturumu kapanmış gibi görünebilir — kullandığınız her üye için tekrar giriş yapın. Kenara ayrılan kopya bu cihazda saklanıyor.</string>
+    <string name="sod_vault_banner_unavailable">Kayıtlı girişleriniz açılamadı. Üyeler bunları kullanamıyor ve şu anda yeni girişler kaydedilemiyor. Hiçbir şey silinmedi.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Kayıtlı girişleriniz açılamadığı için silinmek yerine güvenli bir şekilde kenara ayrıldı ve şu anda yeni girişler kaydedilemiyor. Üyeler oturumu kapanmış gibi görünebilir. Kenara ayrılan kopya bu cihazda saklanıyor.</string>
+    <string name="sod_vault_banner_cleanup_failed">Kaldırılan bir üyenin kayıtlı girişi temizlenemedi, bu yüzden hâlâ bu cihazda olabilir. Otomatik olarak yeniden denenecek; başka hiçbir şey değiştirilmedi.</string>
 </resources>

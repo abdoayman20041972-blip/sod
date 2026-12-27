@@ -12,15 +12,25 @@ import com.yugahashimoto.andcode.data.room.RoomMessageEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
 import com.yugahashimoto.andcode.data.room.TaskEntity
+import com.yugahashimoto.andcode.feature.room.vault.MemberHealthSnapshot
+import com.yugahashimoto.andcode.feature.room.vault.MemberHealthState
+import com.yugahashimoto.andcode.feature.room.vault.NeedsYouItem
+import com.yugahashimoto.andcode.feature.room.vault.VaultOwnerSignal
+import com.yugahashimoto.andcode.feature.room.vault.deriveNeedsYouItems
+import com.yugahashimoto.andcode.feature.room.vault.vaultOwnerSignalFor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Thin UI state over [RoomRepository] and [RoomCoordinator]; runs live in the coordinator. */
+@Suppress("TooManyFunctions") // One thin UI delegate per room surface action.
 class RoomViewModel(
     private val repository: RoomRepository,
     private val coordinator: RoomCoordinator,
@@ -44,6 +54,139 @@ class RoomViewModel(
     private val mutableCatalog = MutableStateFlow<CatalogState>(CatalogState.Idle)
     val catalog: StateFlow<CatalogState> = mutableCatalog.asStateFlow()
     private var catalogJob: Job? = null
+
+    /**
+     * What the owner must be told about the vault itself — a quarantined
+     * copy of the saved sign-ins, an unavailable vault, both, or
+     * [VaultOwnerSignal.NONE]. Read from the opened vault; the facts are
+     * fixed at open, so this is a plain read the screen banners, never a
+     * silent log line.
+     */
+    private val mutableVaultOwnerSignal =
+        MutableStateFlow(
+            vaultOwnerSignalFor(
+                quarantined = coordinator.vault.recoveredQuarantine,
+                degraded = coordinator.vault.degraded,
+                cleanupFailed = coordinator.vault.pruneFailedPending,
+            ),
+        )
+
+    /**
+     * Live owner signal: the startup prune finishes after the rooms
+     * surface first opens, so a prune failure must reach the banner
+     * when it lands, not only on the next process start.
+     */
+    val vaultOwnerSignalFlow: StateFlow<VaultOwnerSignal> = mutableVaultOwnerSignal.asStateFlow()
+
+    val vaultOwnerSignal: VaultOwnerSignal
+        get() = mutableVaultOwnerSignal.value
+
+    /** Re-reads the vault facts behind [vaultOwnerSignalFlow]. */
+    fun refreshVaultSignal() {
+        mutableVaultOwnerSignal.value =
+            vaultOwnerSignalFor(
+                quarantined = coordinator.vault.recoveredQuarantine,
+                degraded = coordinator.vault.degraded,
+                cleanupFailed = coordinator.vault.pruneFailedPending,
+            )
+    }
+
+    init {
+        // Startup orphan prune: a secret whose member row is already
+        // gone (deleted before vault cleanup existed, or a deletion
+        // that crashed halfway) must not outlive the member forever.
+        // Runs once when the rooms surface first opens, against every
+        // member id in the database. A failed wipe is never reported
+        // as cleaned: the orphans stay and the next startup retries.
+        // The ideal home is coordinator/application startup; this is
+        // the same prune, idempotent wherever it runs first.
+        viewModelScope.launch {
+            try {
+                val knownMemberIds = repository.observeAllMembers().first().map { it.id }.toSet()
+                val prune =
+                    withContext(Dispatchers.IO) {
+                        coordinator.vault.pruneOrphansChecked(knownMemberIds)
+                    }
+                if (prune.succeeded) {
+                    refreshVaultSignal()
+                } else {
+                    // Surface it now, not only via the persisted flag:
+                    // when the prune failed because commits themselves
+                    // fail, the flag write fails too.
+                    mutableVaultOwnerSignal.value =
+                        vaultOwnerSignalFor(
+                            quarantined = coordinator.vault.recoveredQuarantine,
+                            degraded = coordinator.vault.degraded,
+                            cleanupFailed = true,
+                        )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Startup cleanup must never crash the rooms surface;
+                // the orphans remain for the next startup's prune. The
+                // failure is not silent: refreshVaultSignal reads the
+                // persisted prune-failure flag (and a prune that threw
+                // before recording still leaves the orphans for the
+                // next startup, whose checked prune records it).
+                refreshVaultSignal()
+            }
+        }
+    }
+
+    /** The one owner-facing health state per member id, for the room's member chips. */
+    fun memberHealthStates(
+        roomId: String,
+        members: List<MemberEntity>,
+    ): Map<String, MemberHealthState> =
+        members.associate { member ->
+            member.id to coordinator.memberHealth(member.toRoomMemberForNeedsYou(), roomId)
+        }
+
+    /**
+     * Live "needs you" items for [members] of one room, newest first —
+     * the data behind the room screen's needs-you card. Stored items
+     * plus the failure states derived from member health
+     * ([deriveNeedsYouItems]), so an expired sign-in or a corrupt entry
+     * fills the inbox even when no turn failure ever recorded an item.
+     * Read from the vault on each call; the screen re-reads when
+     * members, messages, or the running state change.
+     */
+    fun needsYouItems(
+        roomId: String,
+        members: List<MemberEntity>,
+    ): List<NeedsYouItem> {
+        val roomMembers = members.map { it.toRoomMemberForNeedsYou() }
+        return deriveNeedsYouItems(
+            members =
+                members.map { member ->
+                    MemberHealthSnapshot(
+                        memberId = member.id,
+                        memberName = member.displayName,
+                        enabled = member.enabled,
+                        health = coordinator.memberHealth(member.toRoomMemberForNeedsYou(), roomId),
+                    )
+                },
+            storedItems = coordinator.needsYouItems(roomMembers),
+            vaultSignal = vaultOwnerSignal,
+            nowMillis = System.currentTimeMillis(),
+            texts = coordinator.derivedNeedsYouTexts(),
+        )
+    }
+
+    private fun MemberEntity.toRoomMemberForNeedsYou(): RoomMember =
+        RoomMember(
+            id = id,
+            displayName = displayName,
+            mentionSlug = mentionSlug,
+            role = role,
+            accountProfileId = accountProfileId,
+            toolId = toolId,
+            providerId = providerId,
+            modelId = modelId,
+            isLeader = isLeader,
+            enabled = enabled,
+        )
 
     /**
      * Catalog state is always tagged with the tool it belongs to (5e): a slow
@@ -123,7 +266,14 @@ class RoomViewModel(
         memberId: String,
         onResult: (MemberSetupResult) -> Unit,
     ) {
-        viewModelScope.launch { onResult(coordinator.deleteMember(roomId, memberId)) }
+        viewModelScope.launch {
+            onResult(
+                deleteThenRefreshVaultSignal(
+                    delete = { coordinator.deleteMember(roomId, memberId) },
+                    refreshVaultSignal = ::refreshVaultSignal,
+                ),
+            )
+        }
     }
 
     fun deleteRoom(
@@ -134,11 +284,16 @@ class RoomViewModel(
             // The dialog only unlocks on an answer, so an answer always
             // comes: a failure is FAILED, never a crash or a stuck dialog.
             val result =
-                runCatching { coordinator.deleteRoom(roomId) }
-                    .getOrElse { error ->
-                        if (error is CancellationException) throw error
-                        RoomDeleteResult.FAILED
-                    }
+                deleteThenRefreshVaultSignal(
+                    delete = {
+                        runCatching { coordinator.deleteRoom(roomId) }
+                            .getOrElse { error ->
+                                if (error is CancellationException) throw error
+                                RoomDeleteResult.FAILED
+                            }
+                    },
+                    refreshVaultSignal = ::refreshVaultSignal,
+                )
             onResult(result)
         }
     }
@@ -247,3 +402,25 @@ class RoomViewModel(
         decision: RoomApprovalDecision,
     ) = coordinator.approvals.decide(approvalId, decision)
 }
+
+/**
+ * One deletion (member or room) with the owner-signal refresh the
+ * deletion owes the banner, extracted so the exact sequence is
+ * unit-testable without Android. Deleting prunes orphaned vault
+ * entries as its backstop; a failed prune persists
+ * [com.yugahashimoto.andcode.data.room.AccountVaultStore.pruneFailedPending],
+ * but the banner reads [RoomViewModel.vaultOwnerSignalFlow], so
+ * without a refresh after the deletion the failure would only
+ * surface on the next process start. The refresh runs before the
+ * result reaches the caller — and even when the deletion throws —
+ * so the owner sees the cleanup failure in the same session.
+ */
+internal suspend fun <T> deleteThenRefreshVaultSignal(
+    delete: suspend () -> T,
+    refreshVaultSignal: () -> Unit,
+): T =
+    try {
+        delete()
+    } finally {
+        refreshVaultSignal()
+    }

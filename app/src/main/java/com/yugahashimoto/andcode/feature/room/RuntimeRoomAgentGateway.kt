@@ -12,6 +12,8 @@ import com.yugahashimoto.andcode.data.room.ApprovalRecordEntity
 import com.yugahashimoto.andcode.data.room.MemberSessionEntity
 import com.yugahashimoto.andcode.data.room.RoomRepository
 import com.yugahashimoto.andcode.data.room.RunEntity
+import com.yugahashimoto.andcode.feature.room.vault.FailureClass
+import com.yugahashimoto.andcode.feature.room.vault.classifyFailureMessage
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.PermissionResponse
@@ -84,8 +86,12 @@ class RuntimeRoomAgentGateway(
     private val manual: RoomManualBroker = RoomManualBroker(),
     /** Phase 11 web members: the card's WebView bridge answers through here. */
     private val web: RoomWebBroker = RoomWebBroker(),
-    /** Phase 11 GLM API member: reads the owner's key from encrypted storage. */
-    private val glmApiKeyFor: (profileId: String) -> String? = { null },
+    /**
+     * Phase 11 GLM API member: reads the member's own key from encrypted
+     * storage at turn time (its vault entry first, the legacy
+     * profile-keyed key as read-only fallback; see RoomCoordinator).
+     */
+    private val glmApiKeyFor: (member: RoomMember) -> String? = { null },
     private val glmApiClient: GlmApiClient = GlmApiClient(),
     /** Null when the local PRoot runtime is ready, else a user-readable reason. */
     private val ensureLocalRuntime: suspend () -> String?,
@@ -143,6 +149,23 @@ class RuntimeRoomAgentGateway(
     }
 
     /**
+     * A failure whose [message] is the provider/tool's own status text,
+     * classified for the "needs you" inbox ([classifyFailureMessage]).
+     * Static room-configuration failures keep the default
+     * [FailureClass.UNKNOWN] instead of being classified from wording
+     * that was never a provider status.
+     */
+    private fun classifiedFailure(message: String): RoomTurnResult.Failure =
+        RoomTurnResult.Failure(message, failure = classifyFailureMessage(message))
+
+    /**
+     * An owner-cancelled or empty-reply outcome: the turn failed, but
+     * there is no member failure for the owner to finish, so the engine
+     * records no "needs you" item for it.
+     */
+    private fun unrecordedFailure(message: String): RoomTurnResult.Failure = RoomTurnResult.Failure(message, recordInNeedsYou = false)
+
+    /**
      * Phase 13 ACP turn: the member's official tool driven over the Agent
      * Client Protocol through its adapter, in PRoot, under the account
      * profile's isolated HOME (shared with the base tool's direct door).
@@ -181,7 +204,10 @@ class RuntimeRoomAgentGateway(
                         "The direct ${definition.baseToolId} door was not substituted.",
                 )
         ensureLocalRuntime()?.let { reason ->
-            return RoomTurnResult.Failure("Local runtime is not ready: $reason")
+            return RoomTurnResult.Failure(
+                "Local runtime is not ready: $reason",
+                failure = classifyFailureMessage(reason),
+            )
         }
         // Stop the base tool's direct process (verified dead) before the
         // adapter touches the same account HOME, switching or not: two
@@ -274,11 +300,11 @@ class RuntimeRoomAgentGateway(
             val result: RoomTurnResult =
                 when {
                     outcome.cancelled ->
-                        RoomTurnResult.Failure(
+                        unrecordedFailure(
                             "@${member.mentionSlug}'s ACP turn was cancelled by the tool.",
                         )
                     outcome.text.isBlank() ->
-                        RoomTurnResult.Failure(
+                        unrecordedFailure(
                             "@${member.mentionSlug} returned an empty ACP reply.",
                         )
                     else ->
@@ -305,7 +331,7 @@ class RuntimeRoomAgentGateway(
             throw cancellation
         } catch (error: Exception) {
             repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-            RoomTurnResult.Failure(
+            classifiedFailure(
                 "@${member.mentionSlug} failed: ${error.message ?: error.javaClass.simpleName}",
             )
         }
@@ -436,7 +462,7 @@ class RuntimeRoomAgentGateway(
                     )
                     if (reply.isEmpty()) {
                         repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                        RoomTurnResult.Failure("Manual reply for @${member.mentionSlug} was empty; nothing was imported.")
+                        unrecordedFailure("Manual reply for @${member.mentionSlug} was empty; nothing was imported.")
                     } else {
                         repository.upsertRun(run.copy(state = RUN_COMPLETED, finishedAtMillis = clock()))
                         RoomTurnResult.Reply(text = reply)
@@ -445,7 +471,7 @@ class RuntimeRoomAgentGateway(
                 ManualTaskDecision.Cancelled -> {
                     audit(RoomAuditType.MANUAL_CANCELLED, member, actorKind = "USER")
                     repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                    RoomTurnResult.Failure("Manual task for @${member.mentionSlug} was cancelled by the owner.")
+                    unrecordedFailure("Manual task for @${member.mentionSlug} was cancelled by the owner.")
                 }
             }
         } catch (cancellation: CancellationException) {
@@ -514,7 +540,7 @@ class RuntimeRoomAgentGateway(
                     )
                     if (reply.isEmpty()) {
                         repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                        RoomTurnResult.Failure(
+                        unrecordedFailure(
                             "Web reply for @${member.mentionSlug} was empty; nothing was imported.",
                         )
                     } else {
@@ -525,14 +551,14 @@ class RuntimeRoomAgentGateway(
                 is WebTaskDecision.Failed -> {
                     audit(RoomAuditType.WEB_FAILED, member, actorKind = "SYSTEM", detail = "bridge")
                     repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                    RoomTurnResult.Failure(
+                    classifiedFailure(
                         "Web member @${member.mentionSlug} failed: ${decision.reason}",
                     )
                 }
                 WebTaskDecision.Cancelled -> {
                     audit(RoomAuditType.WEB_CANCELLED, member, actorKind = "USER")
                     repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                    RoomTurnResult.Failure("Web task for @${member.mentionSlug} was cancelled by the owner.")
+                    unrecordedFailure("Web task for @${member.mentionSlug} was cancelled by the owner.")
                 }
             }
         } catch (cancellation: CancellationException) {
@@ -570,7 +596,7 @@ class RuntimeRoomAgentGateway(
             )
         }
         return try {
-            when (val outcome = glmApiClient.runTurn(glmApiKeyFor(member.accountProfileId), packetReport.text)) {
+            when (val outcome = glmApiClient.runTurn(glmApiKeyFor(member), packetReport.text)) {
                 is GlmApiOutcome.Reply -> {
                     audit(
                         RoomAuditType.WEB_IMPORTED,
@@ -585,7 +611,7 @@ class RuntimeRoomAgentGateway(
                 is GlmApiOutcome.Failed -> {
                     audit(RoomAuditType.WEB_FAILED, member, actorKind = "SYSTEM", detail = "glm-api")
                     repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                    RoomTurnResult.Failure("GLM API member @${member.mentionSlug} failed: ${outcome.reason}")
+                    classifiedFailure("GLM API member @${member.mentionSlug} failed: ${outcome.reason}")
                 }
             }
         } catch (cancellation: CancellationException) {
@@ -697,7 +723,7 @@ class RuntimeRoomAgentGateway(
                 )
             if (!sendApproved) {
                 repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                RoomTurnResult.Failure(
+                unrecordedFailure(
                     "External send to @${member.mentionSlug} was not approved; nothing was sent.",
                 )
             } else {
@@ -753,7 +779,7 @@ class RuntimeRoomAgentGateway(
                 val reply = ExternalBoundary.sanitizeReply(result.text)
                 if (reply.isEmpty()) {
                     repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                    RoomTurnResult.Failure(
+                    unrecordedFailure(
                         "External member @${member.mentionSlug} returned an empty reply; nothing was imported.",
                     )
                 } else {
@@ -763,7 +789,7 @@ class RuntimeRoomAgentGateway(
             }
             is ExternalExchangeResult.Failure -> {
                 repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-                RoomTurnResult.Failure(result.message)
+                classifiedFailure(result.message)
             }
         }
     }
@@ -953,7 +979,7 @@ class RuntimeRoomAgentGateway(
         val catalog =
             runCatching { target.listProviders() }.getOrElse { error ->
                 return Preparation.Rejected(
-                    RoomTurnResult.Failure(
+                    classifiedFailure(
                         "Could not load the connected account's models for @${member.mentionSlug}: " +
                             (error.message ?: error.javaClass.simpleName),
                     ),
@@ -978,6 +1004,7 @@ class RuntimeRoomAgentGateway(
                     RoomTurnResult.Failure(
                         "No connected model is available for @${member.mentionSlug}; " +
                             "sign in to the member's tool account or pick a model for the member.",
+                        failure = FailureClass.SESSION_EXPIRED,
                     ),
                 )
         return Preparation.Ready(member.copy(providerId = pick.first, modelId = pick.second))
@@ -1077,7 +1104,7 @@ class RuntimeRoomAgentGateway(
                 else -> ensureLocalRuntime()?.let { reason -> "Local runtime is not ready: $reason" }
             }
         if (target == null || failure != null) {
-            return Preparation.Rejected(RoomTurnResult.Failure(failure.orEmpty()))
+            return Preparation.Rejected(classifiedFailure(failure.orEmpty()))
         }
         return when (val activated = activateMemberAccount(member, target)) {
             is Preparation.Rejected -> activated
@@ -1086,7 +1113,7 @@ class RuntimeRoomAgentGateway(
                     onSuccess = { Preparation.Ready(target) },
                     onFailure = { error ->
                         Preparation.Rejected(
-                            RoomTurnResult.Failure(
+                            classifiedFailure(
                                 "Could not connect to the local ${member.toolId} runtime: " +
                                     (error.message ?: error.javaClass.simpleName),
                             ),
@@ -1158,7 +1185,7 @@ class RuntimeRoomAgentGateway(
             throw cancellation
         } catch (error: Exception) {
             repository.upsertRun(run.copy(state = RUN_FAILED, finishedAtMillis = clock()))
-            RoomTurnResult.Failure(
+            classifiedFailure(
                 "@${member.mentionSlug} failed: ${error.message ?: error.javaClass.simpleName}",
             )
         }
@@ -1655,7 +1682,7 @@ class RuntimeRoomAgentGateway(
                 is PollOutcome.Waiting -> stableFingerprint = poll.stableFingerprint
             }
             state.sessionError?.let { message ->
-                return RoomTurnResult.Failure(
+                return classifiedFailure(
                     "@${member.mentionSlug} failed: $message " +
                         "(workspace $workspacePath, model ${member.providerId}/${member.modelId})",
                 )
@@ -1729,7 +1756,9 @@ class RuntimeRoomAgentGateway(
         val last = newAssistant.last()
         val fingerprint = "${last.info.id}:${last.info.time.completed}:${last.info.error?.name}"
         last.info.error?.let { error ->
-            return SettledReply(RoomTurnResult.Failure(replyErrorMessage(error)), fingerprint)
+            val message = replyErrorMessage(error)
+            val failure = if (error.isAbort) unrecordedFailure(message) else classifiedFailure(message)
+            return SettledReply(failure, fingerprint)
         }
         if (last.info.time.completed == null && !idleSeen) return null
         val text =
@@ -1768,7 +1797,7 @@ class RuntimeRoomAgentGateway(
         last: OpenCodeMessage,
     ): RoomTurnResult =
         if (text.isEmpty()) {
-            RoomTurnResult.Failure("The member finished without a text reply.")
+            unrecordedFailure("The member finished without a text reply.")
         } else {
             RoomTurnResult.Reply(
                 text = text,
@@ -1814,7 +1843,7 @@ class RuntimeRoomAgentGateway(
                 )
             }.getOrElse { error ->
                 return Preparation.Rejected(
-                    RoomTurnResult.Failure(
+                    classifiedFailure(
                         "Could not open a session for @${member.mentionSlug} in $workspacePath: " +
                             (error.message ?: error.javaClass.simpleName),
                     ),

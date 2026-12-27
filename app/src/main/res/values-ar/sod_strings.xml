@@ -170,6 +170,8 @@
     <string name="sod_room_setup_error_profile">ملف الحساب هذا لم يعد موجوداً أو يخص أداة أخرى. اختر ملفاً آخر.</string>
     <string name="sod_room_setup_error_model">اختر نموذجاً أو اختر افتراضي الحساب صراحةً أولاً.</string>
     <string name="sod_room_setup_error_member_gone">هذا العضو لم يعد موجوداً.</string>
+    <string name="sod_room_setup_error_cleanup_failed">لم يكتمل التنظيف، فلم يُحذف شيء. قد يبقى العضو وملفات جلسته؛ حاول مرة أخرى.</string>
+    <string name="sod_room_setup_error_credential_save_failed">تعذّر حفظ مفتاح الحساب بأمان، فلم يُطبق التغيير. أدخل المفتاح مجددًا وحاول مرة أخرى.</string>
     <string name="sod_room_members_usage">الأعضاء والاستخدام</string>
     <string name="sod_room_audit">سجل التدقيق</string>
     <string name="sod_room_audit_title">سجل التدقيق</string>
@@ -271,4 +273,27 @@
     <string name="sod_room_role_ui_designer">مصمم واجهات</string>
     <string name="sod_room_role_devops">تشغيل ونشر</string>
     <string name="sod_room_role_data">محلل بيانات</string>
+    <string name="sod_room_web_chatgpt">ChatGPT المجاني (ويب، تجريبي)</string>
+    <string name="sod_member_state_ready">جاهز</string>
+    <string name="sod_member_state_working">يعمل الآن</string>
+    <string name="sod_member_state_preparing">بيتجهّز…</string>
+    <string name="sod_member_state_not_enrolled">لسه ما اتجهّزش</string>
+    <string name="sod_member_state_needs_you">محتاجك</string>
+    <string name="sod_member_state_signed_out">انتهى تسجيله</string>
+    <string name="sod_member_state_paused">متوقف</string>
+    <string name="sod_member_state_not_responding">مش بيرد</string>
+    <string name="sod_needs_you_title">محتاجك</string>
+    <string name="sod_needs_you_empty">لا شيء يحتاجك الآن.</string>
+    <string name="sod_needs_you_finish">أكمل بنفسك</string>
+    <string name="sod_needs_you_queued">%1$d رسالة منتظرة — هتتبعت لوحدها بعد ما تخلص.</string>
+    <string name="sod_member_last_verified">آخر تأكد: %1$s</string>
+    <string name="sod_needs_you_after">رسائلك المنتظرة هتتبعت لوحدها بعد ما تخلص.</string>
+    <string name="sod_needs_you_derived_signed_out_what">العضو ده انتهى تسجيله. سجّل دخول تاني عشان يرجع يتصل.</string>
+    <string name="sod_needs_you_derived_signed_out_after">بعد ما تسجّل دخول تاني، ابعت رسالة عشان تتأكد إن العضو ده بيرد.</string>
+    <string name="sod_needs_you_derived_unreadable_what">تسجيل الدخول المحفوظ للعضو ده ما اتقراش، فمش قادر يرد.</string>
+    <string name="sod_needs_you_derived_unreadable_after">عدّل العضو ده، أو امسحه وضيفه من جديد، عشان تظبط تسجيل دخوله تاني.</string>
+    <string name="sod_vault_banner_quarantined">تسجيلات الدخول المحفوظة ما اتفتحتش، فاتحطت على جنب بأمان بدل ما تتمسح. الأعضاء ممكن يبانوا كأن تسجيلهم انتهى — سجّل دخول تاني لكل عضو بتستخدمه. النسخة اللي اتحطت على جنب محفوظة على الجهاز ده.</string>
+    <string name="sod_vault_banner_unavailable">تسجيلات الدخول المحفوظة ما اتفتحتش. الأعضاء مش قادرين يستخدموها وتسجيلات دخول جديدة مش هتتحفظ دلوقتي. مفيش حاجة اتمسحت.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">تسجيلات الدخول المحفوظة ما اتفتحتش، فاتحطت على جنب بأمان بدل ما تتمسح، وتسجيلات دخول جديدة مش هتتحفظ دلوقتي. الأعضاء ممكن يبانوا كأن تسجيلهم انتهى. النسخة اللي اتحطت على جنب محفوظة على الجهاز ده.</string>
+    <string name="sod_vault_banner_cleanup_failed">تسجيل دخول محفوظ لعضو اتشال ما اتنضّفش، فممكن لسه موجود على الجهاز. هيتعاد تلقائيًا؛ ومفيش حاجة تانية اتغيرت.</string>
 </resources>

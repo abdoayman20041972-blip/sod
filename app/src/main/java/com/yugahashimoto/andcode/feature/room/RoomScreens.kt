@@ -122,6 +122,7 @@ private val TOOL_LABELS =
         "web:deepseek" to R.string.sod_room_web_deepseek,
         "web:kimi" to R.string.sod_room_web_kimi,
         "web:claude" to R.string.sod_room_web_claude,
+        "web:chatgpt" to R.string.sod_room_web_chatgpt,
         RoomTools.GLM_API_TOOL to R.string.sod_room_glm_api,
     )
 
@@ -1007,6 +1008,8 @@ private fun setupErrorText(result: MemberSetupResult): String =
             -> R.string.sod_room_setup_error_profile
             MemberSetupResult.MEMBER_NOT_FOUND -> R.string.sod_room_setup_error_member_gone
             MemberSetupResult.ROOM_RUNNING -> R.string.sod_room_setup_error_running
+            MemberSetupResult.FAILED -> R.string.sod_room_setup_error_cleanup_failed
+            MemberSetupResult.CREDENTIAL_SAVE_FAILED -> R.string.sod_room_setup_error_credential_save_failed
             MemberSetupResult.SUCCESS -> R.string.sod_room_save
         },
     )
@@ -1323,7 +1326,7 @@ private fun PickerField(
  * RoomConversation.kt and RoomSheets.kt.
  */
 @Suppress("LongMethod") // Screen state collection plus timeline/sheets wiring.
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RoomScreen(
     room: RoomEntity,
@@ -1347,6 +1350,16 @@ fun RoomScreen(
     val roomApprovals = pendingApprovals.filter { it.roomId == room.id }
     val roomManual = pendingManual.filter { it.roomId == room.id }
     val roomWeb = pendingWeb.filter { it.roomId == room.id }
+    // The room's live "needs you" items, re-read whenever the things
+    // that can create or clear one change: members, transcript (a reply
+    // clears its item), and the running state. The vault's own signal
+    // (saved sign-ins set aside or unavailable) is read with them so a
+    // quarantine is bannered in the room, never silent.
+    val needsYouItems =
+        remember(members, running, messages.size, taskCards) { viewModel.needsYouItems(room.id, members) }
+    val memberHealth =
+        remember(members, running, messages.size, taskCards) { viewModel.memberHealthStates(room.id, members) }
+    val vaultSignal by viewModel.vaultOwnerSignalFlow.collectAsState()
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
     var showAddMember by remember { mutableStateOf(false) }
@@ -1392,6 +1405,50 @@ fun RoomScreen(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
+            }
+            VaultOwnerSignalBanner(
+                signal = vaultSignal,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (members.isNotEmpty()) {
+                // Every member's one health state, in the room itself —
+                // the same vocabulary the needs-you inbox uses, so a
+                // signed-out or not-responding member is visible before
+                // the owner sends anything to it.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    members.forEach { member ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = member.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            memberHealth[member.id]?.let { state -> MemberStateChip(state) }
+                        }
+                    }
+                }
+            }
+            if (needsYouItems.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    NeedsYouInbox(
+                        items = needsYouItems,
+                        // No takeover window exists yet; finishing opens
+                        // the member's own setup, where the account/key
+                        // behind the failure is fixed. The button itself
+                        // is gated inside the inbox: rate limits and
+                        // blocks offer nothing to finish.
+                        onFinishYourself = { item ->
+                            editingMember = members.firstOrNull { it.id == item.memberId }
+                        },
+                        modifier = Modifier.heightIn(max = 260.dp),
+                    )
+                }
             }
             RoomTimeline(
                 messages = messages,

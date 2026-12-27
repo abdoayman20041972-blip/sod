@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">クリーンアップが完了しなかったため、何も削除されていません。メンバーとセッションファイルが残っている可能性があります。再試行してください。</string>
+    <string name="sod_room_setup_error_credential_save_failed">アカウントキーを安全に保存できなかったため、変更は適用されませんでした。キーを再入力して再試行してください。</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
@@ -274,4 +276,27 @@
     <string name="sod_room_role_ui_designer">UIデザイナー</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">データアナリスト</string>
+    <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
+    <string name="sod_member_state_ready">Ready</string>
+    <string name="sod_member_state_working">Working now</string>
+    <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">まだ設定されていません</string>
+    <string name="sod_member_state_needs_you">Needs you</string>
+    <string name="sod_member_state_signed_out">Signed out</string>
+    <string name="sod_member_state_paused">Paused</string>
+    <string name="sod_member_state_not_responding">Not responding</string>
+    <string name="sod_needs_you_title">Needs you</string>
+    <string name="sod_needs_you_empty">Nothing needs you right now.</string>
+    <string name="sod_needs_you_finish">Finish it yourself</string>
+    <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
+    <string name="sod_member_last_verified">Last verified: %1$s</string>
+    <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">このメンバーはサインアウトしています。再度サインインして再接続してください。</string>
+    <string name="sod_needs_you_derived_signed_out_after">再度サインインした後、メッセージを送ってこのメンバーが応答するか確認してください。</string>
+    <string name="sod_needs_you_derived_unreadable_what">このメンバーの保存されたサインインを読み取れなかったため、応答できません。</string>
+    <string name="sod_needs_you_derived_unreadable_after">このメンバーを編集するか、削除して再度追加し、サインインを設定し直してください。</string>
+    <string name="sod_vault_banner_quarantined">保存されたサインインを開けなかったため、削除する代わりに安全に退避しました。メンバーがサインアウトしているように見える場合があります。使用するメンバーごとに再度サインインしてください。退避したコピーはこのデバイスに保持されています。</string>
+    <string name="sod_vault_banner_unavailable">保存されたサインインを開けませんでした。メンバーはそれらを使用できず、現在新しいサインインを保存できません。何も削除されていません。</string>
+    <string name="sod_vault_banner_quarantined_unavailable">保存されたサインインを開けなかったため、削除する代わりに安全に退避しました。現在新しいサインインを保存できません。メンバーがサインアウトしているように見える場合があります。退避したコピーはこのデバイスに保持されています。</string>
+    <string name="sod_vault_banner_cleanup_failed">削除されたメンバーの保存済みサインインを整理できなかったため、このデバイスに残っている可能性があります。自動的に再試行されます。他には何も変更されていません。</string>
 </resources>

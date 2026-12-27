@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">پاک‌سازی کامل نشد، پس چیزی حذف نشد. عضو و فایل‌های نشستش ممکن است هنوز باشند؛ دوباره تلاش کنید.</string>
+    <string name="sod_room_setup_error_credential_save_failed">کلید حساب به‌صورت امن ذخیره نشد، پس تغییر اعمال نشد. کلید را دوباره وارد کنید و تلاش کنید.</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
@@ -274,4 +276,27 @@
     <string name="sod_room_role_ui_designer">طراح رابط کاربری</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">تحلیلگر داده</string>
+    <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
+    <string name="sod_member_state_ready">Ready</string>
+    <string name="sod_member_state_working">Working now</string>
+    <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">هنوز راه‌اندازی نشده</string>
+    <string name="sod_member_state_needs_you">Needs you</string>
+    <string name="sod_member_state_signed_out">Signed out</string>
+    <string name="sod_member_state_paused">Paused</string>
+    <string name="sod_member_state_not_responding">Not responding</string>
+    <string name="sod_needs_you_title">Needs you</string>
+    <string name="sod_needs_you_empty">Nothing needs you right now.</string>
+    <string name="sod_needs_you_finish">Finish it yourself</string>
+    <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
+    <string name="sod_member_last_verified">Last verified: %1$s</string>
+    <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">این عضو از حساب خارج شده است. برای اتصال دوباره، دوباره وارد شوید.</string>
+    <string name="sod_needs_you_derived_signed_out_after">پس از ورود دوباره، پیامی بفرستید تا مطمئن شوید این عضو پاسخ می‌دهد.</string>
+    <string name="sod_needs_you_derived_unreadable_what">ورود ذخیره‌شدهٔ این عضو خوانده نشد، بنابراین نمی‌تواند پاسخ دهد.</string>
+    <string name="sod_needs_you_derived_unreadable_after">این عضو را ویرایش کنید، یا آن را حذف و دوباره اضافه کنید تا ورودش دوباره تنظیم شود.</string>
+    <string name="sod_vault_banner_quarantined">ورودهای ذخیره‌شدهٔ شما باز نشدند، بنابراین به‌جای حذف شدن، با امنیت کنار گذاشته شدند. اعضا ممکن است خارج‌شده از حساب به نظر برسند — برای هر عضوی که استفاده می‌کنید دوباره وارد شوید. نسخهٔ کنارگذاشته‌شده روی همین دستگاه نگه داشته می‌شود.</string>
+    <string name="sod_vault_banner_unavailable">ورودهای ذخیره‌شدهٔ شما باز نشدند. اعضا نمی‌توانند از آن‌ها استفاده کنند و در حال حاضر ورودهای جدید ذخیره نمی‌شوند. چیزی حذف نشده است.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">ورودهای ذخیره‌شدهٔ شما باز نشدند، بنابراین به‌جای حذف شدن با امنیت کنار گذاشته شدند و در حال حاضر ورودهای جدید ذخیره نمی‌شوند. اعضا ممکن است خارج‌شده از حساب به نظر برسند. نسخهٔ کنارگذاشته‌شده روی همین دستگاه نگه داشته می‌شود.</string>
+    <string name="sod_vault_banner_cleanup_failed">ورود ذخیره‌شدهٔ یک عضو حذف‌شده پاک نشد، پس ممکن است هنوز روی این دستگاه باشد. به‌طور خودکار دوباره تلاش می‌شود؛ چیز دیگری تغییر نکرده است.</string>
 </resources>

@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">পরিষ্কার সম্পূর্ণ হয়নি, তাই কিছুই মুছে যায়নি। সদস্য ও তার সেশন ফাইল থাকতে পারে; আবার চেষ্টা করুন।</string>
+    <string name="sod_room_setup_error_credential_save_failed">অ্যাকাউন্ট কী নিরাপদে সংরক্ষণ করা যায়নি, তাই পরিবর্তন প্রয়োগ হয়নি। কী আবার দিন এবং চেষ্টা করুন।</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
@@ -274,4 +276,27 @@
     <string name="sod_room_role_ui_designer">UI ডিজাইনার</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">ডেটা বিশ্লেষক</string>
+    <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
+    <string name="sod_member_state_ready">Ready</string>
+    <string name="sod_member_state_working">Working now</string>
+    <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">এখনও সেট আপ হয়নি</string>
+    <string name="sod_member_state_needs_you">Needs you</string>
+    <string name="sod_member_state_signed_out">Signed out</string>
+    <string name="sod_member_state_paused">Paused</string>
+    <string name="sod_member_state_not_responding">Not responding</string>
+    <string name="sod_needs_you_title">Needs you</string>
+    <string name="sod_needs_you_empty">Nothing needs you right now.</string>
+    <string name="sod_needs_you_finish">Finish it yourself</string>
+    <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
+    <string name="sod_member_last_verified">Last verified: %1$s</string>
+    <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">এই সদস্যটি সাইন আউট হয়ে গেছে। আবার সংযোগ করতে আবার সাইন ইন করুন।</string>
+    <string name="sod_needs_you_derived_signed_out_after">আবার সাইন ইন করার পর এই সদস্য উত্তর দেয় কিনা দেখতে একটি বার্তা পাঠান।</string>
+    <string name="sod_needs_you_derived_unreadable_what">এই সদস্যের সংরক্ষিত সাইন-ইন পড়া যায়নি, তাই এটি উত্তর দিতে পারছে না।</string>
+    <string name="sod_needs_you_derived_unreadable_after">এর সাইন-ইন আবার সেট আপ করতে এই সদস্যটি সম্পাদনা করুন, অথবা সরিয়ে আবার যোগ করুন।</string>
+    <string name="sod_vault_banner_quarantined">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি, তাই মুছে ফেলার বদলে সেগুলি নিরাপদে আলাদা করে রাখা হয়েছে। সদস্যদের সাইন আউট দেখাতে পারে — আপনি যে সদস্যদের ব্যবহার করেন প্রত্যেকের জন্য আবার সাইন ইন করুন। আলাদা করে রাখা কপিটি এই ডিভাইসেই রাখা আছে।</string>
+    <string name="sod_vault_banner_unavailable">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি। সদস্যরা সেগুলি ব্যবহার করতে পারছে না এবং এখন নতুন সাইন-ইন সংরক্ষণ করা যাচ্ছে না। কিছুই মুছে ফেলা হয়নি।</string>
+    <string name="sod_vault_banner_quarantined_unavailable">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি, তাই মুছে ফেলার বদলে সেগুলি নিরাপদে আলাদা করে রাখা হয়েছে, এবং এখন নতুন সাইন-ইন সংরক্ষণ করা যাচ্ছে না। সদস্যদের সাইন আউট দেখাতে পারে। আলাদা করে রাখা কপিটি এই ডিভাইসেই রাখা আছে।</string>
+    <string name="sod_vault_banner_cleanup_failed">সরানো একজন সদস্যের সংরক্ষিত সাইন-ইন পরিষ্কার করা যায়নি, তাই এটি এখনও এই ডিভাইসে থাকতে পারে। এটি স্বয়ংক্রিয়ভাবে আবার চেষ্টা করা হবে; অন্য কিছু বদলানো হয়নি।</string>
 </resources>

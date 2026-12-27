@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">A limpeza não foi concluída, então nada foi excluído. O membro e seus arquivos de sessão podem continuar lá; tente novamente.</string>
+    <string name="sod_room_setup_error_credential_save_failed">A chave da conta não pôde ser salva com segurança, então a alteração não foi aplicada. Insira a chave novamente e tente outra vez.</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
@@ -274,4 +276,27 @@
     <string name="sod_room_role_ui_designer">Designer de UI</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">Analista de dados</string>
+    <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
+    <string name="sod_member_state_ready">Ready</string>
+    <string name="sod_member_state_working">Working now</string>
+    <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Ainda não configurado</string>
+    <string name="sod_member_state_needs_you">Needs you</string>
+    <string name="sod_member_state_signed_out">Signed out</string>
+    <string name="sod_member_state_paused">Paused</string>
+    <string name="sod_member_state_not_responding">Not responding</string>
+    <string name="sod_needs_you_title">Needs you</string>
+    <string name="sod_needs_you_empty">Nothing needs you right now.</string>
+    <string name="sod_needs_you_finish">Finish it yourself</string>
+    <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
+    <string name="sod_member_last_verified">Last verified: %1$s</string>
+    <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">Este membro está desconectado. Faça login novamente para reconectá-lo.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Envie uma mensagem após fazer login novamente para verificar se este membro responde.</string>
+    <string name="sod_needs_you_derived_unreadable_what">Não foi possível ler o login salvo deste membro, então ele não pode responder.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Edite este membro, ou remova-o e adicione-o novamente, para configurar o login dele de novo.</string>
+    <string name="sod_vault_banner_quarantined">Não foi possível abrir seus logins salvos, então eles foram separados com segurança em vez de serem excluídos. Os membros podem parecer desconectados — faça login novamente para cada membro que você usa. A cópia separada fica guardada neste dispositivo.</string>
+    <string name="sod_vault_banner_unavailable">Não foi possível abrir seus logins salvos. Os membros não podem usá-los e novos logins não podem ser salvos agora. Nada foi excluído.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Não foi possível abrir seus logins salvos, então eles foram separados com segurança em vez de serem excluídos, e novos logins não podem ser salvos agora. Os membros podem parecer desconectados. A cópia separada fica guardada neste dispositivo.</string>
+    <string name="sod_vault_banner_cleanup_failed">Não foi possível limpar um login salvo de um membro removido, então ele pode ainda estar neste dispositivo. A tentativa será repetida automaticamente; nada mais foi alterado.</string>
 </resources>

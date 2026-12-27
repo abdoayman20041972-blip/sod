@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.room
 
 import com.yugahashimoto.andcode.core.security.SecretRedaction
+import com.yugahashimoto.andcode.feature.room.vault.FailureClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +47,21 @@ class RoomEngine(
      * itself is already scrubbed either way.
      */
     private val onPacketRedaction: (RoomMember, SecretRedaction.RedactionReport) -> Unit = { _, _ -> },
+    /**
+     * Live "needs you" producer hook: called for every recorded member
+     * failure (a classified gateway failure, or a turn timeout as
+     * [FailureClass.NETWORK]) with the secret-redacted message and how
+     * many of that member's turns remain queued, so the caller can
+     * persist the inbox item at failure time. Owner-cancelled and
+     * empty-reply failures ([RoomTurnResult.Failure.recordInNeedsYou]
+     * false) never reach this callback.
+     */
+    private val onMemberFailure: (
+        member: RoomMember,
+        failure: FailureClass,
+        redactedMessage: String,
+        queuedCount: Int,
+    ) -> Unit = { _, _, _, _ -> },
 ) {
     private val membersBySlug: Map<String, RoomMember>
     private val membersById: Map<String, RoomMember>
@@ -297,9 +313,16 @@ class RoomEngine(
                 // Phase 10: a timeout is this member's failure, not the
                 // room's. Queued members of the same tool/model still run
                 // under their own accounts; the outcome still reports it.
-                append(RoomAuthorKind.SYSTEM, null, "@${item.member.mentionSlug} timed out.", item.depth)
+                val timeoutMessage = "@${item.member.mentionSlug} timed out."
+                append(RoomAuthorKind.SYSTEM, null, timeoutMessage, item.depth)
                 if (state.limitReason == null) state.limitReason = RoomStopReason.TIMEOUT
                 recordMemberFailure(item, queue, state)
+                onMemberFailure(
+                    item.member,
+                    FailureClass.NETWORK,
+                    SecretRedaction.redact(timeoutMessage),
+                    queue.count { it.member.id == item.member.id },
+                )
                 null
             }
             is RoomTurnResult.NeedsApproval -> {
@@ -342,13 +365,22 @@ class RoomEngine(
         queue: ArrayDeque<WorkItem>,
         state: RunState,
     ) {
+        val redactedMessage = SecretRedaction.redact(result.message)
         append(
             RoomAuthorKind.SYSTEM,
             null,
-            "@${item.member.mentionSlug} failed: ${SecretRedaction.redact(result.message)}",
+            "@${item.member.mentionSlug} failed: $redactedMessage",
             item.depth,
         )
         recordMemberFailure(item, queue, state)
+        if (result.recordInNeedsYou) {
+            onMemberFailure(
+                item.member,
+                result.failure,
+                redactedMessage,
+                queue.count { it.member.id == item.member.id },
+            )
+        }
     }
 
     /** Counts one failure against [item]'s member only; trips only that member. */

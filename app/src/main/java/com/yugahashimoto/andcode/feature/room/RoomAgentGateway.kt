@@ -1,5 +1,7 @@
 package com.yugahashimoto.andcode.feature.room
 
+import com.yugahashimoto.andcode.feature.room.vault.FailureClass
+
 /**
  * Narrow gateway between the pure room engine and one member's official tool.
  *
@@ -33,7 +35,19 @@ sealed interface RoomTurnResult {
         val reportedCost: Double? = null,
     ) : RoomTurnResult
 
-    data class Failure(val message: String) : RoomTurnResult
+    /**
+     * A failed turn. [failure] is the classified reason for the unified
+     * member state / "needs you" inbox; [FailureClass.UNKNOWN] when the
+     * gateway could not classify it honestly. [recordInNeedsYou] is
+     * false only for owner-cancelled and empty-reply outcomes: those are
+     * not member failures the owner must act on, so the engine must not
+     * record an inbox item for them.
+     */
+    data class Failure(
+        val message: String,
+        val failure: FailureClass = FailureClass.UNKNOWN,
+        val recordInNeedsYou: Boolean = true,
+    ) : RoomTurnResult
 
     /**
      * The member's tool needs the user's explicit approval for an action. The

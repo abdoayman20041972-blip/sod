@@ -135,7 +135,7 @@
     <string name="sod_room_delete_member_body">The member and its session binding are removed. Its messages stay in the transcript as history, and no new leader is chosen automatically. This cannot be undone.</string>
     <string name="sod_room_delete_room">Delete room</string>
     <string name="sod_room_delete_room_title">Delete room “%1$s”?</string>
-    <string name="sod_room_delete_room_body">The room and its local members, messages, tasks, runs, approvals, and audit are deleted. Workspace files, accounts, and tool sign-ins stay. This cannot be undone.</string>
+    <string name="sod_room_delete_room_body">The room and its local members, messages, tasks, runs, approvals, and audit are deleted. Workspace files and account profiles stay; external members\' isolated session homes and saved setups are wiped. This cannot be undone.</string>
     <string name="sod_room_delete_room_running">This room is running. Stop it first, then delete it.</string>
     <string name="sod_room_delete_room_failed">Deleting this room failed. Nothing was deleted; try again.</string>
     <string name="sod_room_profile">Account profile (saved descriptor, no secrets)</string>
@@ -173,6 +173,8 @@
     <string name="sod_room_setup_error_profile">That account profile no longer exists or belongs to another tool. Pick another profile.</string>
     <string name="sod_room_setup_error_model">Choose a model or explicitly choose the account default first.</string>
     <string name="sod_room_setup_error_member_gone">That member no longer exists.</string>
+    <string name="sod_room_setup_error_cleanup_failed">Cleanup did not complete, so nothing was deleted. The member and its session files may still be there; try again.</string>
+    <string name="sod_room_setup_error_credential_save_failed">The account key could not be saved securely, so the change was not applied. Enter the key again and try again.</string>
     <string name="sod_room_members_usage">Members and usage</string>
     <string name="sod_room_audit">Audit trail</string>
     <string name="sod_room_audit_title">Audit trail</string>
@@ -274,4 +276,27 @@
     <string name="sod_room_role_ui_designer">UI designer</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">Data analyst</string>
+    <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
+    <string name="sod_member_state_ready">Ready</string>
+    <string name="sod_member_state_working">Working now</string>
+    <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Not set up yet</string>
+    <string name="sod_member_state_needs_you">Needs you</string>
+    <string name="sod_member_state_signed_out">Signed out</string>
+    <string name="sod_member_state_paused">Paused</string>
+    <string name="sod_member_state_not_responding">Not responding</string>
+    <string name="sod_needs_you_title">Needs you</string>
+    <string name="sod_needs_you_empty">Nothing needs you right now.</string>
+    <string name="sod_needs_you_finish">Finish it yourself</string>
+    <string name="sod_needs_you_queued">%1$d message(s) waiting — they will send by themselves after.</string>
+    <string name="sod_member_last_verified">Last verified: %1$s</string>
+    <string name="sod_needs_you_after">Your queued messages will send by themselves after.</string>
+    <string name="sod_needs_you_derived_signed_out_what">This member is signed out. Sign in again to reconnect it.</string>
+    <string name="sod_needs_you_derived_signed_out_after">Send a message after signing in again to check this member answers.</string>
+    <string name="sod_needs_you_derived_unreadable_what">This member\'s saved sign-in could not be read, so it cannot answer.</string>
+    <string name="sod_needs_you_derived_unreadable_after">Edit this member, or remove and re-add it, to set its sign-in up again.</string>
+    <string name="sod_vault_banner_quarantined">Your saved sign-ins could not be opened, so they were set aside safely instead of being deleted. Members may look signed out — sign in again for each member you use. The set-aside copy is kept on this device.</string>
+    <string name="sod_vault_banner_unavailable">Your saved sign-ins could not be opened. Members cannot use them and new sign-ins cannot be saved right now. Nothing was deleted.</string>
+    <string name="sod_vault_banner_quarantined_unavailable">Your saved sign-ins could not be opened, so they were set aside safely instead of being deleted, and new sign-ins cannot be saved right now. Members may look signed out. The set-aside copy is kept on this device.</string>
+    <string name="sod_vault_banner_cleanup_failed">A saved sign-in for a removed member could not be cleaned up, so it may still be on this device. It will be retried automatically; nothing else was changed.</string>
 </resources>

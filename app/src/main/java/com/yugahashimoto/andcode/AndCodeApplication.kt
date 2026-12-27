@@ -60,6 +60,12 @@ import com.yugahashimoto.andcode.feature.room.MusedAcpTransport
 import com.yugahashimoto.andcode.feature.room.RoomApprovalBroker
 import com.yugahashimoto.andcode.feature.room.RoomCoordinator
 import com.yugahashimoto.andcode.feature.room.TelegramRelayTransport
+import com.yugahashimoto.andcode.feature.room.bridge.ExternalCleanupTarget
+import com.yugahashimoto.andcode.feature.room.bridge.ExternalMemberCleanup
+import com.yugahashimoto.andcode.feature.room.bridge.InstinctTokenRegistry
+import com.yugahashimoto.andcode.feature.room.bridge.RootfsMusedGuestFileSystem
+import com.yugahashimoto.andcode.feature.room.vault.HomeWipeRootfsState
+import com.yugahashimoto.andcode.feature.room.vault.homeWipeRootfsState
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleStore
 import com.yugahashimoto.andcode.feature.schedule.ScheduleBridge
 import com.yugahashimoto.andcode.feature.schedule.ScheduleManager
@@ -143,6 +149,8 @@ import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 class AndCodeApplication : Application() {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -903,6 +911,7 @@ class AndCodeApplication : Application() {
                         listOf(settings.ttsOpenAiApiKey, settings.ttsElevenLabsApiKey)
                 },
             )
+        val externalConfigStore = ExternalMemberConfigStore(this)
         roomCoordinator =
             RoomCoordinator(
                 context = this,
@@ -934,7 +943,7 @@ class AndCodeApplication : Application() {
                 // owner installed one (never bundled or invented); the
                 // Telegram relay sits behind its bindable MTProto layer,
                 // unbound in this build and failing explicitly.
-                externalConfigStore = ExternalMemberConfigStore(this),
+                externalConfigStore = externalConfigStore,
                 externalTransports =
                     mapOf(
                         ExternalPreset.MUSE to
@@ -949,6 +958,10 @@ class AndCodeApplication : Application() {
                 // Phase 13 ACP members: adapter + official CLI inside PRoot
                 // under the account's isolated HOME; explicit failure when
                 // either is absent, never a silent direct-door fallback.
+                // Deletion/account-change cleanup; see externalMemberCleanup.
+                memberHomeWiper = { target ->
+                    externalMemberCleanup(installer, runtimeDirectory, externalConfigStore, target)
+                },
                 acpTransportFactory =
                     OfficialAcpLauncher(
                         runtimeDirectory = runtimeDirectory,
@@ -959,6 +972,45 @@ class AndCodeApplication : Application() {
         // A room turn left unfinished by a killed process is marked interrupted and
         // announced in its room; it is never re-sent automatically.
         applicationScope.launch { roomCoordinator.reconcileInterruptedRuns() }
+    }
+
+    /**
+     * Deletion/account-change cleanup for one external member: mused +
+     * Telethon guest homes (profile-keyed, plus legacy member-keyed),
+     * the saved external setup, and Instinct token claims. False when
+     * anything remains, so the coordinator answers FAILED instead of a
+     * false SUCCESS. A null rootfs is passed with its on-disk state:
+     * only "never installed" (no metadata, no rootfs) may skip the home
+     * wipe; corrupt metadata or a missing rootfs fails explicitly
+     * instead of false-succeeding over a session home that may still
+     * be live. Setup and claims still go either way.
+     */
+    private fun externalMemberCleanup(
+        installer: LocalRuntimeInstaller,
+        runtimeDirectory: File,
+        externalConfigStore: ExternalMemberConfigStore,
+        target: ExternalCleanupTarget,
+    ): Boolean {
+        val installedRootfs = installer.installedRuntime()?.rootfs
+        val metadata = File(runtimeDirectory, "metadata.json")
+        return ExternalMemberCleanup.clean(
+            fileSystem = installedRootfs?.let { RootfsMusedGuestFileSystem(it) },
+            target = target,
+            removeExternalConfig = externalConfigStore::remove,
+            releaseTokenClaims = InstinctTokenRegistry.shared::release,
+            rootfsState =
+                if (installedRootfs != null) {
+                    HomeWipeRootfsState.READY
+                } else {
+                    homeWipeRootfsState(
+                        metadataExists =
+                            Files.exists(metadata.toPath(), LinkOption.NOFOLLOW_LINKS),
+                        metadataReadable = installer.installedMetadata() != null,
+                        rootfsExists =
+                            File(runtimeDirectory, "environment/rootfs").isDirectory,
+                    )
+                },
+        )
     }
 
     private fun observeCodexConnection(installer: LocalRuntimeInstaller) {
