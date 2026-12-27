@@ -106,7 +106,7 @@ class RoomRolesTest {
     fun `packet prompt gives leader coordinator instructions but never to external`() {
         val leaderPrompt = RoomRoles.promptFor(member("منفذ", leader = true))
         assertTrue(leaderPrompt != null && leaderPrompt.startsWith("Coordinator:"))
-        assertTrue(leaderPrompt.contains("Implementer:"))
+        assertTrue(leaderPrompt?.contains("Implementer:") == true)
 
         assertNull(RoomRoles.promptFor(member("Coordinator", leader = true, toolId = "external:muse")))
     }
