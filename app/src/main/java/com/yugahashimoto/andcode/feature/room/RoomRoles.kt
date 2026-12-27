@@ -49,8 +49,15 @@ object RoomRoles {
                 arabicLabel = "منسق",
                 localizedLabels =
                     listOf(
-                    "সমন্বয়কারী", "Coordinador", "هماهنگ‌کننده", "Coordinateur", "コーディネーター", "Coordenador",
-                    "Координатор", "Koordinatör", "协调员",
+                        "সমন্বয়কারী",
+                        "Coordinador",
+                        "هماهنگ‌کننده",
+                        "Coordinateur",
+                        "コーディネーター",
+                        "Coordenador",
+                        "Координатор",
+                        "Koordinatör",
+                        "协调员",
                     ),
                 prompt =
                     "You coordinate this room: break the task down, hand each part to the right " +
@@ -67,8 +74,15 @@ object RoomRoles {
                 arabicLabel = "مخطط",
                 localizedLabels =
                     listOf(
-                    "পরিকল্পনাকারী", "Planificador", "برنامه‌ریز", "Planificateur", "プランナー", "Planejador",
-                    "Планировщик", "Planlayıcı", "规划员",
+                        "পরিকল্পনাকারী",
+                        "Planificador",
+                        "برنامه‌ریز",
+                        "Planificateur",
+                        "プランナー",
+                        "Planejador",
+                        "Планировщик",
+                        "Planlayıcı",
+                        "规划员",
                     ),
                 prompt =
                     "You plan and coordinate this room: turn the task into ordered steps, hand each " +
@@ -84,8 +98,15 @@ object RoomRoles {
                 arabicLabel = "مهندس معماري",
                 localizedLabels =
                     listOf(
-                    "স্থপতি", "Arquitecto", "معمار", "Architecte", "アーキテクト", "Arquiteto", "Архитектор", "Mimar",
-                    "架构师",
+                        "স্থপতি",
+                        "Arquitecto",
+                        "معمار",
+                        "Architecte",
+                        "アーキテクト",
+                        "Arquiteto",
+                        "Архитектор",
+                        "Mimar",
+                        "架构师",
                     ),
                 prompt =
                     "You own the architecture: decide structure, boundaries, and trade-offs before " +
@@ -98,8 +119,14 @@ object RoomRoles {
                 arabicLabel = "منفذ",
                 localizedLabels =
                     listOf(
-                    "বাস্তবায়নকারী", "Implementador", "مجری", "Implémenteur", "実装者", "Исполнитель", "Uygulayıcı",
-                    "实现者",
+                        "বাস্তবায়নকারী",
+                        "Implementador",
+                        "مجری",
+                        "Implémenteur",
+                        "実装者",
+                        "Исполнитель",
+                        "Uygulayıcı",
+                        "实现者",
                     ),
                 prompt =
                     "You implement the part handed to you: make the change, verify it as far as you " +
@@ -113,8 +140,14 @@ object RoomRoles {
                 arabicLabel = "مراجع كود",
                 localizedLabels =
                     listOf(
-                    "কোড পর্যালোচক", "Revisor de código", "بازبین کد", "Relecteur de code", "コードレビュアー",
-                    "Рецензент кода", "Kod incelemecisi", "代码审查员",
+                        "কোড পর্যালোচক",
+                        "Revisor de código",
+                        "بازبین کد",
+                        "Relecteur de code",
+                        "コードレビュアー",
+                        "Рецензент кода",
+                        "Kod incelemecisi",
+                        "代码审查员",
                     ),
                 prompt =
                     "You review code: read the actual diff, hunt for correctness, security, and " +
@@ -129,8 +162,15 @@ object RoomRoles {
                 arabicLabel = "مراجع واجهات",
                 localizedLabels =
                     listOf(
-                    "مراجع واجهة", "UI পর্যালোচক", "Revisor de UI", "بازبین رابط کاربری", "Relecteur d'interface",
-                    "UIレビュアー", "Рецензент интерфейса", "Arayüz incelemecisi", "UI 审查员",
+                        "مراجع واجهة",
+                        "UI পর্যালোচক",
+                        "Revisor de UI",
+                        "بازبین رابط کاربری",
+                        "Relecteur d'interface",
+                        "UIレビュアー",
+                        "Рецензент интерфейса",
+                        "Arayüz incelemecisi",
+                        "UI 审查员",
                     ),
                 prompt =
                     "You review the interface: layout, flow, wording, RTL and Arabic rendering, " +
@@ -145,7 +185,14 @@ object RoomRoles {
                 arabicLabel = "مراجع",
                 localizedLabels =
                     listOf(
-                    "পর্যালোচক", "Revisor", "بازبین", "Relecteur", "レビュアー", "Рецензент", "İncelemeci", "审查员",
+                        "পর্যালোচক",
+                        "Revisor",
+                        "بازبین",
+                        "Relecteur",
+                        "レビュアー",
+                        "Рецензент",
+                        "İncelemeci",
+                        "审查员",
                     ),
                 prompt =
                     "You review the work handed to you against its stated goal: check the claims " +
@@ -158,7 +205,13 @@ object RoomRoles {
                 arabicLabel = "مدقق",
                 localizedLabels =
                     listOf(
-                    "নিরীক্ষক", "حسابرس", "Auditeur", "監査者", "Аудитор", "Denetçi", "审计员",
+                        "নিরীক্ষক",
+                        "حسابرس",
+                        "Auditeur",
+                        "監査者",
+                        "Аудитор",
+                        "Denetçi",
+                        "审计员",
                     ),
                 prompt =
                     "You audit: verify records, numbers, and claims against their sources, flag " +
@@ -170,7 +223,15 @@ object RoomRoles {
                 arabicLabel = "اختبار",
                 localizedLabels =
                     listOf(
-                    "পরীক্ষা", "Pruebas", "آزمایش", "Tests", "テスト", "Testes", "Тестирование", "Test", "测试",
+                        "পরীক্ষা",
+                        "Pruebas",
+                        "آزمایش",
+                        "Tests",
+                        "テスト",
+                        "Testes",
+                        "Тестирование",
+                        "Test",
+                        "测试",
                     ),
                 prompt =
                     "You test: run the relevant checks, reproduce failures before reporting them, " +
@@ -183,7 +244,14 @@ object RoomRoles {
                 arabicLabel = "مصحح أخطاء",
                 localizedLabels =
                     listOf(
-                    "ডিবাগার", "Depurador", "اشکال‌زدا", "Débogueur", "デバッガー", "Отладчик", "Hata ayıklayıcı", "调试员",
+                        "ডিবাগার",
+                        "Depurador",
+                        "اشکال‌زدا",
+                        "Débogueur",
+                        "デバッガー",
+                        "Отладчик",
+                        "Hata ayıklayıcı",
+                        "调试员",
                     ),
                 prompt =
                     "You debug: reproduce the failure, isolate the root cause with evidence, and " +
@@ -197,8 +265,15 @@ object RoomRoles {
                 arabicLabel = "أمن",
                 localizedLabels =
                     listOf(
-                    "নিরাপত্তা", "Seguridad", "امنیت", "Sécurité", "セキュリティ", "Segurança", "Безопасность", "Güvenlik",
-                    "安全",
+                        "নিরাপত্তা",
+                        "Seguridad",
+                        "امنیت",
+                        "Sécurité",
+                        "セキュリティ",
+                        "Segurança",
+                        "Безопасность",
+                        "Güvenlik",
+                        "安全",
                     ),
                 prompt =
                     "You watch security: look for credential exposure, unsafe permissions, " +
@@ -211,9 +286,15 @@ object RoomRoles {
                 arabicLabel = "باحث إنترنت",
                 localizedLabels =
                     listOf(
-                    "ইন্টারনেট গবেষক", "Investigador de internet", "پژوهشگر اینترنت", "Chercheur internet",
-                    "インターネット調査", "Pesquisador de internet", "Интернет-исследователь", "İnternet araştırmacısı",
-                    "互联网研究员",
+                        "ইন্টারনেট গবেষক",
+                        "Investigador de internet",
+                        "پژوهشگر اینترنت",
+                        "Chercheur internet",
+                        "インターネット調査",
+                        "Pesquisador de internet",
+                        "Интернет-исследователь",
+                        "İnternet araştırmacısı",
+                        "互联网研究员",
                     ),
                 prompt =
                     "You research: find current, primary sources, separate verified facts from " +
@@ -226,7 +307,14 @@ object RoomRoles {
                 arabicLabel = "كاتب",
                 localizedLabels =
                     listOf(
-                    "লেখক", "Escritor", "نویسنده", "Rédacteur", "ライター", "Писатель", "Yazar", "作者",
+                        "লেখক",
+                        "Escritor",
+                        "نویسنده",
+                        "Rédacteur",
+                        "ライター",
+                        "Писатель",
+                        "Yazar",
+                        "作者",
                     ),
                 prompt =
                     "You write: produce clear text in the requested language and tone, keep it as " +
@@ -238,7 +326,14 @@ object RoomRoles {
                 arabicLabel = "مترجم",
                 localizedLabels =
                     listOf(
-                    "অনুবাদক", "Traductor", "Traducteur", "翻訳者", "Tradutor", "Переводчик", "Çevirmen", "翻译",
+                        "অনুবাদক",
+                        "Traductor",
+                        "Traducteur",
+                        "翻訳者",
+                        "Tradutor",
+                        "Переводчик",
+                        "Çevirmen",
+                        "翻译",
                     ),
                 prompt =
                     "You translate: keep meaning, terminology, and tone faithful to the source, " +
@@ -251,8 +346,15 @@ object RoomRoles {
                 arabicLabel = "مصمم واجهات",
                 localizedLabels =
                     listOf(
-                    "UI ডিজাইনার", "Diseñador de UI", "طراح رابط کاربری", "Designer UI", "UIデザイナー", "Designer de UI",
-                    "UI-дизайнер", "UI tasarımcısı", "UI 设计师",
+                        "UI ডিজাইনার",
+                        "Diseñador de UI",
+                        "طراح رابط کاربری",
+                        "Designer UI",
+                        "UIデザイナー",
+                        "Designer de UI",
+                        "UI-дизайнер",
+                        "UI tasarımcısı",
+                        "UI 设计师",
                     ),
                 prompt =
                     "You design the interface: layout, hierarchy, and interaction flow, with RTL " +
@@ -266,7 +368,6 @@ object RoomRoles {
                 arabicLabel = "تشغيل ونشر",
                 localizedLabels =
                     listOf(
-
                     ),
                 prompt =
                     "You handle build, release, and deployment: verify the artifact and its " +
@@ -280,8 +381,15 @@ object RoomRoles {
                 arabicLabel = "محلل بيانات",
                 localizedLabels =
                     listOf(
-                    "ডেটা বিশ্লেষক", "Analista de datos", "تحلیلگر داده", "Analyste de données", "データアナリスト",
-                    "Analista de dados", "Аналитик данных", "Veri analisti", "数据分析师",
+                        "ডেটা বিশ্লেষক",
+                        "Analista de datos",
+                        "تحلیلگر داده",
+                        "Analyste de données",
+                        "データアナリスト",
+                        "Analista de dados",
+                        "Аналитик данных",
+                        "Veri analisti",
+                        "数据分析师",
                     ),
                 prompt =
                     "You analyze data: state where the numbers came from, show the calculation, " +

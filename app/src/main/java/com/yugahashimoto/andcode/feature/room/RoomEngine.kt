@@ -456,11 +456,11 @@ class RoomEngine(
      * member's reply goes to the coordinator for inspection — its mentions
      * are not executed directly, and even [MentionParser.FINAL_MARKER]
      * does not end the cycle before the coordinator sees it. The
-     * coordinator's own mentions route as usual, and a coordinator reply
-     * with no mention (or [MentionParser.FINAL_MARKER]) ends the cycle:
-     * no delegate continuation and no resume for the coordinator. Without
-     * a coordinator, routing is the old behavior exactly. External
-     * members are unchanged either way.
+     * coordinator's own mentions all route, every directed answer returns
+     * for inspection, and a coordinator reply with no routable mention
+     * (or [MentionParser.FINAL_MARKER]) ends the cycle, dropping queued
+     * member-initiated work. Without a coordinator, routing is the old
+     * behavior exactly. External members are unchanged either way.
      */
     private fun handleReply(
         item: WorkItem,
@@ -483,7 +483,11 @@ class RoomEngine(
                 // this member, so a waiting directed member still runs
                 // before the coordinator can end the cycle.
                 item.resume?.let { resume ->
-                    if (item.coordinatorDirected) queue += resume else queue.addFirst(resume)
+                    if (item.coordinatorDirected) {
+                        queue += resume
+                    } else {
+                        queue.addFirst(resume)
+                    }
                 }
                 null
             }
