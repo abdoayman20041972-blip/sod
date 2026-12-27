@@ -125,7 +125,6 @@ internal fun MembersUsageSheet(
     }
 }
 
-
 /**
  * Stored role text for display: preset segments (stable ids, or legacy
  * localized labels) shown with this UI language's chip label, free-text

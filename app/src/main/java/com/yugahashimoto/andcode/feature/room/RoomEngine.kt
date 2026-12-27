@@ -497,18 +497,7 @@ class RoomEngine(
             // routing; queued turns from anyone else still run, and a
             // coordinator still inspects the repeated reply.
             isRepeatedRoutingReply(item, result.text, coordinator != null, state) -> {
-                append(
-                    RoomAuthorKind.SYSTEM,
-                    null,
-                    "@${item.member.mentionSlug} repeated the same reply; not routing it again.",
-                    item.depth,
-                )
-                if (state.limitReason == null) state.limitReason = RoomStopReason.DUPLICATE
-                when {
-                    coordinator != null && item.member.id != coordinator.id ->
-                        routeReplyToCoordinator(item, coordinator, result.text, queue, state)
-                    item.resume != null -> queue.addFirst(item.resume)
-                }
+                handleRepeatedReply(item, result.text, coordinator, queue, state)
                 null
             }
             coordinator != null && item.member.id != coordinator.id -> {
@@ -516,16 +505,7 @@ class RoomEngine(
                 null
             }
             coordinator != null -> {
-                // The coordinator directs: every mention routes, and every
-                // directed member's answer returns here for inspection —
-                // external members included. A reply with no routable
-                // mention ends the cycle: member-initiated work still
-                // queued is dropped so nothing runs after "done", while
-                // owner-queued turns stay. No delegate continuation.
-                val directed =
-                    !MentionParser.isFinalReply(result.text) &&
-                        routeMentions(item, result.text, queue, state, forceResume = true)
-                if (!directed) queue.removeAll { it.memberInitiated }
+                handleCoordinatorReply(item, result.text, queue, state)
                 null
             }
             MentionParser.isFinalReply(result.text) -> {
@@ -556,6 +536,51 @@ class RoomEngine(
                 null
             }
         }
+    }
+
+    /**
+     * A repeated routing reply: drop only that routing, note it visibly,
+     * and still return control — to the coordinator for inspection, or to
+     * whoever was waiting on this member.
+     */
+    private fun handleRepeatedReply(
+        item: WorkItem,
+        replyText: String,
+        coordinator: RoomMember?,
+        queue: ArrayDeque<WorkItem>,
+        state: RunState,
+    ) {
+        append(
+            RoomAuthorKind.SYSTEM,
+            null,
+            "@${item.member.mentionSlug} repeated the same reply; not routing it again.",
+            item.depth,
+        )
+        if (state.limitReason == null) state.limitReason = RoomStopReason.DUPLICATE
+        when {
+            coordinator != null && item.member.id != coordinator.id ->
+                routeReplyToCoordinator(item, coordinator, replyText, queue, state)
+            item.resume != null -> queue.addFirst(item.resume)
+        }
+    }
+
+    /**
+     * The coordinator directs: every mention routes, and every directed
+     * member's answer returns here for inspection — external members
+     * included. A reply with no routable mention ends the cycle:
+     * member-initiated work still queued is dropped so nothing runs after
+     * "done", while owner-queued turns stay. No delegate continuation.
+     */
+    private fun handleCoordinatorReply(
+        item: WorkItem,
+        replyText: String,
+        queue: ArrayDeque<WorkItem>,
+        state: RunState,
+    ) {
+        val directed =
+            !MentionParser.isFinalReply(replyText) &&
+                routeMentions(item, replyText, queue, state, forceResume = true)
+        if (!directed) queue.removeAll { it.memberInitiated }
     }
 
     /**
@@ -623,13 +648,6 @@ class RoomEngine(
                 !MentionParser.isFinalReply(replyText)
         return mentions.isNotEmpty() || delegateContinuation
     }
-
-    /** Reply normal form for the duplicate loop guard. */
-    private fun normalizeReply(text: String): String =
-        text.lowercase()
-            .replace(Regex("[\u064B-\u065F\u0670\u0640]"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
 
     /** Queues every routable mention in a reply; true when anything was queued. */
     private fun routeMentions(
@@ -826,3 +844,10 @@ class RoomEngine(
             .digest(text.trim().toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 }
+
+/** Reply normal form for the duplicate loop guard. */
+private fun normalizeReply(text: String): String =
+    text.lowercase()
+        .replace(Regex("[\u064B-\u065F\u0670\u0640]"), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()

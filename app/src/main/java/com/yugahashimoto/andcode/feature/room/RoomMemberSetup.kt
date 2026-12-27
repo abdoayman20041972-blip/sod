@@ -440,11 +440,6 @@ fun canConfirmMemberSetup(
 ): Boolean = accountName.isNotBlank() && (!roomNameRequired || roomName.isNotBlank())
 
 /**
- * The stored role text: the preset roles picked on the setup screen (in
- * preset order) plus the owner's free-text function, joined plainly. The
- * member may carry several roles at once; none is required.
- */
-/**
  * Stored role text: the selected presets' stable ids, comma-joined with
  * the owner's free-text function. Ids, never localized chip labels, so a
  * preset survives a UI-language change.
