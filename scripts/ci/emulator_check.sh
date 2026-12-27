@@ -5,12 +5,23 @@ set -uo pipefail
 
 OUT=build/emulator
 SHOTS="$OUT/screenshots"
-PACKAGE=com.yugahashimoto.andcode
+# applicationId from app/build.gradle.kts, not the Kotlin namespace: am instrument, monkey and
+# pidof all address the installed package, and the test APK is "$PACKAGE.test".
+PACKAGE=io.github.abdoayman20041972blip.sod
 APK=app/build/outputs/apk/github/debug/app-github-debug.apk
 mkdir -p "$SHOTS"
 
 shot() {
   adb exec-out screencap -p > "$SHOTS/$1.png" || echo "screenshot $1 failed"
+}
+
+# CI logs are not always readable after the fact, so surface the useful lines as annotations.
+annotate() {
+  local title="$1"
+  shift
+  local body
+  body=$(printf '%s\n' "$@" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0}')
+  echo "::error title=$title::$body"
 }
 
 adb wait-for-device
@@ -43,9 +54,12 @@ if grep -q '^OK (' "$OUT/instrumented-tests.txt"; then
 else
   echo "::error::Instrumented tests did not all pass; see instrumented-tests.txt in the artifact."
   grep -E '^(FAILURES!!!|Tests run:|INSTRUMENTATION_(RESULT|CODE|FAILED|STATUS: stack))' "$OUT/instrumented-tests.txt" | head -20
+  annotate "Instrumented test failures" \
+    "$(grep -B2 -A8 -E 'FAILURE|AssertionError|INSTRUMENTATION_FAILED' "$OUT/instrumented-tests.txt" | head -60)"
   # A crashed process leaves no stack in the instrumentation output; the crash buffer has it.
   echo "Crash log:"
   adb logcat -d -b crash | tail -80 || true
+  annotate "Crash log tail" "$(adb logcat -d -b crash 2>/dev/null | tail -40)"
   test_status=1
 fi
 
@@ -70,6 +84,8 @@ if adb shell pidof "$PACKAGE" >/dev/null; then
   echo "App is running after launch."
 else
   echo "::error::The app is not running 30 seconds after launch; see logcat.txt in the artifact."
+  annotate "App not running after launch" \
+    "$(grep -E 'FATAL EXCEPTION|AndroidRuntime' "$OUT/logcat.txt" | head -40)"
   test_status=1
 fi
 
