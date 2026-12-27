@@ -79,6 +79,12 @@ class RuntimeRoomAgentGatewayTest {
 
         override suspend fun upsertRoom(room: RoomEntity) = Unit
 
+        override suspend fun updateRoomLimits(
+            roomId: String,
+            maxHops: Int,
+            maxTurnsPerUserMessage: Int,
+        ) = 0
+
         override suspend fun upsertAccountProfile(profile: AccountProfileEntity) = Unit
 
         override fun observeAccountProfiles(): Flow<List<AccountProfileEntity>> = flowOf(emptyList())

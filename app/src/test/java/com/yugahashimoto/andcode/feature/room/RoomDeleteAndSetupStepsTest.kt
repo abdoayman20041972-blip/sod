@@ -393,6 +393,21 @@ class RoomDeleteAndSetupStepsTest {
             rooms += room
         }
 
+        override suspend fun updateRoomLimits(
+            roomId: String,
+            maxHops: Int,
+            maxTurnsPerUserMessage: Int,
+        ): Int {
+            val index = rooms.indexOfFirst { it.id == roomId }
+            if (index < 0) return 0
+            rooms[index] =
+                rooms[index].copy(
+                    maxHops = maxHops,
+                    maxTurnsPerUserMessage = maxTurnsPerUserMessage,
+                )
+            return 1
+        }
+
         override suspend fun deleteRoom(roomId: String) {
             rooms.removeAll { it.id == roomId }
         }
