@@ -15,10 +15,20 @@ package com.yugahashimoto.andcode.feature.room
  *   permissions, or speak for the user.
  */
 
-/** Hard, per-room adjustable limits. Defaults are the approved plan values. */
+/**
+ * Hard, per-room adjustable limits. There is no fixed handoff limit by
+ * default (owner order, 2026-12-27): [maxHops] and
+ * [maxTurnsPerUserMessage] default to 0, meaning unlimited, and a
+ * positive value is an explicit cap that still stops the run exactly as
+ * before. Loop safety without a fixed cap comes from the duplicate-reply
+ * stop, the stop button, per-turn timeouts, the circuit breaker, and the
+ * daily budget below.
+ */
 data class RoomPolicy(
-    val maxHops: Int = 3,
-    val maxTurnsPerUserMessage: Int = 6,
+    /** Member-to-member handoffs per user message; 0 means no limit. */
+    val maxHops: Int = 0,
+    /** Member turns per user message; 0 means no limit. */
+    val maxTurnsPerUserMessage: Int = 0,
     val turnTimeoutMillis: Long = 10 * 60 * 1000L,
     val approvalTimeoutMillis: Long = 5 * 60 * 1000L,
     val circuitBreakerFailures: Int = 3,
@@ -34,7 +44,7 @@ data class RoomPolicy(
 ) {
     init {
         require(maxHops >= 0) { "maxHops must not be negative" }
-        require(maxTurnsPerUserMessage > 0) { "maxTurnsPerUserMessage must be positive" }
+        require(maxTurnsPerUserMessage >= 0) { "maxTurnsPerUserMessage must not be negative" }
         require(turnTimeoutMillis > 0) { "turnTimeoutMillis must be positive" }
         require(manualTurnTimeoutMillis > 0) { "manualTurnTimeoutMillis must be positive" }
         require(circuitBreakerFailures > 0) { "circuitBreakerFailures must be positive" }

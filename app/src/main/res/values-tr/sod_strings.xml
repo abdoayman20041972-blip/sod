@@ -266,6 +266,8 @@
     <string name="sod_room_role_architect">Mimar</string>
     <string name="sod_room_role_implementer">Uygulayıcı</string>
     <string name="sod_room_role_reviewer">İncelemeci</string>
+    <string name="sod_room_role_code_reviewer">Kod incelemecisi</string>
+    <string name="sod_room_role_ui_reviewer">Arayüz incelemecisi</string>
     <string name="sod_room_role_auditor">Denetçi</string>
     <string name="sod_room_role_tester">Test</string>
     <string name="sod_room_role_debugger">Hata ayıklayıcı</string>
@@ -276,6 +278,11 @@
     <string name="sod_room_role_ui_designer">UI tasarımcısı</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">Veri analisti</string>
+    <string name="sod_room_coordinator_settings">Koordinatör ayarları</string>
+    <string name="sod_room_handoff_limit">Devir sınırı</string>
+    <string name="sod_room_turn_limit">Mesaj başına tur sınırı</string>
+    <string name="sod_room_limit_unlimited">Sınırsız</string>
+    <string name="sod_room_limit_hint">0 sınırsız demektir: yanıtlar sonraki üyeyi adlandırmayı bırakana veya siz odayı durdurana kadar çalışma sürer.</string>
     <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>

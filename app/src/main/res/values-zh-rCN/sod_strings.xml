@@ -266,6 +266,8 @@
     <string name="sod_room_role_architect">架构师</string>
     <string name="sod_room_role_implementer">实现者</string>
     <string name="sod_room_role_reviewer">审查员</string>
+    <string name="sod_room_role_code_reviewer">代码审查员</string>
+    <string name="sod_room_role_ui_reviewer">UI 审查员</string>
     <string name="sod_room_role_auditor">审计员</string>
     <string name="sod_room_role_tester">测试</string>
     <string name="sod_room_role_debugger">调试员</string>
@@ -276,6 +278,11 @@
     <string name="sod_room_role_ui_designer">UI 设计师</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">数据分析师</string>
+    <string name="sod_room_coordinator_settings">协调员设置</string>
+    <string name="sod_room_handoff_limit">交接上限</string>
+    <string name="sod_room_turn_limit">每条消息的轮次上限</string>
+    <string name="sod_room_limit_unlimited">无限制</string>
+    <string name="sod_room_limit_hint">0 表示无限制：工作会继续，直到某条回复不再指定下一位成员，或由你停止房间。</string>
     <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>

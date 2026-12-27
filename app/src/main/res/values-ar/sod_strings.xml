@@ -263,6 +263,8 @@
     <string name="sod_room_role_architect">مهندس معماري</string>
     <string name="sod_room_role_implementer">منفذ</string>
     <string name="sod_room_role_reviewer">مراجع</string>
+    <string name="sod_room_role_code_reviewer">مراجع كود</string>
+    <string name="sod_room_role_ui_reviewer">مراجع واجهة</string>
     <string name="sod_room_role_auditor">مدقق</string>
     <string name="sod_room_role_tester">اختبار</string>
     <string name="sod_room_role_debugger">مصحح أخطاء</string>
@@ -273,6 +275,11 @@
     <string name="sod_room_role_ui_designer">مصمم واجهات</string>
     <string name="sod_room_role_devops">تشغيل ونشر</string>
     <string name="sod_room_role_data">محلل بيانات</string>
+    <string name="sod_room_coordinator_settings">إعدادات المنسق</string>
+    <string name="sod_room_handoff_limit">حد التسليم</string>
+    <string name="sod_room_turn_limit">حد الأدوار لكل رسالة</string>
+    <string name="sod_room_limit_unlimited">بلا حد</string>
+    <string name="sod_room_limit_hint">0 يعني بلا حد: يستمر العمل حتى يأتي رد لا يسمّي عضوًا تاليًا، أو توقف الغرفة بنفسك.</string>
     <string name="sod_room_web_chatgpt">ChatGPT المجاني (ويب، تجريبي)</string>
     <string name="sod_member_state_ready">جاهز</string>
     <string name="sod_member_state_working">يعمل الآن</string>

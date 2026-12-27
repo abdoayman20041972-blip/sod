@@ -18,8 +18,10 @@ data class RoomEntity(
     val workspacePath: String,
     val state: String,
     val summary: String = "",
-    val maxHops: Int = 3,
-    val maxTurnsPerUserMessage: Int = 6,
+    /** Coordinator handoff limit; 0 means unlimited (owner order 2026-12-27). */
+    val maxHops: Int = 0,
+    /** Coordinator turn limit per owner message; 0 means unlimited. */
+    val maxTurnsPerUserMessage: Int = 0,
     val turnTimeoutMillis: Long = 10 * 60 * 1000L,
     val approvalTimeoutMillis: Long = 5 * 60 * 1000L,
     val dailyMemberTurnBudget: Int = 0,

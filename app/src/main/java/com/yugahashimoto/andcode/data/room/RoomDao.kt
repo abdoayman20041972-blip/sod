@@ -18,6 +18,21 @@ interface RoomsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRoom(room: RoomEntity)
 
+    /**
+     * Coordinator limits for one room (0 = unlimited). An UPDATE, not an
+     * upsert: a room deleted while its settings were open stays deleted
+     * instead of being resurrected by the save.
+     */
+    @Query(
+        "UPDATE rooms SET maxHops = :maxHops, " +
+            "maxTurnsPerUserMessage = :maxTurnsPerUserMessage WHERE id = :roomId",
+    )
+    suspend fun updateRoomLimits(
+        roomId: String,
+        maxHops: Int,
+        maxTurnsPerUserMessage: Int,
+    ): Int
+
     @Query("DELETE FROM rooms WHERE id = :roomId")
     suspend fun deleteRoom(roomId: String)
 }

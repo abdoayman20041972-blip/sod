@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -55,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -424,6 +427,8 @@ private val ROLE_PRESET_LABELS =
         R.string.sod_room_role_architect,
         R.string.sod_room_role_implementer,
         R.string.sod_room_role_reviewer,
+        R.string.sod_room_role_code_reviewer,
+        R.string.sod_room_role_ui_reviewer,
         R.string.sod_room_role_auditor,
         R.string.sod_room_role_tester,
         R.string.sod_room_role_debugger,
@@ -1365,6 +1370,7 @@ fun RoomScreen(
     var showAddMember by remember { mutableStateOf(false) }
     var showMembersSheet by remember { mutableStateOf(false) }
     var showAuditSheet by remember { mutableStateOf(false) }
+    var showLimitsDialog by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<MemberEntity?>(null) }
     var deletingMember by remember { mutableStateOf<MemberEntity?>(null) }
     var deleteError by remember { mutableStateOf<MemberSetupResult?>(null) }
@@ -1386,6 +1392,7 @@ fun RoomScreen(
                 onAddMember = { showAddMember = true },
                 onShowMembers = { showMembersSheet = true },
                 onShowAudit = { showAuditSheet = true },
+                onShowLimits = { showLimitsDialog = true },
             )
         },
     ) { padding ->
@@ -1508,6 +1515,17 @@ fun RoomScreen(
                 viewModel.exportAudit(room.id, room.title, format, filter, onExported)
             },
             onDismiss = { showAuditSheet = false },
+        )
+    }
+
+    if (showLimitsDialog) {
+        RoomLimitsDialog(
+            room = room,
+            onDismiss = { showLimitsDialog = false },
+            onSave = { maxHops, maxTurns ->
+                viewModel.setRoomLimits(room.id, maxHops, maxTurns)
+                showLimitsDialog = false
+            },
         )
     }
 
@@ -1635,6 +1653,7 @@ private fun RoomTopBar(
     onAddMember: () -> Unit,
     onShowMembers: () -> Unit,
     onShowAudit: () -> Unit,
+    onShowLimits: () -> Unit,
 ) {
     TopAppBar(
         title = { Text(title) },
@@ -1656,6 +1675,13 @@ private fun RoomTopBar(
                     contentDescription = stringResource(R.string.sod_room_audit),
                 )
             }
+            IconButton(onClick = onShowLimits) {
+                Icon(
+                    Icons.Default.Settings,
+                    contentDescription =
+                        stringResource(R.string.sod_room_coordinator_settings),
+                )
+            }
             IconButton(onClick = onAddMember) {
                 Icon(
                     Icons.Default.Add,
@@ -1663,5 +1689,86 @@ private fun RoomTopBar(
                 )
             }
         },
+    )
+}
+
+/**
+ * Coordinator settings for one room (owner order 2026-12-27): the handoff
+ * limit and the turn limit per owner message, each 0 = unlimited, saved
+ * only on the explicit Save tap. An emptied field saves as 0. Input is
+ * digits only, capped at nine digits so parsing can never overflow into
+ * a silent unlimited.
+ */
+@Composable
+private fun RoomLimitsDialog(
+    room: RoomEntity,
+    onDismiss: () -> Unit,
+    onSave: (maxHops: Int, maxTurns: Int) -> Unit,
+) {
+    var handoffText by remember(room.id) { mutableStateOf(room.maxHops.toString()) }
+    var turnText by remember(room.id) {
+        mutableStateOf(room.maxTurnsPerUserMessage.toString())
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.sod_room_coordinator_settings)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.sod_room_limit_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                RoomLimitField(
+                    value = handoffText,
+                    label = stringResource(R.string.sod_room_handoff_limit),
+                    onValueChange = { handoffText = it },
+                )
+                RoomLimitField(
+                    value = turnText,
+                    label = stringResource(R.string.sod_room_turn_limit),
+                    onValueChange = { turnText = it },
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        handoffText.toIntOrNull() ?: 0,
+                        turnText.toIntOrNull() ?: 0,
+                    )
+                },
+            ) {
+                Text(stringResource(R.string.sod_room_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.sod_room_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun RoomLimitField(
+    value: String,
+    label: String,
+    onValueChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { input ->
+            onValueChange(input.filter { it.isDigit() }.take(9))
+        },
+        label = { Text(label) },
+        supportingText = {
+            if (value.isEmpty() || value.toIntOrNull() == 0) {
+                Text(stringResource(R.string.sod_room_limit_unlimited))
+            }
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth(),
     )
 }
