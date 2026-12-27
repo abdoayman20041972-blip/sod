@@ -194,3 +194,11 @@ part of the contract and must be honored when the room wiring lands.
   pinned by version and SHA-256 (`pinnedRequirements()` +
   `installCommand()`, pip `--require-hashes`); the script refuses other
   versions and never emits raw exception text.
+
+## Emulator verification
+
+`RoomWebBridgeInstrumentedTest` (the WebView JS bridge scripts executed
+for real against a fake chat DOM) was compiled but not run while PR28
+merged, because the emulator job is on demand. This branch exists to run
+it on the emulator in CI (the `emulator` label) against main `6485e99`
+and record the result on the pull request.
