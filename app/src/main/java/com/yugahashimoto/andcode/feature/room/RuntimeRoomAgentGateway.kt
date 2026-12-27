@@ -163,8 +163,7 @@ class RuntimeRoomAgentGateway(
      * there is no member failure for the owner to finish, so the engine
      * records no "needs you" item for it.
      */
-    private fun unrecordedFailure(message: String): RoomTurnResult.Failure =
-        RoomTurnResult.Failure(message, recordInNeedsYou = false)
+    private fun unrecordedFailure(message: String): RoomTurnResult.Failure = RoomTurnResult.Failure(message, recordInNeedsYou = false)
 
     /**
      * Phase 13 ACP turn: the member's official tool driven over the Agent

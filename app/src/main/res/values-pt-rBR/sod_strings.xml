@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Ainda não configurado</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">Não foi possível abrir seus logins salvos, então eles foram separados com segurança em vez de serem excluídos. Os membros podem parecer desconectados — faça login novamente para cada membro que você usa. A cópia separada fica guardada neste dispositivo.</string>
     <string name="sod_vault_banner_unavailable">Não foi possível abrir seus logins salvos. Os membros não podem usá-los e novos logins não podem ser salvos agora. Nada foi excluído.</string>
     <string name="sod_vault_banner_quarantined_unavailable">Não foi possível abrir seus logins salvos, então eles foram separados com segurança em vez de serem excluídos, e novos logins não podem ser salvos agora. Os membros podem parecer desconectados. A cópia separada fica guardada neste dispositivo.</string>
+    <string name="sod_vault_banner_cleanup_failed">Não foi possível limpar um login salvo de um membro removido, então ele pode ainda estar neste dispositivo. A tentativa será repetida automaticamente; nada mais foi alterado.</string>
 </resources>

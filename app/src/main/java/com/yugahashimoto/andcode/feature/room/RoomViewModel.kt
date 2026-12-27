@@ -55,6 +55,42 @@ class RoomViewModel(
     val catalog: StateFlow<CatalogState> = mutableCatalog.asStateFlow()
     private var catalogJob: Job? = null
 
+    /**
+     * What the owner must be told about the vault itself — a quarantined
+     * copy of the saved sign-ins, an unavailable vault, both, or
+     * [VaultOwnerSignal.NONE]. Read from the opened vault; the facts are
+     * fixed at open, so this is a plain read the screen banners, never a
+     * silent log line.
+     */
+    private val mutableVaultOwnerSignal =
+        MutableStateFlow(
+            vaultOwnerSignalFor(
+                quarantined = coordinator.vault.recoveredQuarantine,
+                degraded = coordinator.vault.degraded,
+                cleanupFailed = coordinator.vault.pruneFailedPending,
+            ),
+        )
+
+    /**
+     * Live owner signal: the startup prune finishes after the rooms
+     * surface first opens, so a prune failure must reach the banner
+     * when it lands, not only on the next process start.
+     */
+    val vaultOwnerSignalFlow: StateFlow<VaultOwnerSignal> = mutableVaultOwnerSignal.asStateFlow()
+
+    val vaultOwnerSignal: VaultOwnerSignal
+        get() = mutableVaultOwnerSignal.value
+
+    /** Re-reads the vault facts behind [vaultOwnerSignalFlow]. */
+    fun refreshVaultSignal() {
+        mutableVaultOwnerSignal.value =
+            vaultOwnerSignalFor(
+                quarantined = coordinator.vault.recoveredQuarantine,
+                degraded = coordinator.vault.degraded,
+                cleanupFailed = coordinator.vault.pruneFailedPending,
+            )
+    }
+
     init {
         // Startup orphan prune: a secret whose member row is already
         // gone (deleted before vault cleanup existed, or a deletion
@@ -67,31 +103,36 @@ class RoomViewModel(
         viewModelScope.launch {
             try {
                 val knownMemberIds = repository.observeAllMembers().first().map { it.id }.toSet()
-                withContext(Dispatchers.IO) {
-                    coordinator.vault.pruneOrphansChecked(knownMemberIds)
+                val prune =
+                    withContext(Dispatchers.IO) {
+                        coordinator.vault.pruneOrphansChecked(knownMemberIds)
+                    }
+                if (prune.succeeded) {
+                    refreshVaultSignal()
+                } else {
+                    // Surface it now, not only via the persisted flag:
+                    // when the prune failed because commits themselves
+                    // fail, the flag write fails too.
+                    mutableVaultOwnerSignal.value =
+                        vaultOwnerSignalFor(
+                            quarantined = coordinator.vault.recoveredQuarantine,
+                            degraded = coordinator.vault.degraded,
+                            cleanupFailed = true,
+                        )
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 // Startup cleanup must never crash the rooms surface;
-                // the orphans remain for the next startup's prune.
+                // the orphans remain for the next startup's prune. The
+                // failure is not silent: refreshVaultSignal reads the
+                // persisted prune-failure flag (and a prune that threw
+                // before recording still leaves the orphans for the
+                // next startup, whose checked prune records it).
+                refreshVaultSignal()
             }
         }
     }
-
-    /**
-     * What the owner must be told about the vault itself — a quarantined
-     * copy of the saved sign-ins, an unavailable vault, both, or
-     * [VaultOwnerSignal.NONE]. Read from the opened vault; the facts are
-     * fixed at open, so this is a plain read the screen banners, never a
-     * silent log line.
-     */
-    val vaultOwnerSignal: VaultOwnerSignal
-        get() =
-            vaultOwnerSignalFor(
-                quarantined = coordinator.vault.recoveredQuarantine,
-                degraded = coordinator.vault.degraded,
-            )
 
     /** The one owner-facing health state per member id, for the room's member chips. */
     fun memberHealthStates(

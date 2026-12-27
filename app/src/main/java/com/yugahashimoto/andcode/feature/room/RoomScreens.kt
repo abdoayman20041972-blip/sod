@@ -1359,7 +1359,7 @@ fun RoomScreen(
         remember(members, running, messages.size, taskCards) { viewModel.needsYouItems(room.id, members) }
     val memberHealth =
         remember(members, running, messages.size, taskCards) { viewModel.memberHealthStates(room.id, members) }
-    val vaultSignal = remember { viewModel.vaultOwnerSignal }
+    val vaultSignal by viewModel.vaultOwnerSignalFlow.collectAsState()
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
     var showAddMember by remember { mutableStateOf(false) }

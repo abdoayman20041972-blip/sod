@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Henüz kurulmadı</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">Kayıtlı girişleriniz açılamadığı için silinmek yerine güvenli bir şekilde kenara ayrıldı. Üyeler oturumu kapanmış gibi görünebilir — kullandığınız her üye için tekrar giriş yapın. Kenara ayrılan kopya bu cihazda saklanıyor.</string>
     <string name="sod_vault_banner_unavailable">Kayıtlı girişleriniz açılamadı. Üyeler bunları kullanamıyor ve şu anda yeni girişler kaydedilemiyor. Hiçbir şey silinmedi.</string>
     <string name="sod_vault_banner_quarantined_unavailable">Kayıtlı girişleriniz açılamadığı için silinmek yerine güvenli bir şekilde kenara ayrıldı ve şu anda yeni girişler kaydedilemiyor. Üyeler oturumu kapanmış gibi görünebilir. Kenara ayrılan kopya bu cihazda saklanıyor.</string>
+    <string name="sod_vault_banner_cleanup_failed">Kaldırılan bir üyenin kayıtlı girişi temizlenemedi, bu yüzden hâlâ bu cihazda olabilir. Otomatik olarak yeniden denenecek; başka hiçbir şey değiştirilmedi.</string>
 </resources>

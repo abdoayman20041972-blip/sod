@@ -18,7 +18,8 @@ whatever link method runs behind it.
   challenge, a 401/403, or a 429. No account rotation, ever.
 - **Uniform state + "needs you" inbox** (`RoomNeedsYou.kt`,
   `RoomCoordinator.memberHealth/needsYouItems`): ready / working /
-  getting ready / needs you / signed out / paused / not responding, in
+  getting ready / not set up yet / needs you / signed out / paused /
+  not responding, in
   owner language with no link-method vocabulary. READY requires a
   recent real round-trip test message, never a sign-in or ping alone.
   The inbox has a live producer: gateway failures carry a classified
@@ -49,17 +50,33 @@ whatever link method runs behind it.
   refused capture (degraded/corrupt vault) refuses the setup before
   any row changes (`CREDENTIAL_SAVE_FAILED`), never a silent success
   over a dropped key; a freshly captured or rotated key is unverified
-  until a real reply stamps it. Known limit: the legacy profile key
-  itself is not wiped on member/room deletion or account change (the
-  vault entry is, and its removal failing answers FAILED with the row
-  kept); it stays readable as the fallback of a future member reusing
-  that profile with no vault key of its own.
+  until a real reply stamps it. Enrollment is not GLM-only: at
+  create/add/edit every member with a vault identity (web, bridge,
+  external, official) enrolls a profile reference under its own
+  identity — the session itself stays in the WebView profile, guest
+  home, or tool home — so health moves not-set-up-yet -> getting
+  ready -> ready on the first verified reply instead of showing
+  "getting ready" forever for a member nobody enrolled. A member with
+  no entry (pre-vault, manual, enrollment refused) shows the neutral
+  not-set-up-yet state, never preparing forever. The legacy profile
+  GLM key and the WebView profile are wiped when the last member
+  using the profile is deleted or changes account, so a future member
+  reusing the profile inherits neither. An orphan prune that fails
+  (startup or after a deletion) is never swallowed: it persists an
+  owner signal and banners in the room until a successful prune
+  clears it.
 - **Web members**: free ChatGPT added beside free Claude/GLM/Qwen/
   DeepSeek/Kimi; the in-page bridge is DOM-only (PR28 review removed the
-  fetch/stream hook): it types the packet, confirms the send from page
-  evidence, and reads only the new assistant block after a baseline —
-  never the network, cookies, or storage, and a missing baseline fails
-  loudly instead of importing an older reply.
+  fetch/stream hook): it types the packet with a unique per-turn marker
+  appended (visible in the service conversation), confirms the send
+  only from evidence tied to that marker or a new block/generation —
+  a cleared composer alone never confirms — and reads only the
+  assistant block anchored after the marker's user block (or beyond the
+  baseline on the original page). Navigating to an older, longer
+  conversation mid-wait imports nothing: the marker is absent there,
+  so the turn fails loudly after the grace period. Never the network,
+  cookies, or storage, and a missing baseline fails loudly instead of
+  importing an older reply.
 - **Reverse bridges** (`feature/room/bridge/`, clients built and unit-tested; room wiring is the next step): DeepSeek (HTTP + PoW)
   and Qwen chat-account clients with classified failures, built for a
   token captured from the owner's own in-app sign-in and kept in the
@@ -149,7 +166,12 @@ part of the contract and must be honored when the room wiring lands.
   (profile-keyed plus legacy member-keyed), removes the saved external
   setup including Telegram API credentials
   (`ExternalMemberConfigStore.remove`, committed), and releases the
-  `InstinctTokenRegistry` claims under both member and profile identity.
+  `InstinctTokenRegistry` claims under the member identity, plus the
+  profile identity only when the profile-user count says no sibling
+  remains (profile-keyed claims belong to the shared setup). Member
+  lifecycle writes (create/add/update/delete member, delete room) are
+  serialized under one lock, so the profile-user count and the wipe
+  it gates cannot race a member being created on the same profile.
   A profile another member still uses keeps its homes and setup. If any
   part fails — home wipe, setup removal, or vault removal — the result
   is an explicit failure (`MemberSetupResult.FAILED` /

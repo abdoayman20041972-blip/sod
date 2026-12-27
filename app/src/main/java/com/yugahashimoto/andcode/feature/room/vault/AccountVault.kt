@@ -80,6 +80,14 @@ enum class MemberHealthState {
     READY,
     WORKING,
     PREPARING,
+
+    /**
+     * Neutral state for a member with no vault entry at all (pre-vault,
+     * manual, or a link method that has not enrolled): nothing is being
+     * prepared and nothing has failed, so it must not read as
+     * [PREPARING] forever.
+     */
+    NOT_ENROLLED,
     NEEDS_YOU,
     SIGNED_OUT,
     PAUSED,
@@ -299,17 +307,32 @@ enum class VaultOwnerSignal {
     QUARANTINED,
     UNAVAILABLE,
     QUARANTINED_UNAVAILABLE,
+
+    /**
+     * An orphan prune (startup, or the backstop after a deletion) could
+     * not remove a saved sign-in whose member is gone. The sign-in is
+     * still on the device; the owner is told instead of the failure
+     * being swallowed, and the next successful prune clears it.
+     */
+    CLEANUP_FAILED,
 }
 
-/** The owner signal for a vault opened with these two facts. */
+/**
+ * The owner signal for a vault opened with these facts. A quarantine or
+ * an unavailable vault dominates: both already tell the owner the saved
+ * sign-ins need attention, and a prune failure on top adds no separate
+ * action. [cleanupFailed] alone is its own signal.
+ */
 fun vaultOwnerSignalFor(
     quarantined: Boolean,
     degraded: Boolean,
+    cleanupFailed: Boolean = false,
 ): VaultOwnerSignal =
     when {
         quarantined && degraded -> VaultOwnerSignal.QUARANTINED_UNAVAILABLE
         quarantined -> VaultOwnerSignal.QUARANTINED
         degraded -> VaultOwnerSignal.UNAVAILABLE
+        cleanupFailed -> VaultOwnerSignal.CLEANUP_FAILED
         else -> VaultOwnerSignal.NONE
     }
 
@@ -359,8 +382,9 @@ data class NeedsYouDerivedTexts(
  *   per-member items are suppressed and the single vault banner
  *   ([VaultOwnerSignal]) carries that signal instead of a flood.
  *
- * [MemberHealthState.PREPARING] never derives an item: it covers
- * pre-vault and manual members and a verification merely gone stale,
+ * [MemberHealthState.PREPARING] and [MemberHealthState.NOT_ENROLLED]
+ * never derive an item: they cover pre-vault and manual members and a
+ * verification merely gone stale,
  * none of which is a failure the owner must act on. Disabled members
  * derive nothing and their stored items stay hidden. Derived items
  * are not persisted: they exist exactly while the condition does, so
@@ -467,11 +491,15 @@ object ReadinessGate {
      * [MemberHealthState.READY] requires metadata AND a stored secret AND
      * a recent real round-trip ([isReady]); nothing weaker may claim it.
      * A null [meta] — a member from before the vault, or one whose link
-     * method has not enrolled yet — is therefore [MemberHealthState.PREPARING],
-     * never ready: without an entry there is no captured credential and
-     * no verification behind the word, and showing "ready" for a member
-     * nobody ever signed in is exactly the false state this vocabulary
-     * exists to prevent. A credential past its stated expiry is
+     * method has not enrolled yet — is the neutral
+     * [MemberHealthState.NOT_ENROLLED], never ready and never
+     * [MemberHealthState.PREPARING] forever: without an entry there is no
+     * captured credential and no verification behind the word, and
+     * showing "ready" for a member nobody ever signed in is exactly the
+     * false state this vocabulary exists to prevent, while "preparing"
+     * would promise progress nothing is making. [MemberHealthState.PREPARING]
+     * is only for an enrolled entry still awaiting its first (or a fresh)
+     * verification. A credential past its stated expiry is
      * [MemberHealthState.SIGNED_OUT].
      */
     fun idleState(
@@ -482,7 +510,7 @@ object ReadinessGate {
     ): MemberHealthState =
         when {
             !enabled -> MemberHealthState.PAUSED
-            meta == null -> MemberHealthState.PREPARING
+            meta == null -> MemberHealthState.NOT_ENROLLED
             meta.expiresAtMillis != null && meta.expiresAtMillis <= nowMillis ->
                 MemberHealthState.SIGNED_OUT
             isReady(meta, nowMillis, hasSecret) -> MemberHealthState.READY

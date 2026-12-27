@@ -201,41 +201,56 @@ fun isExperimentalTool(toolId: String): Boolean = memberKindOf(toolId) != Member
  * navigation to the new conversation (SPA route change or full reload)
  * destroys page state, which used to lose the assistant-block baseline
  * and fail the poll — or worse, slice a different conversation's blocks
- * by a stale count. The baseline counts, the pre-send URL, and a short
- * snippet of the packet are held here and passed into each poll script.
+ * by a stale count. The baseline counts, the pre-send URL, and this
+ * turn's unique marker are held here and passed into each poll script.
+ *
+ * Every turn carries a unique marker, `[sod-turn:<uuid>]`, appended to
+ * the end of the packet actually typed into the page. The marker is
+ * therefore visible in the service conversation as the last line of our
+ * user message — that visibility is the price of proof: matching on it
+ * (instead of a static first-line snippet shared by every turn) is what
+ * lets a later poll tell this turn's rendered message apart from an
+ * earlier turn's identical opening, or from an older, longer
+ * conversation the owner navigated to while waiting. The marker is
+ * checked absent from the page before typing; if it is already there,
+ * the send is refused outright rather than risking a false confirmation.
  *
  * Navigation invalidates the counts: a new conversation's block counts
  * say nothing about the old page. After the URL changes, the only proof
  * accepted is our own sent message newly rendered as a user block on
- * the new page (a snippet match beyond the pre-send matched count, with
- * the user-block count also beyond its baseline), and the only reply
- * candidate the poll script may offer is the assistant block anchored
- * after that user block. A bare URL change is not evidence of sending, and an
- * unverifiable new page fails loudly after a grace period instead of
- * importing whatever reply happens to be there.
+ * the new page (a marker match, which cannot pre-date this turn), and
+ * the only reply candidate the poll script may offer is the assistant
+ * block anchored after that user block. A bare URL change is not
+ * evidence of sending, and neither is a cleared composer on its own —
+ * the owner, or the page itself, can clear a composer without this
+ * packet ever being submitted. An unverifiable new page fails loudly
+ * after a grace period instead of importing whatever reply is there.
  */
 
 /** One poll script run's raw DOM observation; the tracker decides. */
 data class WebPollObservation(
     /** Current page URL; compared against the pre-send URL. */
     val href: String,
-    /** A composer exists and is empty (the typed packet left it). */
+    /**
+     * A composer exists and is empty. Kept in the observation for
+     * diagnostics only: a cleared composer alone never confirms a send
+     * (the owner or the page can clear it without submitting).
+     */
     val composerCleared: Boolean,
     val userCount: Int,
     val assistantCount: Int,
     /**
-     * User blocks on this page rendering the packet snippet. Compared
-     * against the pre-send count: the snippet is static across turns, so
-     * a match that already existed before this send (the previous turn's
-     * identical first line, still rendered while this turn renders
-     * slowly) proves nothing about this turn.
+     * User blocks on this page rendering this turn's unique marker.
+     * The marker was verified absent before the send, so any match is
+     * this turn's message; an older conversation the owner navigated
+     * to reports zero here however many blocks it has.
      */
     val matchedCount: Int,
     /**
-     * The candidate was anchored after a snippet-matched user block, as
+     * The candidate was anchored after a marker-matched user block, as
      * opposed to sliced beyond the assistant baseline. An anchored
-     * candidate is only importable once the match is fresh for this
-     * turn; otherwise it may be the previous turn's reply.
+     * candidate is only importable once the marker has matched;
+     * otherwise it may be another conversation's reply.
      */
     val candidateAnchored: Boolean,
     /** A stop/generating control is visible. */
@@ -261,6 +276,33 @@ sealed interface WebTurnDecision {
 }
 
 /**
+ * Pre-click baselines for one dispatched web turn, measured by the send
+ * script in the click tick and held in Kotlin from then on.
+ */
+data class WebTurnBaseline(
+    /** Assistant blocks on the page before the click. */
+    val assistantBaseline: Int,
+    /** User blocks on the page before the click. */
+    val userBaseline: Int,
+    /**
+     * User blocks already rendering this turn's unique marker before
+     * the click. Must be zero: the marker is generated per turn and the
+     * send script refuses to type if it is already on the page, so a
+     * non-zero count here means the page is not reporting this turn.
+     */
+    val matchedCountBefore: Int,
+    /** Page URL before the click; any change means navigation. */
+    val hrefBefore: String,
+    /**
+     * This turn's unique marker (`[sod-turn:<uuid>]`), appended to the
+     * typed packet and visible as the last line of our user message in
+     * the service conversation. Polls match on it to recognize our
+     * rendered message — never on a static packet snippet.
+     */
+    val turnMarker: String,
+)
+
+/**
  * Confirmation state for one dispatched web turn. Pure Kotlin with an
  * explicit clock so the deadline and navigation rules are unit-testable
  * without a WebView or a JS engine.
@@ -270,26 +312,20 @@ class WebTurnTracker(
     val memberId: String,
     /** Preset the member sent through; a poll for another preset is refused. */
     val presetId: String,
-    /** Assistant blocks on the page before the click. */
-    val assistantBaseline: Int,
-    /** User blocks on the page before the click. */
-    val userBaseline: Int,
-    /**
-     * User blocks already rendering the packet snippet before the click.
-     * A later match only counts for this turn once this many matched
-     * blocks have been exceeded by a newly rendered one.
-     */
-    val matchedCountBefore: Int,
-    /** Page URL before the click; any change means navigation. */
-    val hrefBefore: String,
-    /** Normalized packet snippet used to recognize our user block. */
-    val packetSnippet: String,
+    /** Pre-click baselines and this turn's unique marker. */
+    val baseline: WebTurnBaseline,
     dispatchedAtMillis: Long,
     /** Immediate same-tick evidence on the original page, if any. */
     initiallyConfirmed: Boolean,
     /** The URL had already changed in the click tick. */
     initiallyNavigated: Boolean,
 ) {
+    val assistantBaseline: Int get() = baseline.assistantBaseline
+    val userBaseline: Int get() = baseline.userBaseline
+    val matchedCountBefore: Int get() = baseline.matchedCountBefore
+    val hrefBefore: String get() = baseline.hrefBefore
+    val turnMarker: String get() = baseline.turnMarker
+
     private val confirmDeadlineMillis = dispatchedAtMillis + CONFIRM_TIMEOUT_MILLIS
     private var navigationFirstSeenMillis: Long? =
         dispatchedAtMillis.takeIf { initiallyNavigated }
@@ -298,16 +334,30 @@ class WebTurnTracker(
     var confirmed: Boolean = initiallyConfirmed && !initiallyNavigated
         private set
 
+    init {
+        require(baseline.assistantBaseline >= 0 && baseline.userBaseline >= 0) {
+            "web turn baselines must not be negative"
+        }
+        require(baseline.matchedCountBefore == 0) {
+            "the unique turn marker was already present before sending; refusing to track this turn"
+        }
+        require(baseline.turnMarker.startsWith("[sod-turn:") && baseline.turnMarker.endsWith("]")) {
+            "turn marker must be a [sod-turn:<id>] marker"
+        }
+    }
+
     /**
      * Feeds one poll observation. Confirmation evidence on the original
-     * page: composer cleared, a new user/assistant block beyond the
-     * baselines, or generation started (the send script refused to click
-     * while a previous reply was generating, so generation now is new).
-     * After navigation only a fresh snippet match confirms — counts and
-     * composer state on a different page prove nothing, and neither does
-     * a matched block that already existed before this send: with the
-     * same snippet as the previous turn it would anchor (and falsely
-     * confirm) the previous reply while this turn renders slowly.
+     * page: a new user/assistant block beyond the baselines, or
+     * generation started (the send script refused to click while a
+     * previous reply was generating, so generation now is new). A
+     * cleared composer is deliberately NOT evidence on its own: the
+     * owner or the page can clear it without this packet being
+     * submitted, so it never confirms a turn by itself. After
+     * navigation only a match on this turn's unique marker confirms —
+     * counts and composer state on a different page prove nothing, and
+     * an older, longer conversation the owner opened while waiting
+     * reports a zero marker count however settled its reply looks.
      */
     @Suppress("ReturnCount", "CyclomaticComplexMethod") // Each state decides explicitly; no fallthrough import.
     fun observe(
@@ -318,16 +368,14 @@ class WebTurnTracker(
         if (navigated && navigationFirstSeenMillis == null) {
             navigationFirstSeenMillis = nowMillis
         }
-        // Fresh for THIS turn only: a newly rendered matched block beyond
-        // both pre-send counts. A pre-existing matched block (same static
-        // snippet as an earlier turn) never confirms and never anchors.
-        val freshMatched =
-            observation.matchedCount > matchedCountBefore &&
-                observation.userCount > userBaseline
+        // The marker is unique to this turn and was verified absent
+        // before the send, so a match is this turn's rendered message
+        // wherever it appears — no count comparison is needed, and the
+        // reset counts of a navigated-to conversation cannot veto it.
+        val freshMatched = observation.matchedCount > matchedCountBefore
         if (!confirmed) {
             val pageEvidence =
-                observation.composerCleared ||
-                    observation.userCount > userBaseline ||
+                observation.userCount > userBaseline ||
                     observation.assistantCount > assistantBaseline ||
                     observation.generating
             val evidence = freshMatched || (!navigated && pageEvidence)
@@ -366,8 +414,8 @@ class WebTurnTracker(
             )
         }
         // Defense in depth against a stale anchored candidate: even if a
-        // script offered the assistant block after a pre-existing matched
-        // block, it is the previous turn's reply until the match is fresh.
+        // script offered the assistant block after some other user block,
+        // it is not this turn's reply until the unique marker matched.
         // A baseline-sliced candidate needs no anchor and is unaffected.
         val candidate =
             if (observation.candidateAnchored && !freshMatched) {
@@ -389,20 +437,14 @@ class WebTurnTracker(
         /** How long a navigated page may take to render our user block. */
         const val NAVIGATION_GRACE_MILLIS: Long = 60_000L
 
-        private const val SNIPPET_MAX_CHARS = 80
-
         /**
-         * The text used to recognize our message as a rendered user
-         * block: the packet's first non-blank line, whitespace-collapsed
-         * and capped. The packet is already secret-redacted and was typed
-         * into the page; the snippet stays in Kotlin and in script-local
-         * variables only, never on `window`.
+         * The unique marker for one turn, appended to the end of the
+         * packet actually typed into the page, so it is visible in the
+         * service conversation as the last line of our user message.
+         * [turnId] must be unique per turn (the bridge passes a fresh
+         * UUID); polls match on the whole marker, never on packet text
+         * that repeats across turns.
          */
-        fun snippetOf(packet: String): String =
-            packet.lineSequence()
-                .map { line -> line.replace(Regex("\\s+"), " ").trim() }
-                .firstOrNull { it.isNotEmpty() }
-                .orEmpty()
-                .take(SNIPPET_MAX_CHARS)
+        fun turnMarker(turnId: String): String = "[sod-turn:$turnId]"
     }
 }

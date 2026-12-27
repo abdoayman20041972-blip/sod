@@ -7,6 +7,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /*
@@ -43,16 +44,21 @@ import java.util.concurrent.ConcurrentHashMap
  *      repeated polls under a deadline. Only a confirmed turn may yield
  *      a reply; an unconfirmed dispatch fails loudly at the deadline.
  *
- * All turn state — baselines, pre-send URL, packet snippet, confirmation
+ * All turn state — baselines, pre-send URL, turn marker, confirmation
  * — lives in Kotlin, keyed by member id (two members may share one
  * preset and must never share a tracker), and is passed into each poll
- * script. The snippet itself is static across turns, so the send script
- * also captures how many user blocks already matched it before the
- * click; only a matched block beyond that pre-send count (with the
- * user-block count also beyond its baseline) proves this turn's message
- * rendered. Without that, a second turn with the same first line could
- * anchor on the previous turn's user block while rendering slowly and
- * import the previous reply as its own. Nothing is kept on the page's `window`, where navigation would
+ * script. Each send generates a unique turn id (a UUID) and appends
+ * its marker, `[sod-turn:<id>]`, to the end of the packet actually
+ * typed into the page, so the marker is visible in the service
+ * conversation as the last line of our user message. Matching is on
+ * that unique marker, never on a static first-line snippet: a snippet
+ * repeats across turns, so a slow-rendering second turn could anchor
+ * on the previous turn's user block and import its reply, and an older,
+ * longer conversation opened while waiting could out-count the
+ * baseline and be imported the same way. The send script verifies the
+ * marker is absent from the page before typing and refuses to send if
+ * it is already there, so a later marker match can only be this turn.
+ * Nothing is kept on the page's `window`, where navigation would
  * destroy it (the old `window.__sodBaseline` design: a navigated page
  * lost the baseline and the poll failed, and a stale count could slice
  * another conversation's blocks). After navigation the counts are
@@ -107,10 +113,13 @@ object RoomWebBridge {
      * deliberately absent: navigation alone proves nothing about this
      * packet, and it invalidates the baseline counts, so a navigated
      * dispatch must still be confirmed by our rendered user message in
-     * the poll phase. Keep in sync with the send script's sendEvidence.
+     * the poll phase. A cleared composer is absent for the same reason:
+     * the owner or the page can clear it without this packet ever being
+     * submitted, so it never confirms a send on its own. Keep in sync
+     * with the send script's sendEvidence.
      */
     private val SEND_EVIDENCE =
-        setOf("composer-cleared", "user-message", "assistant-started", "generating")
+        setOf("user-message", "assistant-started", "generating")
 
     /** Generic composer fallbacks, tried after the preset's own selectors. */
     private val GENERIC_COMPOSER = listOf("textarea", "div[contenteditable='true']", "[role='textbox']")
@@ -124,13 +133,13 @@ object RoomWebBridge {
      * Kotlin-side on purpose: page state does not survive navigation.
      * Keying by member (not preset) keeps two members on the same
      * service — each with its own WebView/account — from sharing or
-     * clearing each other's baseline, snippet, and confirmation.
+     * clearing each other's baseline, turn marker, and confirmation.
      */
     private val trackers = ConcurrentHashMap<String, WebTurnTracker>()
     private val pendingSends = ConcurrentHashMap<String, PendingSend>()
 
     /** A send script built for [memberId], awaiting its dispatched answer. */
-    private data class PendingSend(val presetId: String, val snippet: String)
+    private data class PendingSend(val presetId: String, val turnMarker: String)
 
     /**
      * Probe script: is this page signed in with a usable composer, or is it
@@ -168,8 +177,13 @@ object RoomWebBridge {
      * The packet is embedded as a JSON string literal, so quotes,
      * newlines, and markup in room text cannot break out of the script,
      * and it is held only in a script-local variable, never on `window`.
-     * Its snippet is kept in Kotlin for recognizing our user block after
-     * a possible navigation.
+     * A fresh UUID turn id is generated here, in Kotlin; its marker
+     * (`[sod-turn:<id>]`) is appended to the end of the text actually
+     * typed, so it appears in the service conversation as the last line
+     * of our user message, and is kept in Kotlin for recognizing that
+     * user block after a possible navigation. If the marker is somehow
+     * already on the page before typing, the script refuses to send:
+     * a pre-existing match would make every later confirmation a lie.
      */
     fun sendScript(
         preset: WebPreset,
@@ -178,8 +192,8 @@ object RoomWebBridge {
     ): String {
         requireMemberId(memberId)
         trackers.remove(memberId)
-        val snippet = WebTurnTracker.snippetOf(packet)
-        pendingSends[memberId] = PendingSend(presetId = preset.id, snippet = snippet)
+        val turnMarker = WebTurnTracker.turnMarker(UUID.randomUUID().toString())
+        pendingSends[memberId] = PendingSend(presetId = preset.id, turnMarker = turnMarker)
         return script(
             preset,
             memberId,
@@ -196,10 +210,19 @@ object RoomWebBridge {
             }
             var baseline = assistantBlocks().length;
             var userBaseline = userBlocks().length;
-            var snippet = ${jsString(snippet)};
-            var matchedCountBefore = matchedUsers(snippet).length;
+            var marker = ${jsString(turnMarker)};
+            var matchedCountBefore = matchedUsers(marker).length;
+            if (matchedCountBefore > 0) {
+              return out('error', {reason: 'the unique turn marker was already present on ' +
+                'this page before sending; nothing was sent, so no reply can be ' +
+                'confirmed against it'});
+            }
             var hrefBefore = location.href;
-            if (!typeInto(c, packet)) {
+            // The marker rides at the end of the typed packet and is
+            // visible in the service conversation; that is what lets a
+            // later poll prove this turn's message rendered.
+            var typedPacket = packet + '\n\n' + marker;
+            if (!typeInto(c, typedPacket)) {
               return out('error', {reason: 'could not type the room message into the composer; check the composer before retrying'});
             }
             var btn = findSend(c);
@@ -211,7 +234,7 @@ object RoomWebBridge {
               var ev = new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true});
               c.dispatchEvent(ev);
             }
-            var evidence = sendEvidence(c, baseline, userBaseline, snippet, matchedCountBefore);
+            var evidence = sendEvidence(baseline, marker, matchedCountBefore);
             return out('dispatched', {via: via, evidence: evidence, baseline: baseline,
               userBaseline: userBaseline, matchedCountBefore: matchedCountBefore,
               hrefBefore: hrefBefore, href: location.href});
@@ -221,8 +244,8 @@ object RoomWebBridge {
 
     /**
      * Poll script (phase two): one raw DOM observation for the armed
-     * turn, with the Kotlin-held baselines, pre-send URL, and packet
-     * snippet passed in — nothing is read from `window`, so the script
+     * turn, with the Kotlin-held baselines, pre-send URL, and unique
+     * turn marker passed in — nothing is read from `window`, so the script
      * works unchanged after a reload or navigation. The candidate reply
      * is the newest assistant block beyond the baseline on the original
      * page, or, once our user message is found rendered, the assistant
@@ -257,20 +280,19 @@ object RoomWebBridge {
             """
             if (needsLogin()) return out('login');
             var baseline = ${tracker.assistantBaseline};
-            var userBaseline = ${tracker.userBaseline};
             var matchedCountBefore = ${tracker.matchedCountBefore};
             var hrefBefore = ${jsString(tracker.hrefBefore)};
-            var snippet = ${jsString(tracker.packetSnippet)};
+            var marker = ${jsString(tracker.turnMarker)};
             var users = userBlocks();
             var assistants = assistantBlocks();
-            var matchedList = matchedUsers(snippet);
+            var matchedList = matchedUsers(marker);
             var matchedCount = matchedList.length;
             var matched = matchedCount ? matchedList[matchedCount - 1] : null;
-            // Fresh for this turn only: the snippet is static, so a matched
-            // block that already existed before the send is the previous
-            // turn's message. Anchoring on it would import its reply.
-            var freshMatched = matchedCount > matchedCountBefore &&
-              users.length > userBaseline;
+            // Fresh for this turn only: the marker is unique to this
+            // turn and was verified absent before the send, so a match
+            // is our rendered message wherever it appears. An older
+            // conversation opened while waiting matches zero times.
+            var freshMatched = matchedCount > matchedCountBefore;
             var navigated = location.href !== hrefBefore;
             var candidate = '';
             var candidateAnchored = false;
@@ -296,7 +318,7 @@ object RoomWebBridge {
      * Android hands back a JSON encoding of the script's return value, so
      * a string result arrives double-encoded; both layers are decoded
      * strictly. A "dispatched" answer arms the tracker only with valid
-     * baselines and a pending snippet from [sendScript]; a "poll"
+     * baselines and a pending turn marker from [sendScript]; a "poll"
      * observation is decided by the tracker, so an unconfirmed dispatch
      * can only pend until its deadline and then fail — never import.
      */
@@ -370,9 +392,18 @@ object RoomWebBridge {
         val hrefBefore = obj.stringField("hrefBefore")
         val href = obj.stringField("href")
         val evidence = obj.stringField("evidence")
+        if (matchedCountBefore != null && matchedCountBefore > 0) {
+            // The unique marker was already on the page before this
+            // send, so no later match could prove this turn rendered.
+            // Fail explicitly instead of arming a tracker that would
+            // confirm against somebody else's block.
+            return WebBridgeOutcome.Failed(
+                "the unique turn marker was already present on the page before " +
+                    "sending; refusing to confirm or import a reply against it",
+            )
+        }
         if (baseline == null || baseline < 0 || userBaseline == null || userBaseline < 0 ||
             matchedCountBefore == null || matchedCountBefore < 0 ||
-            matchedCountBefore > userBaseline ||
             hrefBefore.isBlank() || href.isBlank() ||
             (evidence.isNotEmpty() && evidence !in SEND_EVIDENCE)
         ) {
@@ -384,11 +415,14 @@ object RoomWebBridge {
             WebTurnTracker(
                 memberId = memberId,
                 presetId = presetId,
-                assistantBaseline = baseline,
-                userBaseline = userBaseline,
-                matchedCountBefore = matchedCountBefore,
-                hrefBefore = hrefBefore,
-                packetSnippet = pending.snippet,
+                baseline =
+                    WebTurnBaseline(
+                        assistantBaseline = baseline,
+                        userBaseline = userBaseline,
+                        matchedCountBefore = matchedCountBefore,
+                        hrefBefore = hrefBefore,
+                        turnMarker = pending.turnMarker,
+                    ),
                 dispatchedAtMillis = System.currentTimeMillis(),
                 initiallyConfirmed = evidence.isNotEmpty(),
                 initiallyNavigated = href != hrefBefore,
@@ -550,23 +584,18 @@ object RoomWebBridge {
               function userBlocks() { return blocksFor($user); }
               function blockText(el) { return el ? (el.innerText || el.textContent || '') : ''; }
               function normalizeText(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
-              // Every user block rendering the packet snippet, in document
-              // order (exact match for a very short snippet, so a stray
-              // short string cannot anchor an import). The count matters,
-              // not just presence: the snippet is static across turns, so
-              // only a count beyond the pre-send matchedCountBefore proves
-              // THIS turn's message rendered — a pre-existing match is an
-              // earlier turn's block and anchors its reply, not ours.
-              function matchedUsers(snippet) {
+              // Every user block rendering this turn's unique marker, in
+              // document order. The marker was verified absent before
+              // the send, so a match can only be this turn's rendered
+              // message — an earlier turn, or an older conversation the
+              // owner opened while waiting, never contains it.
+              function matchedUsers(marker) {
                 var found = [];
-                if (!snippet) return found;
+                if (!marker) return found;
                 var users = userBlocks();
                 for (var i = 0; i < users.length; i++) {
                   var text = normalizeText(blockText(users[i]));
-                  var hit = snippet.length >= 12
-                    ? text.indexOf(snippet) >= 0
-                    : text === snippet;
-                  if (hit) found.push(users[i]);
+                  if (text.indexOf(marker) >= 0) found.push(users[i]);
                 }
                 return found;
               }
@@ -615,15 +644,14 @@ object RoomWebBridge {
               }
               // Evidence already visible in the click tick, if any. Empty
               // is not failure: the poll phase confirms asynchronously.
-              // A URL change is not evidence and is not reported here.
-              function sendEvidence(composer, baseline, userBaseline, snippet, matchedCountBefore) {
+              // A URL change is not evidence and is not reported here,
+              // and neither is a cleared composer: the owner or the page
+              // can clear it without this packet being submitted.
+              function sendEvidence(baseline, marker, matchedCountBefore) {
                 if (needsLogin()) return '';
-                var current = document.contains(composer) ? composer : findComposer();
-                if (current && composerText(current).trim() === '') return 'composer-cleared';
-                // Our message specifically: a new user block that newly
-                // matches the snippet, not any pre-existing matched block.
-                if (userBlocks().length > userBaseline &&
-                    matchedUsers(snippet).length > matchedCountBefore) return 'user-message';
+                // Our message specifically: a user block rendering this
+                // turn's unique marker, which was absent before sending.
+                if (matchedUsers(marker).length > matchedCountBefore) return 'user-message';
                 if (assistantBlocks().length > baseline) return 'assistant-started';
                 if (isGenerating()) return 'generating';
                 return '';

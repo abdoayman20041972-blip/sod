@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Not set up yet</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">Your saved sign-ins could not be opened, so they were set aside safely instead of being deleted. Members may look signed out — sign in again for each member you use. The set-aside copy is kept on this device.</string>
     <string name="sod_vault_banner_unavailable">Your saved sign-ins could not be opened. Members cannot use them and new sign-ins cannot be saved right now. Nothing was deleted.</string>
     <string name="sod_vault_banner_quarantined_unavailable">Your saved sign-ins could not be opened, so they were set aside safely instead of being deleted, and new sign-ins cannot be saved right now. Members may look signed out. The set-aside copy is kept on this device.</string>
+    <string name="sod_vault_banner_cleanup_failed">A saved sign-in for a removed member could not be cleaned up, so it may still be on this device. It will be retried automatically; nothing else was changed.</string>
 </resources>

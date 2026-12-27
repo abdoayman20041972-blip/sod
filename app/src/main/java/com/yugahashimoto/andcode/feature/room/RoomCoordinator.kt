@@ -51,6 +51,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -112,6 +114,18 @@ class RoomCoordinator(
     /** Double-send lock: identical submissions are claimed by fingerprint (5d). */
     private val submissionGuard = RoomSubmissionGuard(clock = clock)
 
+    /**
+     * Serializes every member lifecycle write (create room/add/update/
+     * delete member/delete room). The profile reference count behind
+     * cleanup — "another member still uses this profile, keep its
+     * homes/setup/secrets/claims" — is read from a member snapshot and
+     * then acted on; without one lock around count-and-act, a member
+     * created on the profile between the count and the wipe would have
+     * its session wiped under it, and two concurrent deletions could
+     * each count the other and leave the profile's secrets behind.
+     */
+    private val memberLifecycleMutex = Mutex()
+
     private val notifications by lazy { RuntimeNotificationHelper(context) }
 
     /**
@@ -138,6 +152,29 @@ class RoomCoordinator(
         setup: MemberSetup,
         memberId: String,
     ): Boolean = captureGlmApiKey(vault, memberId, setup.toolId, setup.glmApiKey, clock())
+
+    /**
+     * Enrolls [memberId] in the vault under its own identity when it has
+     * no entry yet — every link method, not only the GLM key: web,
+     * bridge, external, and official members store a profile reference
+     * (their session lives in the WebView profile / guest home / tool
+     * home, never in the vault), so health can move NOT_ENROLLED ->
+     * PREPARING -> READY on the first verified reply instead of showing
+     * "preparing" forever for a member nobody enrolled. Best-effort: a
+     * refused enrollment (degraded/corrupt vault) leaves the member
+     * honestly NOT_ENROLLED under the vault banner, never blocks the
+     * setup the owner just completed, and never overwrites an entry.
+     */
+    private fun enrollMember(
+        setup: MemberSetup,
+        memberId: String,
+        providerId: String?,
+        profileId: String,
+    ) {
+        runCatching {
+            enrollMemberCredential(vault, memberId, setup.toolId, providerId, profileId, clock())
+        }
+    }
 
     /** The GLM key a turn for [member] runs with: its vault key, else the legacy profile key. */
     private fun glmApiKeyForMember(member: RoomMember): String? =
@@ -206,8 +243,7 @@ class RoomCoordinator(
      * runtime state fails explicitly instead of the wiper's null-rootfs
      * skip reading as a successful deletion.
      */
-    private fun wipeMemberHome(target: ExternalCleanupTarget): Boolean =
-        wipeMemberHomeGuarded(workspaceHostDir, target, memberHomeWiper)
+    private fun wipeMemberHome(target: ExternalCleanupTarget): Boolean = wipeMemberHomeGuarded(workspaceHostDir, target, memberHomeWiper)
 
     init {
         // Approval cards live in the room; the notification only brings the
@@ -402,8 +438,15 @@ class RoomCoordinator(
      * Returns the room id, or null with [onError] naming why the member setup
      * was refused — a refused setup creates no room at all.
      */
-    @Suppress("ReturnCount") // Each refusal names its own setup error.
+
     suspend fun createRoom(
+        title: String,
+        setup: MemberSetup,
+        onError: (MemberSetupResult) -> Unit = {},
+    ): String? = memberLifecycleMutex.withLock { createRoomLocked(title, setup, onError) }
+
+    @Suppress("ReturnCount") // Each refusal names its own setup error.
+    private suspend fun createRoomLocked(
         title: String,
         setup: MemberSetup,
         onError: (MemberSetupResult) -> Unit = {},
@@ -457,6 +500,7 @@ class RoomCoordinator(
                 ),
             )
             repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+            enrollMember(setup, memberId, model.providerId, profile.id)
         } finally {
             vault.endPendingCapture(memberId)
         }
@@ -479,7 +523,13 @@ class RoomCoordinator(
      * member, reusing a saved account profile or saving a new descriptor.
      * The member's session is created at its first mention.
      */
+
     suspend fun addMember(
+        roomId: String,
+        setup: MemberSetup,
+    ): MemberSetupResult = memberLifecycleMutex.withLock { addMemberLocked(roomId, setup) }
+
+    private suspend fun addMemberLocked(
         roomId: String,
         setup: MemberSetup,
     ): MemberSetupResult {
@@ -513,6 +563,7 @@ class RoomCoordinator(
                         repository.clearOtherLeaders(roomId, memberId)
                     }
                     repository.upsertMember(memberEntity(roomId, memberId, setup, model, profile.id))
+                    enrollMember(setup, memberId, model.providerId, profile.id)
                 } finally {
                     vault.endPendingCapture(memberId)
                 }
@@ -539,8 +590,15 @@ class RoomCoordinator(
      * While the room is running only edits that cannot disturb the live turn
      * are accepted — tool/profile changes wait for the run to finish.
      */
-    @Suppress("CyclomaticComplexMethod", "LongMethod") // One branch per member field being updated.
+
     suspend fun updateMember(
+        roomId: String,
+        memberId: String,
+        setup: MemberSetup,
+    ): MemberSetupResult = memberLifecycleMutex.withLock { updateMemberLocked(roomId, memberId, setup) }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod") // One branch per member field being updated.
+    private suspend fun updateMemberLocked(
         roomId: String,
         memberId: String,
         setup: MemberSetup,
@@ -575,17 +633,15 @@ class RoomCoordinator(
                         telegramApiHash = setup.telegramApiHash,
                     )
                 } == true
-        val sessionReset =
+        val sessionChanged =
             existing != null &&
-                (
-                    externalChanged ||
-                        needsNewSession(
-                            existing.toolId,
-                            existing.accountProfileId,
-                            setup.toolId,
-                            prospectiveProfileId,
-                        )
-                    )
+                needsNewSession(
+                    existing.toolId,
+                    existing.accountProfileId,
+                    setup.toolId,
+                    prospectiveProfileId,
+                )
+        val sessionReset = existing != null && (externalChanged || sessionChanged)
         // An external setup change wipes the shared profile's session
         // home, so a sibling member sharing the profile must not be
         // mid-turn in another room either.
@@ -660,6 +716,10 @@ class RoomCoordinator(
                                     // profile-keyed, and the session was
                                     // created against the old one.
                                     wipeProfileHomes = !otherUsesOldProfile || externalChanged,
+                                    // Profile-keyed token claims belong to
+                                    // the profile: release them only when
+                                    // no sibling still uses it.
+                                    releaseProfileClaims = !otherUsesOldProfile,
                                     removeExternalConfig =
                                         !otherUsesOldProfile &&
                                             (oldProfileId != profile.id || !hasNewExternalSetup),
@@ -669,7 +729,8 @@ class RoomCoordinator(
                     } else {
                         true
                     }
-                if (sessionReset && (!vaultCleared || !homeWiped || !profileSecretsWiped)) {
+                val resetCleanupFailed = !vaultCleared || !homeWiped || !profileSecretsWiped
+                if (sessionReset && resetCleanupFailed) {
                     // Explicit failure, edit not applied: the member stays
                     // on the old account (without its vault secret) so the
                     // owner can retry instead of believing the old session
@@ -724,6 +785,11 @@ class RoomCoordinator(
                     memberEntity(roomId, memberId, setup, model, profile.id)
                         .copy(lastSeenSeq = existing.lastSeenSeq),
                 )
+                // After an account change the old entry was wiped above,
+                // so this enrolls the new account; without a reset it
+                // enrolls a pre-vault member on first edit. An existing
+                // matching entry is left untouched.
+                enrollMember(setup, memberId, model.providerId, profile.id)
                 if (sessionReset) repository.deleteMemberSessions(memberId)
                 audit(
                     roomId,
@@ -764,7 +830,13 @@ class RoomCoordinator(
      * its session bindings go, and no leader is auto-promoted in its place.
      * Refused while the room is running, so a live turn is never orphaned.
      */
+
     suspend fun deleteMember(
+        roomId: String,
+        memberId: String,
+    ): MemberSetupResult = memberLifecycleMutex.withLock { deleteMemberLocked(roomId, memberId) }
+
+    private suspend fun deleteMemberLocked(
         roomId: String,
         memberId: String,
     ): MemberSetupResult {
@@ -794,6 +866,7 @@ class RoomCoordinator(
                         memberId = memberId,
                         profileId = existing.accountProfileId,
                         wipeProfileHomes = !profileStillInUse,
+                        releaseProfileClaims = !profileStillInUse,
                         removeExternalConfig = !profileStillInUse,
                     ),
                 wipeMemberHome = ::wipeMemberHome,
@@ -826,7 +899,10 @@ class RoomCoordinator(
      * Refused while the room is running, so a live turn is never orphaned;
      * the owner stops it first, then deletes.
      */
-    suspend fun deleteRoom(roomId: String): RoomDeleteResult =
+
+    suspend fun deleteRoom(roomId: String): RoomDeleteResult = memberLifecycleMutex.withLock { deleteRoomLocked(roomId) }
+
+    private suspend fun deleteRoomLocked(roomId: String): RoomDeleteResult =
         // The room slot is claimed for the whole deletion, so a submission,
         // resume, or startup reconciliation cannot write into the room
         // while its rows are being removed — or resurrect rows after. A
@@ -855,6 +931,8 @@ class RoomCoordinator(
                             memberId = member.id,
                             profileId = member.accountProfileId,
                             wipeProfileHomes =
+                                member.accountProfileId !in profilesUsedElsewhere,
+                            releaseProfileClaims =
                                 member.accountProfileId !in profilesUsedElsewhere,
                             removeExternalConfig =
                                 member.accountProfileId !in profilesUsedElsewhere,
@@ -1740,7 +1818,11 @@ internal suspend fun deleteMemberAndCleanup(
         }
     if (!vaultCleared || !homeWiped || !profileSecretsWiped) return false
     deleteMemberRow()
-    vault.pruneOrphans(remainingMemberIds())
+    // Checked, not swallowed: a failed prune persists the owner signal
+    // (AccountVaultStore.pruneFailedPending) so the orphaned sign-in is
+    // bannered instead of silently left behind. The member row is
+    // already gone, so the deletion itself still reports honestly.
+    vault.pruneOrphansChecked(remainingMemberIds())
     return true
 }
 
@@ -1776,7 +1858,8 @@ internal suspend fun deleteRoomAndVault(
             .all { it }
     if (!vaultCleared || !homesWiped || !profileSecretsWiped) return false
     deleteRoom()
-    vault.pruneOrphans(remainingMemberIds())
+    // Checked, not swallowed: see deleteMemberAndCleanup.
+    vault.pruneOrphansChecked(remainingMemberIds())
     return true
 }
 
@@ -1810,6 +1893,39 @@ internal fun verifyMemberReply(
 }
 
 /**
+ * Enrolls a member with no vault entry yet under its own identity,
+ * extracted for unit tests. Manual members (no identity) and GLM-API
+ * members (whose entry is the captured key itself, via
+ * [captureGlmApiKey] — a reference there would be handed back as the
+ * key) enroll nothing here and answer true. Every other method stores
+ * a profile reference as its vault secret: the session itself stays in
+ * the WebView profile, guest home, or tool home, and the reference is
+ * what lets the readiness gate require an enrolled entry before a
+ * verified reply may stamp READY. An existing entry is never
+ * overwritten: a matching identity answers true, a mismatched or
+ * corrupt entry answers false (the account-change wipe must clear it
+ * first), and a refused capture answers false.
+ */
+internal fun enrollMemberCredential(
+    vault: AccountVaultStore,
+    memberId: String,
+    toolId: String,
+    providerId: String?,
+    profileId: String,
+    nowMillis: Long,
+): Boolean {
+    val identity = vaultIdentityForMember(toolId, providerId) ?: return true
+    if (RoomTools.isGlmApi(toolId)) return true
+    return when (val entry = vault.entryState(memberId)) {
+        is VaultEntryState.Absent ->
+            vault.captureCredential(memberId, identity, "profile:$profileId", nowMillis)
+        is VaultEntryState.Present ->
+            entry.meta.providerId == identity.providerId && entry.meta.kind == identity.kind
+        is VaultEntryState.Corrupt -> false
+    }
+}
+
+/**
  * Captures a wizard-entered GLM key into [vault] under [memberId]'s own
  * identity (glm / API_KEY), extracted for unit tests. True when there
  * is nothing to capture (not a GLM member, or a blank field keeping the
@@ -1820,6 +1936,7 @@ internal fun verifyMemberReply(
  * unverified: the member shows as getting ready until a real reply
  * stamps it, exactly like every other vault credential.
  */
+
 internal fun captureGlmApiKey(
     vault: AccountVaultStore,
     memberId: String,
@@ -1890,8 +2007,7 @@ internal fun wipeLegacyGlmKey(
  * (`RoomWebCard`), or deletion would wipe a profile nobody used and
  * leave the real session for the next member on the profile.
  */
-internal fun webViewProfileName(profileId: String): String =
-    "sod-" + profileId.filter { it.isLetterOrDigit() || it == '-' }
+internal fun webViewProfileName(profileId: String): String = "sod-" + profileId.filter { it.isLetterOrDigit() || it == '-' }
 
 /**
  * Wipes the profile-keyed secret store [toolId] could have created:

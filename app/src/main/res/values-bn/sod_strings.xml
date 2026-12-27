@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">এখনও সেট আপ হয়নি</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি, তাই মুছে ফেলার বদলে সেগুলি নিরাপদে আলাদা করে রাখা হয়েছে। সদস্যদের সাইন আউট দেখাতে পারে — আপনি যে সদস্যদের ব্যবহার করেন প্রত্যেকের জন্য আবার সাইন ইন করুন। আলাদা করে রাখা কপিটি এই ডিভাইসেই রাখা আছে।</string>
     <string name="sod_vault_banner_unavailable">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি। সদস্যরা সেগুলি ব্যবহার করতে পারছে না এবং এখন নতুন সাইন-ইন সংরক্ষণ করা যাচ্ছে না। কিছুই মুছে ফেলা হয়নি।</string>
     <string name="sod_vault_banner_quarantined_unavailable">আপনার সংরক্ষিত সাইন-ইনগুলি খোলা যায়নি, তাই মুছে ফেলার বদলে সেগুলি নিরাপদে আলাদা করে রাখা হয়েছে, এবং এখন নতুন সাইন-ইন সংরক্ষণ করা যাচ্ছে না। সদস্যদের সাইন আউট দেখাতে পারে। আলাদা করে রাখা কপিটি এই ডিভাইসেই রাখা আছে।</string>
+    <string name="sod_vault_banner_cleanup_failed">সরানো একজন সদস্যের সংরক্ষিত সাইন-ইন পরিষ্কার করা যায়নি, তাই এটি এখনও এই ডিভাইসে থাকতে পারে। এটি স্বয়ংক্রিয়ভাবে আবার চেষ্টা করা হবে; অন্য কিছু বদলানো হয়নি।</string>
 </resources>

@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">هنوز راه‌اندازی نشده</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">ورودهای ذخیره‌شدهٔ شما باز نشدند، بنابراین به‌جای حذف شدن، با امنیت کنار گذاشته شدند. اعضا ممکن است خارج‌شده از حساب به نظر برسند — برای هر عضوی که استفاده می‌کنید دوباره وارد شوید. نسخهٔ کنارگذاشته‌شده روی همین دستگاه نگه داشته می‌شود.</string>
     <string name="sod_vault_banner_unavailable">ورودهای ذخیره‌شدهٔ شما باز نشدند. اعضا نمی‌توانند از آن‌ها استفاده کنند و در حال حاضر ورودهای جدید ذخیره نمی‌شوند. چیزی حذف نشده است.</string>
     <string name="sod_vault_banner_quarantined_unavailable">ورودهای ذخیره‌شدهٔ شما باز نشدند، بنابراین به‌جای حذف شدن با امنیت کنار گذاشته شدند و در حال حاضر ورودهای جدید ذخیره نمی‌شوند. اعضا ممکن است خارج‌شده از حساب به نظر برسند. نسخهٔ کنارگذاشته‌شده روی همین دستگاه نگه داشته می‌شود.</string>
+    <string name="sod_vault_banner_cleanup_failed">ورود ذخیره‌شدهٔ یک عضو حذف‌شده پاک نشد، پس ممکن است هنوز روی این دستگاه باشد. به‌طور خودکار دوباره تلاش می‌شود؛ چیز دیگری تغییر نکرده است.</string>
 </resources>

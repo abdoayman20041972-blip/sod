@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Ещё не настроено</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">Ваши сохранённые входы не удалось открыть, поэтому они были безопасно отложены в сторону вместо удаления. Участники могут выглядеть вышедшими из аккаунта — войдите снова для каждого используемого участника. Отложенная копия хранится на этом устройстве.</string>
     <string name="sod_vault_banner_unavailable">Ваши сохранённые входы не удалось открыть. Участники не могут ими пользоваться, а новые входы сейчас сохранить нельзя. Ничего не было удалено.</string>
     <string name="sod_vault_banner_quarantined_unavailable">Ваши сохранённые входы не удалось открыть, поэтому они были безопасно отложены в сторону вместо удаления, а новые входы сейчас сохранить нельзя. Участники могут выглядеть вышедшими из аккаунта. Отложенная копия хранится на этом устройстве.</string>
+    <string name="sod_vault_banner_cleanup_failed">Не удалось очистить сохранённый вход удалённого участника, поэтому он может всё ещё находиться на этом устройстве. Попытка повторится автоматически; больше ничего не менялось.</string>
 </resources>

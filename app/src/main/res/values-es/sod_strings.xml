@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">Aún no configurado</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">No se pudieron abrir tus inicios de sesión guardados, así que se apartaron de forma segura en lugar de eliminarse. Los miembros pueden parecer desconectados: inicia sesión de nuevo para cada miembro que uses. La copia apartada se guarda en este dispositivo.</string>
     <string name="sod_vault_banner_unavailable">No se pudieron abrir tus inicios de sesión guardados. Los miembros no pueden usarlos y ahora no se pueden guardar nuevos inicios de sesión. No se eliminó nada.</string>
     <string name="sod_vault_banner_quarantined_unavailable">No se pudieron abrir tus inicios de sesión guardados, así que se apartaron de forma segura en lugar de eliminarse, y ahora no se pueden guardar nuevos inicios de sesión. Los miembros pueden parecer desconectados. La copia apartada se guarda en este dispositivo.</string>
+    <string name="sod_vault_banner_cleanup_failed">No se pudo limpiar un inicio de sesión guardado de un miembro eliminado, así que puede seguir en este dispositivo. Se reintentará automáticamente; no se cambió nada más.</string>
 </resources>

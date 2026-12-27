@@ -1463,6 +1463,16 @@ data class ExternalCleanupTarget(
     val profileId: String,
     val wipeProfileHomes: Boolean = true,
     val removeExternalConfig: Boolean = true,
+    /**
+     * Release token claims keyed by [profileId] as well as [memberId].
+     * The coordinator counts profile users first and clears this while
+     * another member still uses the profile: those claims belong to
+     * the shared profile setup, and releasing them under a sibling
+     * would let a second member claim the same Secretary token and
+     * race the sibling's poller. Defaults to [wipeProfileHomes]'s
+     * usual value so older callers keep the counted behavior.
+     */
+    val releaseProfileClaims: Boolean = true,
 )
 
 /**
@@ -1494,9 +1504,17 @@ object ExternalMemberCleanup {
         rootfsState: HomeWipeRootfsState = HomeWipeRootfsState.CORRUPT,
     ): Boolean {
         var allGone = true
-        // Token claims were keyed by member id; release the profile key too
-        // so a claim made under either identity cannot outlive the member.
-        for (claimKey in listOf(target.memberId, target.profileId).distinct()) {
+        // Token claims were keyed by member id; release the profile key
+        // too so a claim made under either identity cannot outlive the
+        // member — but only when the coordinator's profile-user count
+        // said no sibling remains ([ExternalCleanupTarget.releaseProfileClaims]).
+        val claimKeys =
+            if (target.releaseProfileClaims) {
+                listOf(target.memberId, target.profileId).distinct()
+            } else {
+                listOf(target.memberId)
+            }
+        for (claimKey in claimKeys) {
             if (runCatching { releaseTokenClaims(claimKey) }.isFailure) allGone = false
         }
         if (target.removeExternalConfig) {

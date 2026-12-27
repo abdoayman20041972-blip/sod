@@ -277,6 +277,7 @@
     <string name="sod_member_state_ready">جاهز</string>
     <string name="sod_member_state_working">يعمل الآن</string>
     <string name="sod_member_state_preparing">بيتجهّز…</string>
+    <string name="sod_member_state_not_enrolled">لسه ما اتجهّزش</string>
     <string name="sod_member_state_needs_you">محتاجك</string>
     <string name="sod_member_state_signed_out">انتهى تسجيله</string>
     <string name="sod_member_state_paused">متوقف</string>
@@ -294,4 +295,5 @@
     <string name="sod_vault_banner_quarantined">تسجيلات الدخول المحفوظة ما اتفتحتش، فاتحطت على جنب بأمان بدل ما تتمسح. الأعضاء ممكن يبانوا كأن تسجيلهم انتهى — سجّل دخول تاني لكل عضو بتستخدمه. النسخة اللي اتحطت على جنب محفوظة على الجهاز ده.</string>
     <string name="sod_vault_banner_unavailable">تسجيلات الدخول المحفوظة ما اتفتحتش. الأعضاء مش قادرين يستخدموها وتسجيلات دخول جديدة مش هتتحفظ دلوقتي. مفيش حاجة اتمسحت.</string>
     <string name="sod_vault_banner_quarantined_unavailable">تسجيلات الدخول المحفوظة ما اتفتحتش، فاتحطت على جنب بأمان بدل ما تتمسح، وتسجيلات دخول جديدة مش هتتحفظ دلوقتي. الأعضاء ممكن يبانوا كأن تسجيلهم انتهى. النسخة اللي اتحطت على جنب محفوظة على الجهاز ده.</string>
+    <string name="sod_vault_banner_cleanup_failed">تسجيل دخول محفوظ لعضو اتشال ما اتنضّفش، فممكن لسه موجود على الجهاز. هيتعاد تلقائيًا؛ ومفيش حاجة تانية اتغيرت.</string>
 </resources>

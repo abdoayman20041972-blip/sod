@@ -405,14 +405,14 @@ class AccountVaultStore(
         memberIds.forEach { memberId ->
             ALL_FIELDS.forEach { field -> editor.remove(key(memberId, field)) }
             before
-                .filter { it.startsWith("$memberId:") && it != KEY_SCHEMA_VERSION }
+                .filter { it.startsWith("$memberId:") && it != KEY_SCHEMA_VERSION && it != KEY_PRUNE_FAILED }
                 .forEach { editor.remove(it) }
         }
         stampSchema(editor)
         if (!commit(editor)) return false
         val after = storedKeysOrNull() ?: return false
         return memberIds.none { memberId ->
-            after.any { it.startsWith("$memberId:") && it != KEY_SCHEMA_VERSION }
+            after.any { it.startsWith("$memberId:") && it != KEY_SCHEMA_VERSION && it != KEY_PRUNE_FAILED }
         }
     }
 
@@ -455,13 +455,53 @@ class AccountVaultStore(
      */
     @Synchronized
     fun pruneOrphansChecked(knownMemberIds: Set<String>): VaultPruneResult {
-        val stored = memberIdsOrNull() ?: return VaultPruneResult(enumerationFailed = true)
-        val orphans = stored - knownMemberIds - pendingCaptures
-        if (orphans.isEmpty()) return VaultPruneResult()
-        return if (removeAll(orphans)) {
-            VaultPruneResult(removed = orphans)
-        } else {
-            VaultPruneResult(failed = orphans)
+        val stored = memberIdsOrNull()
+        val result =
+            if (stored == null) {
+                VaultPruneResult(enumerationFailed = true)
+            } else {
+                val orphans = stored - knownMemberIds - pendingCaptures
+                when {
+                    orphans.isEmpty() -> VaultPruneResult()
+                    removeAll(orphans) -> VaultPruneResult(removed = orphans)
+                    else -> VaultPruneResult(failed = orphans)
+                }
+            }
+        // The outcome is persisted, not just returned: callers on
+        // deletion paths have no owner surface of their own, so a
+        // failed prune must still reach the owner through
+        // [pruneFailedPending] instead of being swallowed. A later
+        // successful prune clears it.
+        recordPruneOutcome(result.succeeded)
+        return result
+    }
+
+    /**
+     * True while the last orphan prune failed and no successful prune
+     * has cleared it since: a saved sign-in whose member is gone may
+     * still be on the device. Read by the owner-signal surface; a
+     * degraded vault cannot prove the flag either way, so it answers
+     * false and the unavailable-vault signal carries the warning.
+     */
+    val pruneFailedPending: Boolean
+        @Synchronized
+        get() =
+            !degraded &&
+                runCatching {
+                    preferences.getBoolean(KEY_PRUNE_FAILED, false)
+                }.getOrDefault(false)
+
+    /** Persists the prune outcome; a degraded vault writes nothing it cannot prove. */
+    private fun recordPruneOutcome(succeeded: Boolean) {
+        if (degraded) return
+        runCatching {
+            val editor = preferences.edit()
+            if (succeeded) {
+                editor.remove(KEY_PRUNE_FAILED)
+            } else {
+                editor.putBoolean(KEY_PRUNE_FAILED, true)
+            }
+            commit(editor)
         }
     }
 
@@ -696,6 +736,9 @@ class AccountVaultStore(
         const val SCHEMA_VERSION = 1
         const val SCHEMA_MEMBER_ID = "__schema__"
         const val KEY_SCHEMA_VERSION = "$SCHEMA_MEMBER_ID:version"
+
+        /** Persistent "an orphan prune failed" flag; see [pruneFailedPending]. */
+        const val KEY_PRUNE_FAILED = "$SCHEMA_MEMBER_ID:prune-failed"
         const val UNKNOWN_TIME = -1L
         const val MAX_NEEDS_TEXT_CHARS = 500
         const val KEY_PROVIDER = "provider"

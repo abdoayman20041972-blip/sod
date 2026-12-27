@@ -38,6 +38,7 @@ internal fun memberStateLabel(state: MemberHealthState): String =
             MemberHealthState.READY -> R.string.sod_member_state_ready
             MemberHealthState.WORKING -> R.string.sod_member_state_working
             MemberHealthState.PREPARING -> R.string.sod_member_state_preparing
+            MemberHealthState.NOT_ENROLLED -> R.string.sod_member_state_not_enrolled
             MemberHealthState.NEEDS_YOU -> R.string.sod_member_state_needs_you
             MemberHealthState.SIGNED_OUT -> R.string.sod_member_state_signed_out
             MemberHealthState.PAUSED -> R.string.sod_member_state_paused
@@ -157,6 +158,8 @@ internal fun VaultOwnerSignalBanner(
                             VaultOwnerSignal.UNAVAILABLE -> R.string.sod_vault_banner_unavailable
                             VaultOwnerSignal.QUARANTINED_UNAVAILABLE ->
                                 R.string.sod_vault_banner_quarantined_unavailable
+                            VaultOwnerSignal.CLEANUP_FAILED ->
+                                R.string.sod_vault_banner_cleanup_failed
                             // Unreachable: NONE returned above; a real
                             // resource keeps this exhaustive without a
                             // hardcoded empty owner sentence.

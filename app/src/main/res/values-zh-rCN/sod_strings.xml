@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">尚未设置</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">无法打开您保存的登录信息，因此已将其安全地单独存放，而不是删除。成员可能看起来已退出登录——请为您使用的每个成员重新登录。单独存放的副本保留在此设备上。</string>
     <string name="sod_vault_banner_unavailable">无法打开您保存的登录信息。成员无法使用它们，目前也无法保存新的登录。没有删除任何内容。</string>
     <string name="sod_vault_banner_quarantined_unavailable">无法打开您保存的登录信息，因此已将其安全地单独存放，而不是删除，目前也无法保存新的登录。成员可能看起来已退出登录。单独存放的副本保留在此设备上。</string>
+    <string name="sod_vault_banner_cleanup_failed">无法清理已移除成员保存的登录信息，因此它可能仍在此设备上。系统会自动重试；其他内容没有更改。</string>
 </resources>

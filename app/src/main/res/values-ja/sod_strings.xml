@@ -280,6 +280,7 @@
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>
     <string name="sod_member_state_preparing">Getting ready…</string>
+    <string name="sod_member_state_not_enrolled">まだ設定されていません</string>
     <string name="sod_member_state_needs_you">Needs you</string>
     <string name="sod_member_state_signed_out">Signed out</string>
     <string name="sod_member_state_paused">Paused</string>
@@ -297,4 +298,5 @@
     <string name="sod_vault_banner_quarantined">保存されたサインインを開けなかったため、削除する代わりに安全に退避しました。メンバーがサインアウトしているように見える場合があります。使用するメンバーごとに再度サインインしてください。退避したコピーはこのデバイスに保持されています。</string>
     <string name="sod_vault_banner_unavailable">保存されたサインインを開けませんでした。メンバーはそれらを使用できず、現在新しいサインインを保存できません。何も削除されていません。</string>
     <string name="sod_vault_banner_quarantined_unavailable">保存されたサインインを開けなかったため、削除する代わりに安全に退避しました。現在新しいサインインを保存できません。メンバーがサインアウトしているように見える場合があります。退避したコピーはこのデバイスに保持されています。</string>
+    <string name="sod_vault_banner_cleanup_failed">削除されたメンバーの保存済みサインインを整理できなかったため、このデバイスに残っている可能性があります。自動的に再試行されます。他には何も変更されていません。</string>
 </resources>
