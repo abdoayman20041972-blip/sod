@@ -444,6 +444,11 @@ fun canConfirmMemberSetup(
  * preset order) plus the owner's free-text function, joined plainly. The
  * member may carry several roles at once; none is required.
  */
+/**
+ * Stored role text: the selected presets' stable ids, comma-joined with
+ * the owner's free-text function. Ids, never localized chip labels, so a
+ * preset survives a UI-language change.
+ */
 fun joinMemberRoles(
     selectedPresets: List<String>,
     customRole: String,
@@ -455,17 +460,16 @@ fun joinMemberRoles(
         .joinToString(", ")
 
 /**
- * Splits a stored role back into the preset roles it names and the free-text
+ * Splits a stored role back into the preset ids it names and the free-text
  * remainder, so editing a member re-checks its chips and keeps its custom
- * function in the free field.
+ * function in the free field. A segment names a preset only exactly
+ * ([RoomRoles.roleForSegment]: stable id, or a legacy localized label in
+ * any locale); free text containing a preset word stays free text.
  */
-fun splitMemberRoles(
-    role: String,
-    presetLabels: List<String>,
-): Pair<Set<String>, String> {
-    val parts = role.split(Regex("[,،]")).map { it.trim() }.filter { it.isNotEmpty() }
-    val selected = parts.filter { it in presetLabels }.toSet()
-    val custom = parts.filter { it !in presetLabels }.joinToString(", ")
+fun splitMemberRoles(role: String): Pair<Set<String>, String> {
+    val parts = role.split(Regex("[,،;؛\n]")).map { it.trim() }.filter { it.isNotEmpty() }
+    val selected = parts.mapNotNull { RoomRoles.roleForSegment(it)?.id }.toSet()
+    val custom = parts.filter { RoomRoles.roleForSegment(it) == null }.joinToString(", ")
     return selected to custom
 }
 

@@ -130,4 +130,46 @@ class RoomRolesTest {
             assertTrue(expected.message?.contains("maxTurnsPerUserMessage") == true)
         }
     }
+
+    @Test
+    fun `legacy localized labels are recognized in every locale`() {
+        // Stored chip labels from before stable ids, one per locale family.
+        assertEquals(listOf("coordinator"), RoomRoles.rolesFor("Coordinateur").map { it.id })
+        assertEquals(listOf("coordinator"), RoomRoles.rolesFor("Координатор").map { it.id })
+        assertEquals(listOf("coordinator"), RoomRoles.rolesFor("协调员").map { it.id })
+        assertEquals(listOf("coordinator"), RoomRoles.rolesFor("هماهنگ‌کننده").map { it.id })
+        assertEquals(listOf("planner"), RoomRoles.rolesFor("Planlayıcı").map { it.id })
+        assertEquals(listOf("code-reviewer"), RoomRoles.rolesFor("Revisor de código").map { it.id })
+        assertEquals(listOf("ui-reviewer"), RoomRoles.rolesFor("مراجع واجهة").map { it.id })
+        assertTrue(RoomRoles.isCoordinator(member("Coordenador")))
+        // Stable ids stored by the current setup screen.
+        assertEquals(
+            listOf("coordinator", "code-reviewer"),
+            RoomRoles.rolesFor("coordinator, code-reviewer").map { it.id },
+        )
+    }
+
+    @Test
+    fun `free text containing a preset word names no preset`() {
+        assertTrue(RoomRoles.rolesFor("مساعد منسق المشروع").isEmpty())
+        assertTrue(RoomRoles.rolesFor("منسق المشروع").isEmpty())
+        assertTrue(RoomRoles.rolesFor("assistant to the coordinator").isEmpty())
+        assertFalse(RoomRoles.isCoordinator(member("مساعد المنسق")))
+        assertNull(RoomRoles.rolePrompt("مراجع كود المشروع"))
+        // An exact segment beside free text still names its preset.
+        assertEquals(listOf("coordinator"), RoomRoles.rolesFor("منسق، مساعد").map { it.id })
+    }
+
+    @Test
+    fun `stored roles round trip as stable ids with free text kept`() {
+        val stored = joinMemberRoles(listOf("coordinator", "code-reviewer"), "صاحب الموقع")
+        assertEquals("coordinator, code-reviewer, صاحب الموقع", stored)
+        val (selected, custom) = splitMemberRoles(stored)
+        assertEquals(setOf("coordinator", "code-reviewer"), selected)
+        assertEquals("صاحب الموقع", custom)
+        // Legacy localized storage splits to the same ids.
+        val (legacySelected, legacyCustom) = splitMemberRoles("Coordinateur, مساعد منسق")
+        assertEquals(setOf("coordinator"), legacySelected)
+        assertEquals("مساعد منسق", legacyCustom)
+    }
 }

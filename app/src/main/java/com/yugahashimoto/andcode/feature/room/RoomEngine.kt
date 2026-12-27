@@ -24,10 +24,16 @@ import java.security.MessageDigest
  * coordinator ([RoomRoles.isCoordinator] — the leader, or a Coordinator /
  * Planner role), every other non-external member's reply returns to the
  * coordinator for inspection instead of executing its mentions directly,
- * even a [MentionParser.FINAL_MARKER] reply. The coordinator's mentions
- * route as usual; a coordinator reply with no mention ends the cycle,
- * with no delegate continuation. Without a coordinator the old routing is
- * unchanged, and external members keep their Phase 12 boundary either way.
+ * even a [MentionParser.FINAL_MARKER] reply. The coordinator may direct
+ * several members at once: all of them run before the inspection turns,
+ * and an external directed member's answer also returns to the
+ * coordinator. A coordinator reply with no mention ends the cycle: any
+ * member-initiated work still queued is dropped, so nothing runs after
+ * "done", while owner-queued turns are untouched. A read-only turn
+ * (@all, or a forced read-only submission) stays read-only through
+ * coordinator inspection and directing — routing never escalates it to
+ * a write turn. Without a coordinator the old routing is unchanged, and
+ * external members keep their Phase 12 boundary either way.
  *
  * The engine knows nothing about Android, runtimes, or accounts. A
  * [RoomAgentGateway] runs one member turn; Phase 5a tests drive it with fakes.
@@ -139,6 +145,12 @@ class RoomEngine(
          * [MentionParser.FINAL_MARKER]. Null when control returns to the room.
          */
         val resume: WorkItem? = null,
+        /**
+         * True when the coordinator directed this turn: its answer returns
+         * to the coordinator behind the other directed turns, never ahead
+         * of a directed member still waiting to run.
+         */
+        val coordinatorDirected: Boolean = false,
     )
 
     suspend fun submitUserMessage(text: String): RoomRunOutcome =
@@ -220,11 +232,14 @@ class RoomEngine(
         var limitReason: RoomStopReason? = null
 
         /**
-         * Normalized replies already seen in this run, keyed by member id:
-         * the same member repeating the same reply is a loop, and stops
-         * the run (the no-fixed-limit loop guard).
+         * Each member's previous normalized reply in this run. The loop
+         * guard is narrow: only a member repeating its own immediately
+         * previous reply, in a form that would route work onward again,
+         * is blocked — and only that routing is dropped, never the whole
+         * queue. A repeated final answer, or a repeat after other work,
+         * is not a loop.
          */
-        val seenReplies = mutableSetOf<Pair<String, String>>()
+        val lastReplyByMember = mutableMapOf<String, String>()
 
         /** True once a hard limit (turns / daily budget) ends the run. */
         var halted = false
@@ -433,8 +448,9 @@ class RoomEngine(
     }
 
     /**
-     * Records a reply and routes it onward. A non-null return ends the run
-     * immediately (the duplicate-reply loop stop).
+     * Records a reply and routes it onward. A non-null return would end
+     * the run immediately; reply routing itself never does — the narrow
+     * duplicate guard drops one routing, not the queue.
      *
      * With a designated coordinator, a non-coordinator, non-external
      * member's reply goes to the coordinator for inspection — its mentions
@@ -462,33 +478,50 @@ class RoomEngine(
                 // command. Its mentions route nothing, its [FINAL] ends
                 // nothing, it cannot continue a delegation, and
                 // approval-sounding text grants no approval. Control
-                // simply returns to whoever asked.
-                item.resume?.let { queue.addFirst(it) }
+                // simply returns to whoever asked — behind the other
+                // coordinator-directed turns when the coordinator sent
+                // this member, so a waiting directed member still runs
+                // before the coordinator can end the cycle.
+                item.resume?.let { resume ->
+                    if (item.coordinatorDirected) queue += resume else queue.addFirst(resume)
+                }
                 null
             }
-            // No-fixed-limit loop guard: the same member repeating the
-            // same normalized reply in one run is a loop, not progress.
-            // Stop with an explicit summary instead of routing it again.
-            !state.seenReplies.add(item.member.id to normalizeReply(result.text)) -> {
-                val summary =
-                    "Stopped: @${item.member.mentionSlug} repeated the same reply twice in this run; " +
-                        "treating it as a loop."
-                append(RoomAuthorKind.SYSTEM, null, summary, item.depth)
-                outcome(RoomStopReason.DUPLICATE, state.turns, state.hops, summary)
+            // Narrow loop guard: the same member repeating its own
+            // immediately previous reply, where routing it would send
+            // the same work onward again, is a loop. Drop only that
+            // routing; queued turns from anyone else still run, and a
+            // coordinator still inspects the repeated reply.
+            isRepeatedRoutingReply(item, result.text, coordinator != null, state) -> {
+                append(
+                    RoomAuthorKind.SYSTEM,
+                    null,
+                    "@${item.member.mentionSlug} repeated the same reply; not routing it again.",
+                    item.depth,
+                )
+                if (state.limitReason == null) state.limitReason = RoomStopReason.DUPLICATE
+                when {
+                    coordinator != null && item.member.id != coordinator.id ->
+                        routeReplyToCoordinator(item, coordinator, result.text, queue, state)
+                    item.resume != null -> queue.addFirst(item.resume)
+                }
+                null
             }
             coordinator != null && item.member.id != coordinator.id -> {
                 routeReplyToCoordinator(item, coordinator, result.text, queue, state)
                 null
             }
             coordinator != null -> {
-                // The coordinator directs: its mentions route as usual
-                // (the first handoff carries control back here, so an
-                // external member's answer also returns for inspection),
-                // and a reply with no mention ends the cycle — no
-                // delegate continuation.
-                if (!MentionParser.isFinalReply(result.text)) {
-                    routeMentions(item, result.text, queue, state, forceResume = true)
-                }
+                // The coordinator directs: every mention routes, and every
+                // directed member's answer returns here for inspection —
+                // external members included. A reply with no routable
+                // mention ends the cycle: member-initiated work still
+                // queued is dropped so nothing runs after "done", while
+                // owner-queued turns stay. No delegate continuation.
+                val directed =
+                    !MentionParser.isFinalReply(result.text) &&
+                        routeMentions(item, result.text, queue, state, forceResume = true)
+                if (!directed) queue.removeAll { it.memberInitiated }
                 null
             }
             MentionParser.isFinalReply(result.text) -> {
@@ -540,7 +573,10 @@ class RoomEngine(
             return
         }
         state.hops++
-        queue.addFirst(
+        // Appended, not queued first: directed members still waiting run
+        // before this inspection, so the coordinator cannot end the cycle
+        // before a member it named has run.
+        queue +=
             WorkItem(
                 member = coordinator,
                 kind = HandoffKind.ASK,
@@ -550,10 +586,38 @@ class RoomEngine(
                         "the next member (@slug) to continue, or reply without mentioning " +
                         "anyone to end the cycle.\n\nReply:\n$replyText",
                 depth = item.depth + 1,
-                readOnly = forceReadOnly,
+                // A read-only turn stays read-only through inspection:
+                // @all must not escalate to a write turn via the
+                // coordinator.
+                readOnly = item.readOnly || forceReadOnly,
                 memberInitiated = true,
-            ),
-        )
+            )
+    }
+
+    /**
+     * True when [item]'s reply repeats that member's immediately previous
+     * reply in this run and routing it would send work onward again (a
+     * known mention, or a delegate continuation with no coordinator to
+     * inspect it). Records the reply either way. A repeated final answer
+     * routes nothing, so it is never blocked.
+     */
+    private fun isRepeatedRoutingReply(
+        item: WorkItem,
+        replyText: String,
+        hasCoordinator: Boolean,
+        state: RunState,
+    ): Boolean {
+        val normalized = normalizeReply(replyText)
+        val repeated =
+            normalized.isNotEmpty() &&
+                state.lastReplyByMember.put(item.member.id, normalized) == normalized
+        if (!repeated) return false
+        val mentions = MentionParser.parse(replyText, membersBySlug.keys).mentions
+        val delegateContinuation =
+            !hasCoordinator &&
+                item.kind == HandoffKind.DELEGATE &&
+                !MentionParser.isFinalReply(replyText)
+        return mentions.isNotEmpty() || delegateContinuation
     }
 
     /** Reply normal form for the duplicate loop guard. */
@@ -579,10 +643,19 @@ class RoomEngine(
         var resumeAttached = false
         for (mention in parsed.mentions) {
             for (target in mentionTargets(mention, item.member)) {
-                // Only the first queued handoff carries the return of control,
-                // so one reply mentioning several members resumes the asker once.
-                val resume = if (resumeAttached) null else resumeFor(item, mention.kind, forceResume)
-                val routed = routeToTarget(item, mention, target, replyText, queue, state, resume)
+                // Only the first queued handoff carries the return of
+                // control, so one reply mentioning several members resumes
+                // the asker once — except the coordinator directing, where
+                // every directed member's answer must return for
+                // inspection, external members included.
+                val resume =
+                    if (forceResume || !resumeAttached) {
+                        resumeFor(item, mention.kind, forceResume)
+                    } else {
+                        null
+                    }
+                val routed =
+                    routeToTarget(item, mention, target, replyText, queue, state, resume, forceResume)
                 enqueued = enqueued || routed
                 resumeAttached = resumeAttached || (routed && resume != null)
             }
@@ -643,6 +716,7 @@ class RoomEngine(
         queue: ArrayDeque<WorkItem>,
         state: RunState,
         resume: WorkItem?,
+        coordinatorDirected: Boolean = false,
     ): Boolean {
         return when {
             target.id == item.member.id -> {
@@ -670,9 +744,13 @@ class RoomEngine(
                         kind = mention.kind,
                         taskText = replyText,
                         depth = item.depth + 1,
-                        readOnly = mention.isAll || forceReadOnly,
+                        // Read-only propagates: a handoff out of a
+                        // read-only turn (@all, forced read-only) is
+                        // itself read-only, whoever routes it.
+                        readOnly = item.readOnly || mention.isAll || forceReadOnly,
                         memberInitiated = true,
                         resume = resume,
+                        coordinatorDirected = coordinatorDirected,
                     )
                 true
             }
@@ -688,7 +766,8 @@ class RoomEngine(
                 RoomStopReason.HOP_LIMIT -> "Handoff limit (${policy.maxHops}) reached after ${state.turns} turn(s)."
                 RoomStopReason.TURN_LIMIT -> "Turn limit (${policy.maxTurnsPerUserMessage}) reached."
                 RoomStopReason.DAILY_BUDGET -> "Daily member-turn budget reached."
-                RoomStopReason.DUPLICATE -> "Stopped: a member repeated the same reply; treating it as a loop."
+                RoomStopReason.DUPLICATE ->
+                    "A member repeated the same reply; that routing was dropped as a loop."
                 else -> "Stopped: $reason after ${state.turns} turn(s)."
             }
         if (reason != RoomStopReason.COMPLETED) {

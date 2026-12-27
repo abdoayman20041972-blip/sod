@@ -221,7 +221,7 @@ class RoomEngineCoordinatorTest {
             assertEquals(RoomStopReason.DUPLICATE, outcome.reason)
             assertEquals(3, outcome.turnsUsed)
             assertTrue(outcome.summary.contains("repeated the same reply"))
-            assertTrue(engine.transcript().any { it.text.contains("treating it as a loop") })
+            assertTrue(engine.transcript().any { it.text.contains("not routing it again") })
         }
 
     @Test
@@ -278,4 +278,172 @@ class RoomEngineCoordinatorTest {
             )
         assertFalse(freePacket.contains("Role instructions:"))
     }
+
+    @Test
+    fun `coordinator directing two members runs both before ending`() =
+        runTest {
+            val fake =
+                gateway(
+                    "coord" to
+                        listOf(
+                            RoomTurnResult.Reply("@a @b اشتغلوا"),
+                            RoomTurnResult.Reply("تمام، انتهى"),
+                        ),
+                    "a" to listOf(RoomTurnResult.Reply("a done")),
+                    "b" to listOf(RoomTurnResult.Reply("b done")),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(
+                        member("coord", role = "coordinator"),
+                        member("a", role = "implementer"),
+                        member("b", role = "code-reviewer"),
+                    ),
+                    gateway = fake,
+                )
+            val outcome = engine.submitUserMessage("@coord وزّع")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            // Both directed members run, then one inspection ends the
+            // cycle; the waiting member never runs after "done", and no
+            // second inspection turn follows the end.
+            assertEquals(
+                listOf("coord", "a", "b", "coord"),
+                fake.requests.map { it.member.mentionSlug },
+            )
+        }
+
+    @Test
+    fun `external second directed member returns to coordinator`() =
+        runTest {
+            val fake =
+                gateway(
+                    "coord" to
+                        listOf(
+                            RoomTurnResult.Reply("@a @ext اشتغلوا"),
+                            RoomTurnResult.Reply("تمام، انتهى"),
+                        ),
+                    "a" to listOf(RoomTurnResult.Reply("a done")),
+                    "ext" to listOf(RoomTurnResult.Reply("ext done")),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(
+                        member("coord", role = "coordinator"),
+                        member("a", role = "implementer"),
+                        member("ext", toolId = "external:muse", role = "reviewer"),
+                    ),
+                    gateway = fake,
+                )
+            val outcome = engine.submitUserMessage("@coord وزّع")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            assertEquals(
+                listOf("coord", "a", "ext", "coord"),
+                fake.requests.map { it.member.mentionSlug },
+            )
+        }
+
+    @Test
+    fun `external first directed member does not jump the waiting member`() =
+        runTest {
+            val fake =
+                gateway(
+                    "coord" to
+                        listOf(
+                            RoomTurnResult.Reply("@ext @a اشتغلوا"),
+                            RoomTurnResult.Reply("تمام، انتهى"),
+                        ),
+                    "ext" to listOf(RoomTurnResult.Reply("ext done")),
+                    "a" to listOf(RoomTurnResult.Reply("a done")),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(
+                        member("coord", role = "coordinator"),
+                        member("ext", toolId = "external:muse", role = "reviewer"),
+                        member("a", role = "implementer"),
+                    ),
+                    gateway = fake,
+                )
+            val outcome = engine.submitUserMessage("@coord وزّع")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            assertEquals(
+                listOf("coord", "ext", "a", "coord"),
+                fake.requests.map { it.member.mentionSlug },
+            )
+        }
+
+    @Test
+    fun `all mention stays read only through coordinator directing`() =
+        runTest {
+            val fake =
+                gateway(
+                    "coord" to
+                        listOf(
+                            RoomTurnResult.Reply("@impl نفّذ"),
+                            RoomTurnResult.Reply("تمام، انتهى"),
+                        ),
+                    "impl" to listOf(RoomTurnResult.Reply("نفذت")),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(
+                        member("coord", role = "coordinator"),
+                        member("impl", role = "implementer"),
+                    ),
+                    gateway = fake,
+                )
+            val outcome = engine.submitUserMessage("@all راجعوا")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            assertTrue(fake.requests.isNotEmpty())
+            assertTrue(
+                "every turn of an @all chain stays read-only",
+                fake.requests.all { it.readOnly },
+            )
+        }
+
+    @Test
+    fun `repeated final reply is not a loop`() =
+        runTest {
+            val fake =
+                gateway(
+                    "a" to
+                        listOf(
+                            RoomTurnResult.Reply("done"),
+                            RoomTurnResult.Reply("done"),
+                        ),
+                    "b" to listOf(RoomTurnResult.Reply("@a again")),
+                )
+            val engine = RoomEngine(listOf(member("a"), member("b")), gateway = fake)
+            val outcome = engine.submitUserMessage("@a @b check")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            assertEquals(listOf("a", "b", "a"), fake.requests.map { it.member.mentionSlug })
+        }
+
+    @Test
+    fun `repeated routing reply drops only that routing not the queue`() =
+        runTest {
+            val fake =
+                gateway(
+                    "a" to
+                        listOf(
+                            RoomTurnResult.Reply("@b same answer"),
+                            RoomTurnResult.Reply("@b same answer"),
+                        ),
+                    "b" to listOf(RoomTurnResult.Reply("@a @e go")),
+                    "c" to listOf(RoomTurnResult.Reply("c done")),
+                    "e" to listOf(RoomTurnResult.Reply("e done")),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(member("a"), member("b"), member("c"), member("e")),
+                    gateway = fake,
+                )
+            val outcome = engine.submitUserMessage("@a @c start")
+            // a's repeat is not routed again, but e, already queued, runs.
+            assertEquals(RoomStopReason.DUPLICATE, outcome.reason)
+            assertEquals(
+                listOf("a", "c", "b", "a", "e"),
+                fake.requests.map { it.member.mentionSlug },
+            )
+        }
 }

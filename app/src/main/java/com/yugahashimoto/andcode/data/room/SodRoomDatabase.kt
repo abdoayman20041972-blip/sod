@@ -98,15 +98,20 @@ abstract class SodRoomDatabase : RoomDatabase() {
 
         /**
          * Coordinator limits become owner settings (owner order 2026-12-27):
-         * no settings UI ever existed, so every stored 3/6 is the old
-         * built-in default, never an owner choice. Reset all rooms to
-         * 0 = unlimited; the owner can set a limit per room afterwards.
-         * No schema change beyond the version bump.
+         * no settings UI ever existed, so a stored exactly-3/6 is the old
+         * built-in default, never an owner choice. Only those rooms reset
+         * to 0 = unlimited; any other stored values are left untouched,
+         * as docs/COORDINATOR_ROLES.md specifies. The owner can set a
+         * limit per room afterwards. No schema change beyond the version
+         * bump.
          */
         val MIGRATION_4_5 =
             object : Migration(4, 5) {
                 override fun migrate(db: SupportSQLiteDatabase) {
-                    db.execSQL("UPDATE rooms SET maxHops = 0, maxTurnsPerUserMessage = 0")
+                    db.execSQL(
+                        "UPDATE rooms SET maxHops = 0, maxTurnsPerUserMessage = 0 " +
+                            "WHERE maxHops = 3 AND maxTurnsPerUserMessage = 6",
+                    )
                 }
             }
     }

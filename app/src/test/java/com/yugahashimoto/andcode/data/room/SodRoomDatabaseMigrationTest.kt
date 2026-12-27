@@ -7,8 +7,9 @@ import java.lang.reflect.Proxy
 
 /**
  * Coordinator limits (owner order 2026-12-27): a new room is unlimited
- * (0/0), and migration 4->5 resets every stored room to 0/0, because no
- * settings UI ever existed and the stored 3/6 was only the old default.
+ * (0/0), and migration 4->5 resets only a stored exactly-3/6 to 0/0,
+ * because no settings UI ever existed and that pair was only the old
+ * default; any other stored values stay untouched.
  */
 class SodRoomDatabaseMigrationTest {
     @Test
@@ -27,7 +28,7 @@ class SodRoomDatabaseMigrationTest {
     }
 
     @Test
-    fun migration4To5ResetsStoredLimitsToUnlimited() {
+    fun migration4To5ResetsOnlyStoredThreeSixToUnlimited() {
         assertEquals(4, SodRoomDatabase.MIGRATION_4_5.startVersion)
         assertEquals(5, SodRoomDatabase.MIGRATION_4_5.endVersion)
 
@@ -51,7 +52,10 @@ class SodRoomDatabaseMigrationTest {
         SodRoomDatabase.MIGRATION_4_5.migrate(db)
 
         assertEquals(
-            listOf("UPDATE rooms SET maxHops = 0, maxTurnsPerUserMessage = 0"),
+            listOf(
+                "UPDATE rooms SET maxHops = 0, maxTurnsPerUserMessage = 0 " +
+                    "WHERE maxHops = 3 AND maxTurnsPerUserMessage = 6",
+            ),
             statements,
         )
     }

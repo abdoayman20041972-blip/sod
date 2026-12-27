@@ -419,26 +419,32 @@ private fun initialModelChoice(initialMember: MemberEntity?): ModelChoice =
 
 private enum class MemberSetupMode { CREATE_ROOM, ADD_MEMBER, EDIT_MEMBER }
 
-/** Preset roles offered as multi-select chips on the setup screen. */
-private val ROLE_PRESET_LABELS =
+/**
+ * Preset roles offered as multi-select chips on the setup screen, as
+ * stable preset id to localized label resource. The id is what gets
+ * stored on the member, never the localized label, so a preset keeps
+ * its meaning in every UI language (legacy stored labels are still
+ * recognized by [RoomRoles]).
+ */
+internal val ROLE_PRESETS: List<Pair<String, Int>> =
     listOf(
-        R.string.sod_room_role_coordinator,
-        R.string.sod_room_role_planner,
-        R.string.sod_room_role_architect,
-        R.string.sod_room_role_implementer,
-        R.string.sod_room_role_reviewer,
-        R.string.sod_room_role_code_reviewer,
-        R.string.sod_room_role_ui_reviewer,
-        R.string.sod_room_role_auditor,
-        R.string.sod_room_role_tester,
-        R.string.sod_room_role_debugger,
-        R.string.sod_room_role_security,
-        R.string.sod_room_role_researcher,
-        R.string.sod_room_role_writer,
-        R.string.sod_room_role_translator,
-        R.string.sod_room_role_ui_designer,
-        R.string.sod_room_role_devops,
-        R.string.sod_room_role_data,
+        RoomRoles.COORDINATOR_ID to R.string.sod_room_role_coordinator,
+        RoomRoles.PLANNER_ID to R.string.sod_room_role_planner,
+        "architect" to R.string.sod_room_role_architect,
+        RoomRoles.IMPLEMENTER_ID to R.string.sod_room_role_implementer,
+        "reviewer" to R.string.sod_room_role_reviewer,
+        RoomRoles.CODE_REVIEWER_ID to R.string.sod_room_role_code_reviewer,
+        RoomRoles.UI_REVIEWER_ID to R.string.sod_room_role_ui_reviewer,
+        "auditor" to R.string.sod_room_role_auditor,
+        "tester" to R.string.sod_room_role_tester,
+        "debugger" to R.string.sod_room_role_debugger,
+        "security" to R.string.sod_room_role_security,
+        "researcher" to R.string.sod_room_role_researcher,
+        "writer" to R.string.sod_room_role_writer,
+        "translator" to R.string.sod_room_role_translator,
+        "ui-designer" to R.string.sod_room_role_ui_designer,
+        "devops" to R.string.sod_room_role_devops,
+        "data" to R.string.sod_room_role_data,
     )
 
 /**
@@ -486,7 +492,7 @@ private fun MemberSetupDialog(
 ) {
     val profiles by viewModel.accountProfiles.collectAsState(initial = emptyList())
     val catalogState by viewModel.catalog.collectAsState()
-    val presetLabels = ROLE_PRESET_LABELS.map { stringResource(it) }
+    val presets = ROLE_PRESETS.map { (id, labelRes) -> id to stringResource(labelRes) }
     val stateKey = initialMember?.id
     var roomTitle by remember(stateKey) { mutableStateOf(roomName) }
     var toolId by remember(stateKey) { mutableStateOf(initialMember?.toolId ?: "opencode") }
@@ -494,7 +500,7 @@ private fun MemberSetupDialog(
     // Editing starts from the member's own account; a new member starts
     // untouched so the first saved account of the provider is preselected.
     var accountTouched by remember(stateKey) { mutableStateOf(initialMember != null) }
-    val initialRoles = remember(stateKey) { splitMemberRoles(initialMember?.role ?: "", presetLabels) }
+    val initialRoles = remember(stateKey) { splitMemberRoles(initialMember?.role ?: "") }
     var selectedRoles by remember(stateKey) { mutableStateOf(initialRoles.first) }
     var customRole by remember(stateKey) { mutableStateOf(initialRoles.second) }
     var modelChoice by remember(stateKey) { mutableStateOf(initialModelChoice(initialMember)) }
@@ -661,7 +667,7 @@ private fun MemberSetupDialog(
                 }
                 if (step == 2) {
                     MemberRoleSection(
-                        presetLabels = presetLabels,
+                        presets = presets,
                         selectedRoles = selectedRoles,
                         onSelectedRolesChange = { selectedRoles = it },
                         customRole = customRole,
@@ -723,7 +729,7 @@ private fun MemberSetupDialog(
                                 accountChoice = accountChoice,
                                 autoSourceLabel = autoSourceLabel,
                                 initialMember = initialMember,
-                                presetLabels = presetLabels,
+                                presetIds = presets.map { it.first },
                                 selectedRoles = selectedRoles,
                                 customRole = customRole,
                                 modelChoice = modelChoice,
@@ -852,7 +858,7 @@ private fun MemberPermissionSection(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemberRoleSection(
-    presetLabels: List<String>,
+    presets: List<Pair<String, String>>,
     selectedRoles: Set<String>,
     onSelectedRolesChange: (Set<String>) -> Unit,
     customRole: String,
@@ -867,15 +873,15 @@ private fun MemberRoleSection(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        presetLabels.forEach { label ->
+        presets.forEach { (id, label) ->
             FilterChip(
-                selected = label in selectedRoles,
+                selected = id in selectedRoles,
                 onClick = {
                     onSelectedRolesChange(
-                        if (label in selectedRoles) {
-                            selectedRoles - label
+                        if (id in selectedRoles) {
+                            selectedRoles - id
                         } else {
-                            selectedRoles + label
+                            selectedRoles + id
                         },
                     )
                 },
@@ -899,7 +905,7 @@ private data class MemberSetupDraft(
     val accountChoice: ProfileChoice?,
     val autoSourceLabel: String,
     val initialMember: MemberEntity?,
-    val presetLabels: List<String>,
+    val presetIds: List<String>,
     val selectedRoles: Set<String>,
     val customRole: String,
     val modelChoice: ModelChoice,
@@ -932,7 +938,7 @@ private fun buildMemberSetup(draft: MemberSetupDraft): MemberSetup? {
         mentionSlug = slug,
         role =
             joinMemberRoles(
-                selectedPresets = draft.presetLabels.filter { it in draft.selectedRoles },
+                selectedPresets = draft.presetIds.filter { it in draft.selectedRoles },
                 customRole = draft.customRole,
             ),
         toolId = draft.toolId,

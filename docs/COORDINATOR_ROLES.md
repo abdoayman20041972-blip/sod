@@ -68,6 +68,15 @@ and the ready list is a starting point, not a restriction: a free-text
 custom role is always allowed. The member's name is the call/@ name; the
 role never replaces it.
 
+Storage is language-independent: the setup screen stores each selected
+preset's stable id (`coordinator`, `code-reviewer`, …), never the
+localized chip label, and the member list renders the id back in the
+current UI language. Members stored before ids carry a localized label;
+those legacy labels are recognized in all 11 locales. Recognition is
+exact per comma-separated segment — free text that merely contains a
+preset word (e.g. "مساعد منسق المشروع") names no preset and never makes
+its member the coordinator.
+
 ## Coordinator routing
 
 - Routing stays deterministic and mention-based: a reply that names the
@@ -80,6 +89,15 @@ role never replaces it.
   coordinator → code reviewer and/or UI reviewer → coordinator → executor
   for a fix round → … until the coordinator's reply names no next member
   and reports the result to the owner.
+- The coordinator may name several members in one reply: all of them run
+  (sequentially, one writer at a time) before the inspection turns, an
+  external directed member's answer also returns to the coordinator, and
+  a coordinator reply naming no next member ends the cycle — queued
+  member-initiated work is dropped, so nothing runs after "done", while
+  turns the owner queued directly are untouched.
+- A read-only chain stays read-only: an `@all` turn, and everything
+  routed out of it — coordinator inspection and directing included —
+  never escalates to a write turn.
 - The owner may still address any member directly with @mention; the
   coordinator directs the chain, it does not lock the owner out of it.
 - A room without a coordinator still works as a plain @mention chain
@@ -92,10 +110,11 @@ role never replaces it.
 Removing the counter does not mean a room can spin forever unnoticed.
 Protection targets stuck loops, not long legitimate work:
 
-- **Repeated-reply detection:** if the chain starts repeating itself —
-  the same member returning the same reply, or members passing the same
-  work back and forth with no progress — the room stops the chain and
-  surfaces it to the owner instead of continuing silently.
+- **Repeated-reply detection, narrow:** only a member repeating its own
+  immediately previous reply, in a form that would route the same work
+  onward again, is blocked — and only that routing is dropped, with a
+  visible note; other queued turns still run. A repeated final answer
+  routes nothing and is not a loop.
 - **Stop button:** the owner can stop the room at any moment, mid-chain
   included. Stopping keeps every completed turn in the transcript.
 - **Timeouts:** a member turn that does not answer within its timeout
@@ -137,9 +156,9 @@ apostrophes escaped for Android string resources.
 
 Decisions still the owner's:
 
-- What exactly counts as a repeated reply (exact duplicate only, or the
-  same member cycling a set number of times) and whether detection stops
-  the chain outright or first asks the coordinator to break the loop.
+- Whether repeated-reply detection should widen beyond the narrow
+  same-member immediate repeat now implemented (e.g. members cycling
+  the same work with varying wording).
 - Per-turn timeout durations, and whether they differ by member type
   (official tool, web member, bridge).
 - Whether a new room should be pre-filled with the four core roles as a

@@ -5,23 +5,32 @@ package com.yugahashimoto.andcode.feature.room
  * distributes the work, inspects every reply, and directs who acts next;
  * an implementer; a code reviewer; a UI reviewer; and the rest of the
  * preset roles the setup screen already offered. Roles stay owner-assigned:
- * the stored role text on a member is the English or Arabic preset label
- * (several may be stored, comma-joined, plus free text), and this object
- * only recognizes those labels and supplies the role prompt injected into
- * the member's context packet. A free-text role that names no preset gets
- * no injected prompt and behaves exactly as before.
+ * the setup screen stores the stable preset id (several may be stored,
+ * comma-joined, plus free text), never the localized chip label, so a
+ * preset means the same in every UI language. Members stored before ids
+ * carry a localized label instead; [RoomRole.localizedLabels] recognizes
+ * those legacy labels in all 11 locales. Recognition is exact per
+ * comma-separated segment: free text that merely contains a preset word
+ * ("مساعد منسق المشروع") names no preset, gets no injected prompt, and
+ * never makes its member the coordinator.
  */
 data class RoomRole(
     /** Stable preset id, e.g. "coordinator", "code-reviewer". */
     val id: String,
-    /** English preset label as stored in the member's role text. */
+    /** English preset label (legacy stored form) in the member's role text. */
     val englishLabel: String,
-    /** Arabic preset label as stored in the member's role text. */
+    /** Arabic preset label (legacy stored form) in the member's role text. */
     val arabicLabel: String,
     /** Instructions injected into the member's packet for this role. */
     val prompt: String,
     /** Extra stored spellings that also name this role. */
     val aliases: List<String> = emptyList(),
+    /**
+     * Legacy stored labels: the localized chip text older setup screens
+     * saved instead of the stable id, in every locale that carries
+     * `sod_room_role_*`. Recognized exactly, segment by segment.
+     */
+    val localizedLabels: List<String> = emptyList(),
 )
 
 object RoomRoles {
@@ -38,6 +47,11 @@ object RoomRoles {
                 id = COORDINATOR_ID,
                 englishLabel = "Coordinator",
                 arabicLabel = "منسق",
+                localizedLabels =
+                    listOf(
+                    "সমন্বয়কারী", "Coordinador", "هماهنگ‌کننده", "Coordinateur", "コーディネーター", "Coordenador",
+                    "Координатор", "Koordinatör", "协调员",
+                    ),
                 prompt =
                     "You coordinate this room: break the task down, hand each part to the right " +
                         "member by mentioning them (@slug), and after every reply inspect the result " +
@@ -51,6 +65,11 @@ object RoomRoles {
                 id = PLANNER_ID,
                 englishLabel = "Planner",
                 arabicLabel = "مخطط",
+                localizedLabels =
+                    listOf(
+                    "পরিকল্পনাকারী", "Planificador", "برنامه‌ریز", "Planificateur", "プランナー", "Planejador",
+                    "Планировщик", "Planlayıcı", "规划员",
+                    ),
                 prompt =
                     "You plan and coordinate this room: turn the task into ordered steps, hand each " +
                         "step to the right member by mentioning them (@slug), and after every reply " +
@@ -63,6 +82,11 @@ object RoomRoles {
                 id = "architect",
                 englishLabel = "Architect",
                 arabicLabel = "مهندس معماري",
+                localizedLabels =
+                    listOf(
+                    "স্থপতি", "Arquitecto", "معمار", "Architecte", "アーキテクト", "Arquiteto", "Архитектор", "Mimar",
+                    "架构师",
+                    ),
                 prompt =
                     "You own the architecture: decide structure, boundaries, and trade-offs before " +
                         "implementation, keep the design as simple as the task allows, and state the " +
@@ -72,6 +96,11 @@ object RoomRoles {
                 id = IMPLEMENTER_ID,
                 englishLabel = "Implementer",
                 arabicLabel = "منفذ",
+                localizedLabels =
+                    listOf(
+                    "বাস্তবায়নকারী", "Implementador", "مجری", "Implémenteur", "実装者", "Исполнитель", "Uygulayıcı",
+                    "实现者",
+                    ),
                 prompt =
                     "You implement the part handed to you: make the change, verify it as far as you " +
                         "can, and report what you did, what you verified, and what remains open. " +
@@ -82,6 +111,11 @@ object RoomRoles {
                 id = CODE_REVIEWER_ID,
                 englishLabel = "Code reviewer",
                 arabicLabel = "مراجع كود",
+                localizedLabels =
+                    listOf(
+                    "কোড পর্যালোচক", "Revisor de código", "بازبین کد", "Relecteur de code", "コードレビュアー",
+                    "Рецензент кода", "Kod incelemecisi", "代码审查员",
+                    ),
                 prompt =
                     "You review code: read the actual diff, hunt for correctness, security, and " +
                         "regression problems, and report findings with file, line, a concrete " +
@@ -93,6 +127,11 @@ object RoomRoles {
                 id = UI_REVIEWER_ID,
                 englishLabel = "UI reviewer",
                 arabicLabel = "مراجع واجهات",
+                localizedLabels =
+                    listOf(
+                    "مراجع واجهة", "UI পর্যালোচক", "Revisor de UI", "بازبین رابط کاربری", "Relecteur d'interface",
+                    "UIレビュアー", "Рецензент интерфейса", "Arayüz incelemecisi", "UI 审查员",
+                    ),
                 prompt =
                     "You review the interface: layout, flow, wording, RTL and Arabic rendering, " +
                         "accessibility, and whether every control the user needs is present and " +
@@ -104,6 +143,10 @@ object RoomRoles {
                 id = "reviewer",
                 englishLabel = "Reviewer",
                 arabicLabel = "مراجع",
+                localizedLabels =
+                    listOf(
+                    "পর্যালোচক", "Revisor", "بازبین", "Relecteur", "レビュアー", "Рецензент", "İncelemeci", "审查员",
+                    ),
                 prompt =
                     "You review the work handed to you against its stated goal: check the claims " +
                         "against the evidence, name what is wrong or unproven, and separate " +
@@ -113,6 +156,10 @@ object RoomRoles {
                 id = "auditor",
                 englishLabel = "Auditor",
                 arabicLabel = "مدقق",
+                localizedLabels =
+                    listOf(
+                    "নিরীক্ষক", "حسابرس", "Auditeur", "監査者", "Аудитор", "Denetçi", "审计员",
+                    ),
                 prompt =
                     "You audit: verify records, numbers, and claims against their sources, flag " +
                         "every mismatch you find, and never sign off on something you did not check.",
@@ -121,6 +168,10 @@ object RoomRoles {
                 id = "tester",
                 englishLabel = "Testing",
                 arabicLabel = "اختبار",
+                localizedLabels =
+                    listOf(
+                    "পরীক্ষা", "Pruebas", "آزمایش", "Tests", "テスト", "Testes", "Тестирование", "Test", "测试",
+                    ),
                 prompt =
                     "You test: run the relevant checks, reproduce failures before reporting them, " +
                         "and report exactly what passed, what failed, and what you could not run.",
@@ -130,6 +181,10 @@ object RoomRoles {
                 id = "debugger",
                 englishLabel = "Debugger",
                 arabicLabel = "مصحح أخطاء",
+                localizedLabels =
+                    listOf(
+                    "ডিবাগার", "Depurador", "اشکال‌زدا", "Débogueur", "デバッガー", "Отладчик", "Hata ayıklayıcı", "调试员",
+                    ),
                 prompt =
                     "You debug: reproduce the failure, isolate the root cause with evidence, and " +
                         "report the cause and the smallest fix; do not guess at causes you have " +
@@ -140,6 +195,11 @@ object RoomRoles {
                 id = "security",
                 englishLabel = "Security",
                 arabicLabel = "أمن",
+                localizedLabels =
+                    listOf(
+                    "নিরাপত্তা", "Seguridad", "امنیت", "Sécurité", "セキュリティ", "Segurança", "Безопасность", "Güvenlik",
+                    "安全",
+                    ),
                 prompt =
                     "You watch security: look for credential exposure, unsafe permissions, " +
                         "injection and data-leak paths, and report each risk with how it could be " +
@@ -149,6 +209,12 @@ object RoomRoles {
                 id = "researcher",
                 englishLabel = "Internet researcher",
                 arabicLabel = "باحث إنترنت",
+                localizedLabels =
+                    listOf(
+                    "ইন্টারনেট গবেষক", "Investigador de internet", "پژوهشگر اینترنت", "Chercheur internet",
+                    "インターネット調査", "Pesquisador de internet", "Интернет-исследователь", "İnternet araştırmacısı",
+                    "互联网研究员",
+                    ),
                 prompt =
                     "You research: find current, primary sources, separate verified facts from " +
                         "claims, and report findings with their sources and dates.",
@@ -158,6 +224,10 @@ object RoomRoles {
                 id = "writer",
                 englishLabel = "Writer",
                 arabicLabel = "كاتب",
+                localizedLabels =
+                    listOf(
+                    "লেখক", "Escritor", "نویسنده", "Rédacteur", "ライター", "Писатель", "Yazar", "作者",
+                    ),
                 prompt =
                     "You write: produce clear text in the requested language and tone, keep it as " +
                         "short as the content allows, and flag anything you could not verify.",
@@ -166,6 +236,10 @@ object RoomRoles {
                 id = "translator",
                 englishLabel = "Translator",
                 arabicLabel = "مترجم",
+                localizedLabels =
+                    listOf(
+                    "অনুবাদক", "Traductor", "Traducteur", "翻訳者", "Tradutor", "Переводчик", "Çevirmen", "翻译",
+                    ),
                 prompt =
                     "You translate: keep meaning, terminology, and tone faithful to the source, " +
                         "stay consistent with the room's established terms, and flag passages " +
@@ -175,6 +249,11 @@ object RoomRoles {
                 id = "ui-designer",
                 englishLabel = "UI designer",
                 arabicLabel = "مصمم واجهات",
+                localizedLabels =
+                    listOf(
+                    "UI ডিজাইনার", "Diseñador de UI", "طراح رابط کاربری", "Designer UI", "UIデザイナー", "Designer de UI",
+                    "UI-дизайнер", "UI tasarımcısı", "UI 设计师",
+                    ),
                 prompt =
                     "You design the interface: layout, hierarchy, and interaction flow, with RTL " +
                         "and Arabic text as first-class cases, and you explain each choice in " +
@@ -185,6 +264,10 @@ object RoomRoles {
                 id = "devops",
                 englishLabel = "DevOps",
                 arabicLabel = "تشغيل ونشر",
+                localizedLabels =
+                    listOf(
+
+                    ),
                 prompt =
                     "You handle build, release, and deployment: verify the artifact and its " +
                         "signing before promising an install, keep CI honest, and report exactly " +
@@ -195,6 +278,11 @@ object RoomRoles {
                 id = "data",
                 englishLabel = "Data analyst",
                 arabicLabel = "محلل بيانات",
+                localizedLabels =
+                    listOf(
+                    "ডেটা বিশ্লেষক", "Analista de datos", "تحلیلگر داده", "Analyste de données", "データアナリスト",
+                    "Analista de dados", "Аналитик данных", "Veri analisti", "数据分析师",
+                    ),
                 prompt =
                     "You analyze data: state where the numbers came from, show the calculation, " +
                         "and separate measured results from estimates.",
@@ -210,8 +298,8 @@ object RoomRoles {
 
     /**
      * True when [member] carries the coordinator function: the room leader,
-     * or a stored role naming the Coordinator or Planner preset in English
-     * or Arabic. External members are excluded by the engine, which never
+     * or a stored role naming the Coordinator or Planner preset exactly
+     * (stable id or a legacy label in any locale). External members are excluded by the engine, which never
      * lets an external member lead or coordinate.
      */
     fun isCoordinator(member: RoomMember): Boolean =
@@ -219,56 +307,29 @@ object RoomRoles {
             rolesFor(member.role).any { it.id == COORDINATOR_ID || it.id == PLANNER_ID }
 
     /**
-     * The preset roles named by stored [roleText] (English labels, Arabic
-     * labels, ids, or known aliases), in the order they appear in the text.
-     * A longer label wins over a shorter one it contains, so "مراجع كود"
-     * is the code reviewer only, not also the plain reviewer.
+     * The preset roles named by stored [roleText], in text order. A segment
+     * (comma/semicolon/newline separated) names a preset only when the whole
+     * segment is exactly its stable id, English or Arabic label, a legacy
+     * localized label, or a known alias — so "Code reviewer" is the code
+     * reviewer only, and free text containing a preset word names nothing.
      */
-    fun rolesFor(roleText: String): List<RoomRole> {
-        val normalized = normalize(roleText)
-        if (normalized.isEmpty()) return emptyList()
-        val padded = " $normalized "
-        val matches = mutableListOf<Match>()
-        for (role in all) {
-            val names = listOf(role.id, role.englishLabel, role.arabicLabel) + role.aliases
-            for (name in names) {
-                val alias = normalize(name)
-                if (alias.isEmpty()) continue
-                matches += findMatches(role, alias, padded)
-            }
-        }
-        val accepted = mutableListOf<Match>()
-        for (match in matches.sortedWith(compareByDescending<Match> { it.end - it.start }.thenBy { it.start })) {
-            if (accepted.none { match.start < it.end && it.start < match.end }) {
-                accepted += match
-            }
-        }
-        return accepted.sortedBy { it.start }.map { it.role }.distinctBy { it.id }
-    }
+    fun rolesFor(roleText: String): List<RoomRole> =
+        roleText.split(Regex("[,،;؛\n]"))
+            .mapNotNull { roleForSegment(it) }
+            .distinctBy { it.id }
 
-    /** Every occurrence of [alias] naming [role] in the padded text. */
-    private fun findMatches(
-        role: RoomRole,
-        alias: String,
-        padded: String,
-    ): List<Match> {
-        val found = mutableListOf<Match>()
-        // Also catch the Arabic conjunction glued to the label
-        // ("ومراجع واجهات"), common in free-text role descriptions.
-        for (needle in listOf(" $alias ", " و$alias ")) {
-            var from = 0
-            while (true) {
-                val at = padded.indexOf(needle, from)
-                if (at < 0) break
-                // Span the label itself, not its separator spaces:
-                // adjacent labels share one space, and counting it
-                // would make the second label look overlapping.
-                val labelStart = at + (needle.length - alias.length - 1)
-                found += Match(role, labelStart, labelStart + alias.length)
-                from = at + 1
-            }
+    /** The preset [segment] names exactly, or null for free text. */
+    fun roleForSegment(segment: String): RoomRole? {
+        val normalized = normalize(segment)
+        if (normalized.isEmpty()) return null
+        // The Arabic conjunction glued to a whole-segment label
+        // ("ومراجع واجهات") still names that preset, and only that.
+        val candidates = listOf(normalized, normalized.removePrefix("و"))
+        return all.firstOrNull { role ->
+            val names = listOf(role.id, role.englishLabel, role.arabicLabel) +
+                role.aliases + role.localizedLabels
+            names.any { normalize(it) in candidates }
         }
-        return found
     }
 
     /**
@@ -298,12 +359,6 @@ object RoomRoles {
     private fun formatPrompt(roles: List<RoomRole>): String? =
         roles.takeIf { it.isNotEmpty() }
             ?.joinToString("\n") { "${it.englishLabel}: ${it.prompt}" }
-
-    private data class Match(
-        val role: RoomRole,
-        val start: Int,
-        val end: Int,
-    )
 
     /**
      * Matching normal form: lowercase, Arabic diacritics and tatweel
