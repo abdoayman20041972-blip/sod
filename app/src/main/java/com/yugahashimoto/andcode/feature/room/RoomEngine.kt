@@ -151,6 +151,15 @@ class RoomEngine(
          * of a directed member still waiting to run.
          */
         val coordinatorDirected: Boolean = false,
+        /**
+         * True for the coordinator's inspection turn (including its
+         * resume after a directed external member). At most one such
+         * turn is queued: later directed replies merge into it, so the
+         * coordinator inspects the whole batch once and its directing
+         * reply can neither be cancelled by a stale second inspection
+         * nor run a directed member twice.
+         */
+        val coordinatorInspection: Boolean = false,
     )
 
     suspend fun submitUserMessage(text: String): RoomRunOutcome =
@@ -474,7 +483,7 @@ class RoomEngine(
         val coordinator = coordinatorMember
         return when {
             RoomTools.isExternal(item.member.toolId) -> {
-                handleExternalReply(item, queue)
+                handleExternalReply(item, result.text, queue)
                 null
             }
             // Narrow loop guard: the same member repeating its own
@@ -535,11 +544,21 @@ class RoomEngine(
      */
     private fun handleExternalReply(
         item: WorkItem,
+        replyText: String,
         queue: ArrayDeque<WorkItem>,
     ) {
         item.resume?.let { resume ->
             if (item.coordinatorDirected) {
-                queue += resume
+                // Merge into a queued inspection instead of queueing a
+                // second coordinator turn behind it.
+                val merged =
+                    mergeIntoQueuedInspection(
+                        queue,
+                        "@${item.member.mentionSlug} (external) also replied; " +
+                            "inspect that reply too.\n\nReply:\n$replyText",
+                        item.readOnly,
+                    )
+                if (!merged) queue += resume.copy(coordinatorInspection = true)
             } else {
                 queue.addFirst(resume)
             }
@@ -586,7 +605,13 @@ class RoomEngine(
         state: RunState,
     ) {
         val directed = !MentionParser.isFinalReply(replyText) && routeMentions(item, replyText, queue, state, forceResume = true)
-        if (!directed) queue.removeAll { it.memberInitiated }
+        if (directed) {
+            // Directing supersedes any stale queued inspection: it must
+            // not run after this and cancel or repeat the directing.
+            queue.removeAll { it.coordinatorInspection }
+        } else {
+            queue.removeAll { it.memberInitiated }
+        }
     }
 
     /**
@@ -603,6 +628,18 @@ class RoomEngine(
         queue: ArrayDeque<WorkItem>,
         state: RunState,
     ) {
+        // One inspection per batch: a later directed reply merges into
+        // the queued inspection instead of queueing a second coordinator
+        // turn behind it, whose end/repeat/re-direct would cancel,
+        // drop, or duplicate the first inspection's directing.
+        val merged =
+            mergeIntoQueuedInspection(
+                queue,
+                "@${item.member.mentionSlug} also replied; inspect that reply too." +
+                    "\n\nReply:\n$replyText",
+                item.readOnly,
+            )
+        if (merged) return
         if (policy.maxHops > 0 && state.hops >= policy.maxHops) {
             state.limitReason = RoomStopReason.HOP_LIMIT
             return
@@ -626,7 +663,28 @@ class RoomEngine(
                 // coordinator.
                 readOnly = item.readOnly || forceReadOnly,
                 memberInitiated = true,
+                coordinatorInspection = true,
             )
+    }
+
+    /**
+     * Merges [note] into the queued coordinator inspection, if any, and
+     * reports whether it did. Read-only only ever tightens.
+     */
+    private fun mergeIntoQueuedInspection(
+        queue: ArrayDeque<WorkItem>,
+        note: String,
+        readOnly: Boolean,
+    ): Boolean {
+        val index = queue.indexOfFirst { it.coordinatorInspection }
+        if (index < 0) return false
+        val existing = queue[index]
+        queue[index] =
+            existing.copy(
+                taskText = existing.taskText + "\n\n" + note,
+                readOnly = existing.readOnly || readOnly || forceReadOnly,
+            )
+        return true
     }
 
     /**

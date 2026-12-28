@@ -373,6 +373,77 @@ class RoomEngineCoordinatorTest {
         }
 
     @Test
+    fun `coordinator directing two members then a third runs the third once`() =
+        runTest {
+            val fake =
+                gateway(
+                    "coord" to
+                        listOf(
+                            RoomTurnResult.Reply("@a @b اشتغلوا"),
+                            RoomTurnResult.Reply("@c أكمل"),
+                            RoomTurnResult.Reply("تمام، انتهى"),
+                        ),
+                    "a" to listOf(RoomTurnResult.Reply("a done")),
+                    "b" to listOf(RoomTurnResult.Reply("b done")),
+                    "c" to listOf(RoomTurnResult.Reply("c done")),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(
+                        member("coord", role = "coordinator"),
+                        member("a", role = "implementer"),
+                        member("b", role = "code-reviewer"),
+                        member("c", role = "ui-reviewer"),
+                    ),
+                    gateway = fake,
+                )
+            val outcome = engine.submitUserMessage("@coord وزّع")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            // One merged inspection of both replies directs c exactly
+            // once: no stale second inspection cancels, drops, or
+            // repeats that directing.
+            assertEquals(
+                listOf("coord", "a", "b", "coord", "c", "coord"),
+                fake.requests.map { it.member.mentionSlug },
+            )
+            assertEquals(1, fake.requests.count { it.member.mentionSlug == "c" })
+        }
+
+    @Test
+    fun `coordinator directing two external members then a third runs the third once`() =
+        runTest {
+            val fake =
+                gateway(
+                    "coord" to
+                        listOf(
+                            RoomTurnResult.Reply("@ext1 @ext2 اشتغلوا"),
+                            RoomTurnResult.Reply("@c أكمل"),
+                            RoomTurnResult.Reply("تمام، انتهى"),
+                        ),
+                    "ext1" to listOf(RoomTurnResult.Reply("ext1 done")),
+                    "ext2" to listOf(RoomTurnResult.Reply("ext2 done")),
+                    "c" to listOf(RoomTurnResult.Reply("c done")),
+                )
+            val engine =
+                RoomEngine(
+                    listOf(
+                        member("coord", role = "coordinator"),
+                        member("ext1", toolId = "external:muse", role = "reviewer"),
+                        member("ext2", toolId = "external:claude", role = "reviewer"),
+                        member("c", role = "implementer"),
+                    ),
+                    gateway = fake,
+                )
+            val outcome = engine.submitUserMessage("@coord وزّع")
+            assertEquals(RoomStopReason.COMPLETED, outcome.reason)
+            assertEquals(
+                listOf("coord", "ext1", "ext2", "coord", "c", "coord"),
+                fake.requests.map { it.member.mentionSlug },
+            )
+            assertEquals(1, fake.requests.count { it.member.mentionSlug == "c" })
+        }
+
+    @Test
     fun `all mention stays read only through coordinator directing`() =
         runTest {
             val fake =
