@@ -38,7 +38,7 @@ import java.security.MessageDigest
  * The engine knows nothing about Android, runtimes, or accounts. A
  * [RoomAgentGateway] runs one member turn; Phase 5a tests drive it with fakes.
  */
-@Suppress("LongParameterList", "LargeClass") // Engine wiring plus coordinator routing in one sequential owner.
+@Suppress("LongParameterList", "LargeClass", "TooManyFunctions") // Engine wiring plus coordinator routing in one sequential owner.
 class RoomEngine(
     members: List<RoomMember>,
     private val policy: RoomPolicy = RoomPolicy(),
@@ -554,8 +554,7 @@ class RoomEngine(
                 val merged =
                     mergeIntoQueuedInspection(
                         queue,
-                        "@${item.member.mentionSlug} (external) also replied; " +
-                            "inspect that reply too.\n\nReply:\n$replyText",
+                        "@${item.member.mentionSlug} (external) also replied; inspect that reply too.\n\nReply:\n$replyText",
                         item.readOnly,
                     )
                 if (!merged) queue += resume.copy(coordinatorInspection = true)
@@ -635,8 +634,7 @@ class RoomEngine(
         val merged =
             mergeIntoQueuedInspection(
                 queue,
-                "@${item.member.mentionSlug} also replied; inspect that reply too." +
-                    "\n\nReply:\n$replyText",
+                "@${item.member.mentionSlug} also replied; inspect that reply too.\n\nReply:\n$replyText",
                 item.readOnly,
             )
         if (merged) return
