@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -55,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -416,24 +419,32 @@ private fun initialModelChoice(initialMember: MemberEntity?): ModelChoice =
 
 private enum class MemberSetupMode { CREATE_ROOM, ADD_MEMBER, EDIT_MEMBER }
 
-/** Preset roles offered as multi-select chips on the setup screen. */
-private val ROLE_PRESET_LABELS =
+/**
+ * Preset roles offered as multi-select chips on the setup screen, as
+ * stable preset id to localized label resource. The id is what gets
+ * stored on the member, never the localized label, so a preset keeps
+ * its meaning in every UI language (legacy stored labels are still
+ * recognized by [RoomRoles]).
+ */
+internal val ROLE_PRESETS: List<Pair<String, Int>> =
     listOf(
-        R.string.sod_room_role_coordinator,
-        R.string.sod_room_role_planner,
-        R.string.sod_room_role_architect,
-        R.string.sod_room_role_implementer,
-        R.string.sod_room_role_reviewer,
-        R.string.sod_room_role_auditor,
-        R.string.sod_room_role_tester,
-        R.string.sod_room_role_debugger,
-        R.string.sod_room_role_security,
-        R.string.sod_room_role_researcher,
-        R.string.sod_room_role_writer,
-        R.string.sod_room_role_translator,
-        R.string.sod_room_role_ui_designer,
-        R.string.sod_room_role_devops,
-        R.string.sod_room_role_data,
+        RoomRoles.COORDINATOR_ID to R.string.sod_room_role_coordinator,
+        RoomRoles.PLANNER_ID to R.string.sod_room_role_planner,
+        "architect" to R.string.sod_room_role_architect,
+        RoomRoles.IMPLEMENTER_ID to R.string.sod_room_role_implementer,
+        "reviewer" to R.string.sod_room_role_reviewer,
+        RoomRoles.CODE_REVIEWER_ID to R.string.sod_room_role_code_reviewer,
+        RoomRoles.UI_REVIEWER_ID to R.string.sod_room_role_ui_reviewer,
+        "auditor" to R.string.sod_room_role_auditor,
+        "tester" to R.string.sod_room_role_tester,
+        "debugger" to R.string.sod_room_role_debugger,
+        "security" to R.string.sod_room_role_security,
+        "researcher" to R.string.sod_room_role_researcher,
+        "writer" to R.string.sod_room_role_writer,
+        "translator" to R.string.sod_room_role_translator,
+        "ui-designer" to R.string.sod_room_role_ui_designer,
+        "devops" to R.string.sod_room_role_devops,
+        "data" to R.string.sod_room_role_data,
     )
 
 /**
@@ -481,7 +492,7 @@ private fun MemberSetupDialog(
 ) {
     val profiles by viewModel.accountProfiles.collectAsState(initial = emptyList())
     val catalogState by viewModel.catalog.collectAsState()
-    val presetLabels = ROLE_PRESET_LABELS.map { stringResource(it) }
+    val presets = ROLE_PRESETS.map { (id, labelRes) -> id to stringResource(labelRes) }
     val stateKey = initialMember?.id
     var roomTitle by remember(stateKey) { mutableStateOf(roomName) }
     var toolId by remember(stateKey) { mutableStateOf(initialMember?.toolId ?: "opencode") }
@@ -489,7 +500,7 @@ private fun MemberSetupDialog(
     // Editing starts from the member's own account; a new member starts
     // untouched so the first saved account of the provider is preselected.
     var accountTouched by remember(stateKey) { mutableStateOf(initialMember != null) }
-    val initialRoles = remember(stateKey) { splitMemberRoles(initialMember?.role ?: "", presetLabels) }
+    val initialRoles = remember(stateKey) { splitMemberRoles(initialMember?.role ?: "") }
     var selectedRoles by remember(stateKey) { mutableStateOf(initialRoles.first) }
     var customRole by remember(stateKey) { mutableStateOf(initialRoles.second) }
     var modelChoice by remember(stateKey) { mutableStateOf(initialModelChoice(initialMember)) }
@@ -656,7 +667,7 @@ private fun MemberSetupDialog(
                 }
                 if (step == 2) {
                     MemberRoleSection(
-                        presetLabels = presetLabels,
+                        presets = presets,
                         selectedRoles = selectedRoles,
                         onSelectedRolesChange = { selectedRoles = it },
                         customRole = customRole,
@@ -718,7 +729,7 @@ private fun MemberSetupDialog(
                                 accountChoice = accountChoice,
                                 autoSourceLabel = autoSourceLabel,
                                 initialMember = initialMember,
-                                presetLabels = presetLabels,
+                                presetIds = presets.map { it.first },
                                 selectedRoles = selectedRoles,
                                 customRole = customRole,
                                 modelChoice = modelChoice,
@@ -847,7 +858,7 @@ private fun MemberPermissionSection(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MemberRoleSection(
-    presetLabels: List<String>,
+    presets: List<Pair<String, String>>,
     selectedRoles: Set<String>,
     onSelectedRolesChange: (Set<String>) -> Unit,
     customRole: String,
@@ -862,15 +873,15 @@ private fun MemberRoleSection(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        presetLabels.forEach { label ->
+        presets.forEach { (id, label) ->
             FilterChip(
-                selected = label in selectedRoles,
+                selected = id in selectedRoles,
                 onClick = {
                     onSelectedRolesChange(
-                        if (label in selectedRoles) {
-                            selectedRoles - label
+                        if (id in selectedRoles) {
+                            selectedRoles - id
                         } else {
-                            selectedRoles + label
+                            selectedRoles + id
                         },
                     )
                 },
@@ -894,7 +905,7 @@ private data class MemberSetupDraft(
     val accountChoice: ProfileChoice?,
     val autoSourceLabel: String,
     val initialMember: MemberEntity?,
-    val presetLabels: List<String>,
+    val presetIds: List<String>,
     val selectedRoles: Set<String>,
     val customRole: String,
     val modelChoice: ModelChoice,
@@ -927,7 +938,7 @@ private fun buildMemberSetup(draft: MemberSetupDraft): MemberSetup? {
         mentionSlug = slug,
         role =
             joinMemberRoles(
-                selectedPresets = draft.presetLabels.filter { it in draft.selectedRoles },
+                selectedPresets = draft.presetIds.filter { it in draft.selectedRoles },
                 customRole = draft.customRole,
             ),
         toolId = draft.toolId,
@@ -1365,6 +1376,7 @@ fun RoomScreen(
     var showAddMember by remember { mutableStateOf(false) }
     var showMembersSheet by remember { mutableStateOf(false) }
     var showAuditSheet by remember { mutableStateOf(false) }
+    var showLimitsDialog by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<MemberEntity?>(null) }
     var deletingMember by remember { mutableStateOf<MemberEntity?>(null) }
     var deleteError by remember { mutableStateOf<MemberSetupResult?>(null) }
@@ -1386,6 +1398,7 @@ fun RoomScreen(
                 onAddMember = { showAddMember = true },
                 onShowMembers = { showMembersSheet = true },
                 onShowAudit = { showAuditSheet = true },
+                onShowLimits = { showLimitsDialog = true },
             )
         },
     ) { padding ->
@@ -1508,6 +1521,17 @@ fun RoomScreen(
                 viewModel.exportAudit(room.id, room.title, format, filter, onExported)
             },
             onDismiss = { showAuditSheet = false },
+        )
+    }
+
+    if (showLimitsDialog) {
+        RoomLimitsDialog(
+            room = room,
+            onDismiss = { showLimitsDialog = false },
+            onSave = { maxHops, maxTurns ->
+                viewModel.setRoomLimits(room.id, maxHops, maxTurns)
+                showLimitsDialog = false
+            },
         )
     }
 
@@ -1635,6 +1659,7 @@ private fun RoomTopBar(
     onAddMember: () -> Unit,
     onShowMembers: () -> Unit,
     onShowAudit: () -> Unit,
+    onShowLimits: () -> Unit,
 ) {
     TopAppBar(
         title = { Text(title) },
@@ -1656,6 +1681,13 @@ private fun RoomTopBar(
                     contentDescription = stringResource(R.string.sod_room_audit),
                 )
             }
+            IconButton(onClick = onShowLimits) {
+                Icon(
+                    Icons.Default.Settings,
+                    contentDescription =
+                        stringResource(R.string.sod_room_coordinator_settings),
+                )
+            }
             IconButton(onClick = onAddMember) {
                 Icon(
                     Icons.Default.Add,
@@ -1663,5 +1695,86 @@ private fun RoomTopBar(
                 )
             }
         },
+    )
+}
+
+/**
+ * Coordinator settings for one room (owner order 2026-12-27): the handoff
+ * limit and the turn limit per owner message, each 0 = unlimited, saved
+ * only on the explicit Save tap. An emptied field saves as 0. Input is
+ * digits only, capped at nine digits so parsing can never overflow into
+ * a silent unlimited.
+ */
+@Composable
+private fun RoomLimitsDialog(
+    room: RoomEntity,
+    onDismiss: () -> Unit,
+    onSave: (maxHops: Int, maxTurns: Int) -> Unit,
+) {
+    var handoffText by remember(room.id) { mutableStateOf(room.maxHops.toString()) }
+    var turnText by remember(room.id) {
+        mutableStateOf(room.maxTurnsPerUserMessage.toString())
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.sod_room_coordinator_settings)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.sod_room_limit_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                RoomLimitField(
+                    value = handoffText,
+                    label = stringResource(R.string.sod_room_handoff_limit),
+                    onValueChange = { handoffText = it },
+                )
+                RoomLimitField(
+                    value = turnText,
+                    label = stringResource(R.string.sod_room_turn_limit),
+                    onValueChange = { turnText = it },
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        handoffText.toIntOrNull() ?: 0,
+                        turnText.toIntOrNull() ?: 0,
+                    )
+                },
+            ) {
+                Text(stringResource(R.string.sod_room_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.sod_room_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun RoomLimitField(
+    value: String,
+    label: String,
+    onValueChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { input ->
+            onValueChange(input.filter { it.isDigit() }.take(9))
+        },
+        label = { Text(label) },
+        supportingText = {
+            if (value.isEmpty() || value.toIntOrNull() == 0) {
+                Text(stringResource(R.string.sod_room_limit_unlimited))
+            }
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth(),
     )
 }

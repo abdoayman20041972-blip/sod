@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ApprovalRecordEntity::class,
         RoomAuditEventEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class SodRoomDatabase : RoomDatabase() {
@@ -93,6 +93,25 @@ abstract class SodRoomDatabase : RoomDatabase() {
                     db.execSQL("ALTER TABLE member_sessions ADD COLUMN identityFingerprint TEXT")
                     db.execSQL("ALTER TABLE room_runs ADD COLUMN accountProfileId TEXT")
                     db.execSQL("ALTER TABLE room_runs ADD COLUMN toolId TEXT")
+                }
+            }
+
+        /**
+         * Coordinator limits become owner settings (owner order 2026-12-27):
+         * no settings UI ever existed, so a stored exactly-3/6 is the old
+         * built-in default, never an owner choice. Only those rooms reset
+         * to 0 = unlimited; any other stored values are left untouched,
+         * as docs/COORDINATOR_ROLES.md specifies. The owner can set a
+         * limit per room afterwards. No schema change beyond the version
+         * bump.
+         */
+        val MIGRATION_4_5 =
+            object : Migration(4, 5) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "UPDATE rooms SET maxHops = 0, maxTurnsPerUserMessage = 0 " +
+                            "WHERE maxHops = 3 AND maxTurnsPerUserMessage = 6",
+                    )
                 }
             }
     }

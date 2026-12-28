@@ -46,6 +46,14 @@ object RoomContextBuilder {
             buildString {
                 appendLine("You are \"${scrub(member.displayName)}\" (@${scrub(member.mentionSlug)}) in a group room.")
                 appendLine("Your owner-assigned role: ${scrub(member.role)}")
+                // Fixed-role instructions (coordinator, implementer, code
+                // reviewer, UI reviewer, and the other presets): injected
+                // when the stored role names a preset, or when leadership
+                // makes this member the coordinator. Free-text roles get
+                // no injected prompt, exactly as before.
+                RoomRoles.promptFor(member)?.let { rolePrompt ->
+                    appendLine("Role instructions: ${scrub(rolePrompt)}")
+                }
                 appendLine(
                     when (kind) {
                         HandoffKind.ASK ->

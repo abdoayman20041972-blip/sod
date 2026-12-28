@@ -14,11 +14,12 @@ class RoomEngineTest {
         leader: Boolean = false,
         mayMention: Set<String> = emptySet(),
         toolId: String = "opencode",
+        role: String = "role of $slug",
     ) = RoomMember(
         id = "id-$slug",
         displayName = slug,
         mentionSlug = slug,
-        role = "role of $slug",
+        role = role,
         accountProfileId = "acct-$slug",
         toolId = toolId,
         isLeader = leader,
@@ -116,8 +117,8 @@ class RoomEngineTest {
         runTest {
             val fake =
                 gateway(
-                    "a" to List(10) { RoomTurnResult.Reply("@b your turn") },
-                    "b" to List(10) { RoomTurnResult.Reply("@a your turn") },
+                    "a" to List(10) { RoomTurnResult.Reply("@b your turn $it") },
+                    "b" to List(10) { RoomTurnResult.Reply("@a your turn $it") },
                 )
             val engine =
                 RoomEngine(
@@ -319,7 +320,9 @@ class RoomEngineTest {
             val engine =
                 RoomEngine(
                     listOf(
-                        member("قائد", leader = true, toolId = "opencode"),
+                        // No leader and no coordinator role: the old
+                        // mention/resume routing, unchanged.
+                        member("قائد", toolId = "opencode"),
                         member("كودكس", toolId = "codex"),
                         member("جيميناي", toolId = "antigravity"),
                     ),

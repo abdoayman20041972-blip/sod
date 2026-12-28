@@ -899,6 +899,7 @@ class AndCodeApplication : Application() {
                         SodRoomDatabase.MIGRATION_1_2,
                         SodRoomDatabase.MIGRATION_2_3,
                         SodRoomDatabase.MIGRATION_3_4,
+                        SodRoomDatabase.MIGRATION_4_5,
                     )
                     .build()
                     .roomDao(),

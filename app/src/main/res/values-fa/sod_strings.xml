@@ -266,6 +266,8 @@
     <string name="sod_room_role_architect">معمار</string>
     <string name="sod_room_role_implementer">مجری</string>
     <string name="sod_room_role_reviewer">بازبین</string>
+    <string name="sod_room_role_code_reviewer">بازبین کد</string>
+    <string name="sod_room_role_ui_reviewer">بازبین رابط کاربری</string>
     <string name="sod_room_role_auditor">حسابرس</string>
     <string name="sod_room_role_tester">آزمایش</string>
     <string name="sod_room_role_debugger">اشکال‌زدا</string>
@@ -276,6 +278,11 @@
     <string name="sod_room_role_ui_designer">طراح رابط کاربری</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">تحلیلگر داده</string>
+    <string name="sod_room_coordinator_settings">تنظیمات هماهنگ‌کننده</string>
+    <string name="sod_room_handoff_limit">سقف واگذاری</string>
+    <string name="sod_room_turn_limit">سقف نوبت برای هر پیام</string>
+    <string name="sod_room_limit_unlimited">نامحدود</string>
+    <string name="sod_room_limit_hint">0 یعنی نامحدود: کار ادامه پیدا می‌کند تا پاسخی عضو بعدی را نام نبرد یا خودتان اتاق را متوقف کنید.</string>
     <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>

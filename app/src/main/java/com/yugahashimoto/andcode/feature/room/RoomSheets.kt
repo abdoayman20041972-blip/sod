@@ -125,6 +125,22 @@ internal fun MembersUsageSheet(
     }
 }
 
+/**
+ * Stored role text for display: preset segments (stable ids, or legacy
+ * localized labels) shown with this UI language's chip label, free-text
+ * segments as the owner wrote them.
+ */
+@Composable
+private fun localizedRoleText(role: String): String {
+    val labels = ROLE_PRESETS.associate { (id, labelRes) -> id to stringResource(labelRes) }
+    return role.split(Regex("[,،;؛\n]"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(", ") { segment ->
+            RoomRoles.roleForSegment(segment)?.id?.let(labels::get) ?: segment
+        }
+}
+
 @Composable
 internal fun MemberLine(
     member: MemberEntity,
@@ -152,7 +168,7 @@ internal fun MemberLine(
                     listOf(
                         stringResource(R.string.sod_room_member_line, member.mentionSlug, modelLabel),
                         badges.joinToString(" · "),
-                        member.role,
+                        localizedRoleText(member.role),
                     ).filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

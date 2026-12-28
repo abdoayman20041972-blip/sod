@@ -298,6 +298,28 @@ class RoomViewModel(
         }
     }
 
+    /**
+     * Saves the room's coordinator limits from its settings dialog:
+     * [maxHops] handoffs and [maxTurns] member turns per owner message,
+     * 0 = unlimited for either. Negative input is clamped to 0. A room
+     * that no longer exists is left alone. The limits reach the engine
+     * through the room row itself, which the coordinator already reads
+     * per submission.
+     */
+    fun setRoomLimits(
+        roomId: String,
+        maxHops: Int,
+        maxTurns: Int,
+    ) {
+        viewModelScope.launch {
+            repository.updateRoomLimits(
+                roomId,
+                maxHops.coerceAtLeast(0),
+                maxTurns.coerceAtLeast(0),
+            )
+        }
+    }
+
     fun tasks(roomId: String): Flow<List<TaskEntity>> = repository.observeTasks(roomId)
 
     /** Interrupted turns awaiting the owner's continue/dismiss decision (5d). */

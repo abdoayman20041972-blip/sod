@@ -266,6 +266,8 @@
     <string name="sod_room_role_architect">Архитектор</string>
     <string name="sod_room_role_implementer">Исполнитель</string>
     <string name="sod_room_role_reviewer">Рецензент</string>
+    <string name="sod_room_role_code_reviewer">Рецензент кода</string>
+    <string name="sod_room_role_ui_reviewer">Рецензент интерфейса</string>
     <string name="sod_room_role_auditor">Аудитор</string>
     <string name="sod_room_role_tester">Тестирование</string>
     <string name="sod_room_role_debugger">Отладчик</string>
@@ -276,6 +278,11 @@
     <string name="sod_room_role_ui_designer">UI-дизайнер</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">Аналитик данных</string>
+    <string name="sod_room_coordinator_settings">Настройки координатора</string>
+    <string name="sod_room_handoff_limit">Лимит передач</string>
+    <string name="sod_room_turn_limit">Лимит ходов на сообщение</string>
+    <string name="sod_room_limit_unlimited">Без лимита</string>
+    <string name="sod_room_limit_hint">0 означает без лимита: работа продолжается, пока ответ не перестанет называть следующего участника или вы не остановите комнату.</string>
     <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>

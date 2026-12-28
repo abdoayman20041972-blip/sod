@@ -266,6 +266,8 @@
     <string name="sod_room_role_architect">স্থপতি</string>
     <string name="sod_room_role_implementer">বাস্তবায়নকারী</string>
     <string name="sod_room_role_reviewer">পর্যালোচক</string>
+    <string name="sod_room_role_code_reviewer">কোড পর্যালোচক</string>
+    <string name="sod_room_role_ui_reviewer">UI পর্যালোচক</string>
     <string name="sod_room_role_auditor">নিরীক্ষক</string>
     <string name="sod_room_role_tester">পরীক্ষা</string>
     <string name="sod_room_role_debugger">ডিবাগার</string>
@@ -276,6 +278,11 @@
     <string name="sod_room_role_ui_designer">UI ডিজাইনার</string>
     <string name="sod_room_role_devops">DevOps</string>
     <string name="sod_room_role_data">ডেটা বিশ্লেষক</string>
+    <string name="sod_room_coordinator_settings">সমন্বয়কারীর সেটিংস</string>
+    <string name="sod_room_handoff_limit">হস্তান্তরের সীমা</string>
+    <string name="sod_room_turn_limit">প্রতি বার্তায় পালার সীমা</string>
+    <string name="sod_room_limit_unlimited">সীমাহীন</string>
+    <string name="sod_room_limit_hint">0 মানে সীমাহীন: উত্তর পরবর্তী সদস্যের নাম না দিলে বা আপনি রুম থামালে কাজ থামে।</string>
     <string name="sod_room_web_chatgpt">ChatGPT free chat (web, experimental)</string>
     <string name="sod_member_state_ready">Ready</string>
     <string name="sod_member_state_working">Working now</string>

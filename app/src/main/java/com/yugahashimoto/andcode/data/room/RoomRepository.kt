@@ -95,6 +95,20 @@ class RoomRepository(
         exceptMemberId: String,
     ) = dao.clearOtherLeaders(roomId, exceptMemberId)
 
+    /**
+     * Coordinator limits (0 = unlimited) through a plain UPDATE, never an
+     * upsert: saving limits for a room deleted in the meantime must not
+     * resurrect its row.
+     */
+    suspend fun updateRoomLimits(
+        roomId: String,
+        maxHops: Int,
+        maxTurnsPerUserMessage: Int,
+    ): Int =
+        roomWriteMutex.withLock {
+            dao.updateRoomLimits(roomId, maxHops, maxTurnsPerUserMessage)
+        }
+
     suspend fun upsertRoom(room: RoomEntity) {
         val title = report(room.title)
         val summary = report(room.summary)

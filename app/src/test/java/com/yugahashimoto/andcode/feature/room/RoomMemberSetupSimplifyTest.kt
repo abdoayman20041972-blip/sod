@@ -114,17 +114,20 @@ class RoomMemberSetupSimplifyTest {
     }
 
     @Test
-    fun `roles join presets and the free function and split back`() {
-        val presets = listOf("مراجع", "مخطط", "منفذ")
+    fun `roles join preset ids and the free function and split back`() {
         assertEquals(
-            "مراجع, منفذ, مسؤول النشر",
-            joinMemberRoles(listOf("مراجع", "منفذ"), " مسؤول النشر "),
+            "reviewer, implementer, مسؤول النشر",
+            joinMemberRoles(listOf("reviewer", "implementer"), " مسؤول النشر "),
         )
         assertEquals("", joinMemberRoles(emptyList(), ""))
-        val (selected, custom) = splitMemberRoles("مراجع، منفذ, مسؤول النشر", presets)
-        assertEquals(setOf("مراجع", "منفذ"), selected)
+        val (selected, custom) = splitMemberRoles("reviewer، implementer, مسؤول النشر")
+        assertEquals(setOf("reviewer", "implementer"), selected)
         assertEquals("مسؤول النشر", custom)
-        val (none, freeOnly) = splitMemberRoles("وظيفة حرة", presets)
+        // Legacy stored localized labels split to the same stable ids.
+        val (legacy, legacyCustom) = splitMemberRoles("مراجع، منفذ, مسؤول النشر")
+        assertEquals(setOf("reviewer", "implementer"), legacy)
+        assertEquals("مسؤول النشر", legacyCustom)
+        val (none, freeOnly) = splitMemberRoles("وظيفة حرة")
         assertTrue(none.isEmpty())
         assertEquals("وظيفة حرة", freeOnly)
     }
